@@ -7,6 +7,7 @@ import zlib from 'node:zlib';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as C from '../lib/core.mjs';
+import { latestMainAction, projectFeed } from '../lib/feed.mjs';
 import { acceptWebSocket } from './ws.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
@@ -43,7 +44,7 @@ C.ensureDirs();
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '7';
+export const ZK_VERSION = '8';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 const TMUX = process.env.ZK_TMUX || cfg.tmux || 'tmux';
@@ -200,8 +201,7 @@ export function findMenu(lines) {
 }
 // 会话开了，但 Claude 还没真正进入对话（SessionStart 钩子没来）
 function notStartedFor(p) {
-  const evs = C.recentEvents().filter((e) => e.project === p.name);
-  const last = evs[evs.length - 1];
+  const last = C.recentEvents().findLast((e) => e.project === p.name && isSessionEvent(e));
   if (!last || last.event !== 'start' || last.session) return 0;
   return Date.now() - last.t;
 }
@@ -209,10 +209,15 @@ function notStartedFor(p) {
 // ---------- 状态 ----------
 const STATE_OF_EVENT = { prompt: 'working', stop: 'idle', start: 'idle', end: 'idle', idle: 'idle', permission: 'needs' };
 
+function isSessionEvent(e) {
+  return e.event === 'notification' || Object.hasOwn(STATE_OF_EVENT, e.event);
+}
+
 function snapshotState() {
   cfg = C.loadConfig();
   const live = liveSessions();
-  const events = C.recentEvents();
+  const events = C.recentEvents().filter(isSessionEvent);
+  const transcripts = lastTranscripts(events);
   const lastByProject = new Map();
   for (const e of events) if (e.project) lastByProject.set(e.project, e);
   const jobs = C.listJobs(200);
@@ -252,6 +257,7 @@ function snapshotState() {
       state,
       since,
       message,
+      mainAction: state === 'working' ? mainActionFor(p, transcripts) : null,
       runningJobs: jobs.filter((j) => j.project === p.name && j.status === 'running').length,
       context: contexts[p.name] || null,
     };
@@ -393,9 +399,9 @@ function codexUsage() {
   return v;
 }
 
-function lastTranscripts() {
+function lastTranscripts(events = C.recentEvents()) {
   const map = new Map();
-  for (const e of C.recentEvents()) if (e.project && e.transcript) map.set(e.project, e.transcript);
+  for (const e of events) if (e.project && e.transcript) map.set(e.project, e.transcript);
   return map;
 }
 
@@ -411,6 +417,22 @@ function transcriptFor(p, known) {
       .map((f) => ({ f: path.join(dir, f), m: fs.statSync(path.join(dir, f)).mtimeMs }))
       .sort((a, b) => b.m - a.m);
     return files[0]?.f || null;
+  } catch {
+    return null;
+  }
+}
+
+const mainActions = new Map();
+function mainActionFor(p, known) {
+  const file = transcriptFor(p, known);
+  if (!file) return null;
+  try {
+    const { size, mtimeMs } = fs.statSync(file);
+    const cached = mainActions.get(p.name);
+    if (cached?.file === file && cached.size === size && cached.mtimeMs === mtimeMs) return cached.action;
+    const action = latestMainAction(C.readTail(file, 64 * 1024, size));
+    mainActions.set(p.name, { file, size, mtimeMs, action });
+    return action;
   } catch {
     return null;
   }
@@ -627,6 +649,10 @@ async function handleApi(req, res, url) {
     const p = findProject(parts[2]);
     if (!p) return send(res, 404, { error: '没有这个项目' });
     const action = parts[3];
+    if (method === 'GET' && action === 'feed') {
+      const events = projectFeed(C.recentEvents(2 * 1024 * 1024), p.name, url.searchParams.get('limit'));
+      return send(res, 200, { events });
+    }
     if (method === 'POST' && action === 'start') {
       // Claude 已经退出、会话只剩「已退出」那一行时，先关掉再重开
       if (sessionAlive(p.session) && exitedText(paneLines(p))) tmux(['kill-session', '-t', `=${p.session}`]);
@@ -703,7 +729,7 @@ async function handleApi(req, res, url) {
       return send(res, 200, C.addTask(p.name, { ...body, who: body.who || main.id, by: 'user' }));
     }
     if (method === 'POST' && action === 'tasks' && parts[4] && parts[5] === 'delete') {
-      C.removeTask(p.name, parts[4]);
+      C.removeTask(p.name, parts[4], 'user');
       return send(res, 200, { ok: true });
     }
     if (method === 'POST' && action === 'tasks' && parts[4]) {
@@ -712,7 +738,7 @@ async function handleApi(req, res, url) {
       return send(res, 200, C.updateTask(p.name, parts[4], patch, 'user'));
     }
     if (method === 'POST' && action === 'tasks-template') {
-      C.applyTemplate(p.name, p.type);
+      C.applyTemplate(p.name, p.type, 'user');
       return send(res, 200, { ok: true });
     }
     if (method === 'POST' && action === 'open') {
