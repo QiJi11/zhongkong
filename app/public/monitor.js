@@ -32,7 +32,7 @@ async function loadFeed(force) {
 const evTime = (e) => (typeof e.t === 'number' ? e.t : new Date(e.t).getTime());
 const roleRef = (ref) => (ref?.id ? roleById(ref.id) || ref : null);
 const evRole = (e) => roleRef(e.role) || roleForJob(S.jobs.find((j) => j.id === e.job) || { kind: e.kind, mode: e.mode });
-const TASK_ST = { todo: '待做', doing: '进行中', review: '待验收', done: '完成', blocked: '卡住' };
+const TASK_ST = { todo: '待开始', doing: '进行中', review: '待验收', done: '已完成', blocked: '卡住了' };
 const KIND_TEXT = { 'codex:write': '写代码', 'codex:review': '审查', 'codex:read': '调研', 'gemini:plan': '出方案', 'gemini:copy': '看文案', 'gemini:ask': '咨询' };
 const jobKindText = (j) => (j.mode === 'review' && j.round ? `第 ${j.round} 轮审查` : KIND_TEXT[`${j.kind}:${j.mode}`] || '干活');
 const byText = (by) => (by === 'user' ? '你' : by === 'zk' || by === 'claude' || !by ? '主控' : whoLabel(by));
@@ -58,18 +58,18 @@ function eventLine(e) {
       return { who: main, to: evRole(e), text: `${e.round ? `第 ${e.round} 轮审查` : firstLine(e.text || '', 70)}${tid}` };
     case 'return': {
       const r = evRole(e);
-      if (e.status === 'failed' || e.status === 'lost') return { who: r, text: `没做完${tid}`, cls: 'bad' };
-      if (e.status === 'stopped') return { who: r, text: `被停掉了${tid}`, cls: '' };
+      if (e.status === 'failed' || e.status === 'lost') return { who: r, text: `失败了${tid}`, cls: 'bad' };
+      if (e.status === 'stopped') return { who: r, text: `已停止${tid}`, cls: '' };
       const bits = [];
-      if (e.mustFix != null) bits.push(e.mustFix ? `${e.mustFix} 个必须修` : '没有必须修的');
+      if (e.mustFix != null) bits.push(e.mustFix ? `${e.mustFix} 项必改` : '没有必改项');
       if (e.suggestions) bits.push(`${e.suggestions} 条建议`);
       if (e.changes) bits.push(`改了 ${e.changes} 个文件`);
-      return { who: r, text: `交回${tid}：${bits.length ? bits.join('，') : firstLine(e.summary || '有结果了', 70)}`, cls: e.mustFix ? 'bad' : 'good' };
+      return { who: r, text: `提交了结果${tid}：${bits.length ? bits.join('，') : firstLine(e.summary || '有结果了', 70)}`, cls: e.mustFix ? 'bad' : 'good' };
     }
     case 'adopt':
       return { who: main, text: `采纳了${evRole(e)?.name || ''}的改动${tid}`, cls: 'good' };
     case 'discard':
-      return { who: main, text: `没采纳${evRole(e)?.name || ''}的改动${tid}` };
+      return { who: main, text: `放弃了${evRole(e)?.name || ''}的改动${tid}` };
     case 'task': {
       const who = e.by === 'user' ? 'user' : main;
       const title = `${e.taskId}「${firstLine(e.title || '', 30)}」`;
@@ -104,7 +104,7 @@ const whoAv = (who, cls = '') => (who === 'user' ? avatar('user', cls) : avatar(
 const whoName = (who) => (who === 'user' ? '你' : who?.main ? '主控' : who?.name || '');
 const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 
-function feedList(items, { empty = '还没有动态。' } = {}) {
+function feedList(items, { empty = '暂无动态。' } = {}) {
   if (!items.length) return h('div', { class: 'hud-empty', text: empty });
   return h(
     'ul',
@@ -206,20 +206,23 @@ function processSteps(t) {
     }
     const end = j.ended ? new Date(j.ended).getTime() : start;
     const bits = [];
-    if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 个必须修` : '没有必须修的');
+    if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 项必改` : '没有必改项');
     if (j.suggestions) bits.push(`${j.suggestions} 条建议`);
     if (j.changes) bits.push(`改了 ${j.changes.length} 个文件`);
     const bad = j.status === 'failed' || j.status === 'lost';
     steps.push({
       t: end,
       cls: bad || j.mustFix ? 'warn' : 'done',
-      what: bad ? `${name}没做完` : j.status === 'stopped' ? `${name}被停掉了` : `${name}交回`,
+      what: bad ? `${name}失败了` : j.status === 'stopped' ? `${name}已停止` : `${name}提交了结果`,
       span: [start, end],
       res: bits.length ? bits.join('，') : j.summary ? firstLine(j.summary, 90) : '',
       bad: bad || !!j.mustFix,
       job: j,
     });
-    if (j.outcome) steps.push({ t: end, cls: j.outcome === 'adopted' ? 'done' : '', what: j.outcome === 'adopted' ? `${main?.name || '主控'}采纳了改动` : `${main?.name || '主控'}没采纳这份改动` });
+    if (j.outcome) {
+      const ev = MON.events.find((e) => (e.event === 'adopt' || e.event === 'discard') && e.job === j.id);
+      steps.push({ t: ev ? evTime(ev) : null, cls: j.outcome === 'adopted' ? 'done' : '', what: j.outcome === 'adopted' ? `${main?.name || '主控'}采纳了改动` : `${main?.name || '主控'}放弃了这份改动` });
+    }
   }
   // 任务图上的状态变化（谁标的）
   for (const e of MON.events) {
@@ -227,10 +230,12 @@ function processSteps(t) {
     if (e.by === 'zk') continue; // 派活和交回自动改的状态，上面已经有了
     steps.push({ t: evTime(e), cls: e.status === 'done' ? 'done' : '', what: `${byText(e.by)}标成「${TASK_ST[e.status] || e.status}」` });
   }
-  steps.sort((a, b) => a.t - b.t);
+  // 采纳、放弃的事件可能已经不在动态里（t 为空）：留在它那一单后面，不参与排序
+  steps.forEach((s, i) => (s.i = i));
+  steps.sort((a, b) => (a.t ?? b.t ?? 0) - (b.t ?? a.t ?? 0) || a.i - b.i);
   if (t.status !== 'done') {
     const wait = (t.after || []).filter((d) => T.tasks.find((x) => x.id === d)?.status !== 'done');
-    if (t.status === 'review') steps.push({ cls: 'next', what: '等验收' });
+    if (t.status === 'review') steps.push({ cls: 'next', what: '待验收' });
     else if (t.status === 'todo') steps.push({ cls: 'next', what: wait.length ? `等 ${wait.join('、')} 做完` : '可以开始了' });
     else if (t.status === 'doing' && isClaudeWho(t.who)) {
       const act = isMainHat(t.who) ? mainAction(currentProject()) : '';

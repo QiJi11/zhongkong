@@ -6,7 +6,7 @@
     codex: ['gpt-6.2-astra', 'gpt-6.2-sol'],
     gemini: ['gemini-4-neon-high', 'gemini-4-neon-xhigh'],
   };
-  const MODE_LABEL = { self: '主控自己做', write: '写代码（在独立的副本里改）', review: '审查（只读）', read: '调研、核查（只读）', plan: '独立出方案（只读）', copy: '文案和交互（只读）', ask: '咨询（只读）' };
+  const MODE_LABEL = { self: '由主控直接处理', write: '写代码（在隔离副本中修改，确认后合并）', review: '审查（只读）', read: '调研、核查（只读）', plan: '独立出方案（只读）', copy: '文案和交互（只读）', ask: '咨询（只读）' };
   const COLORS = ['#7b8494', '#4f4fc4', '#d6457a', '#2f62d6', '#1f8a64', '#d49a12', '#8a4fd1', '#1e8fa8', '#e0742f', '#c2410c'];
   let sig = '';
   let tab = 'roles'; // 职位 | 技能库
@@ -14,6 +14,7 @@
   let pending = 0;
 
   function lanyard(color) {
+    if (!/^#[0-9a-fA-F]{6}$/.test(String(color))) color = '#7b8494';
     const NS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('class', 'lanyard');
@@ -60,7 +61,7 @@
         { class: 'badge-card', tabindex: '0', role: 'button', 'aria-label': `编辑职位：${r.name}`, onclick: () => edit(r), onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), edit(r)) },
         h('div', { class: 'slot' }),
         h('div', { class: 'portrait' }, fig, h('span', { class: 'engine-tag', text: r.engineLabel })),
-        h('div', { class: 'badge-body' }, h('div', { class: 'bn' }, h('h3', { text: r.name }), ...tags), h('p', { text: r.desc || '（还没写职责）' })),
+        h('div', { class: 'badge-body' }, h('div', { class: 'bn' }, h('h3', { text: r.name }), ...tags), h('p', { text: r.desc || '未填写职责' })),
         skillTags(r),
         h('div', { class: 'badge-foot' }, h('span', { class: 'edot', style: { '--eng': ENGINE_COLOR[r.engine] } }), h('b', { text: prettyModel(r.model) }), `· ${r.modeLabel || ''}`),
       ),
@@ -235,7 +236,7 @@
       const img = await new Promise((res, rej) => {
         const i = new Image();
         i.onload = () => res(i);
-        i.onerror = () => rej(new Error('这张图打不开'));
+        i.onerror = () => rej(new Error('无法读取这张图片，请换一张重试'));
         i.src = url;
       });
       const k = Math.min(1, 1100 / img.naturalHeight, 1100 / img.naturalWidth);
@@ -331,7 +332,7 @@
       av.focus = Number(focus.value);
       paint();
     });
-    const focusRow = h('label', { class: 'field' }, h('span', { text: '上下位置' }), focus);
+    const focusRow = h('label', { class: 'field' }, h('span', { text: '头像上下微调' }), focus);
     const resetBtn = h('button', {
       class: 'link',
       type: 'button',
@@ -352,7 +353,7 @@
     const mode = h('select');
     const model = h('input', { list: 'modelList', value: r.model || '' });
     const modelList = h('datalist', { id: 'modelList' });
-    const effort = h('select', {}, ['medium', 'high', 'xhigh', 'ultra'].map((e) => h('option', { value: e, text: { medium: '中', high: '高', xhigh: '很高（xhigh）', ultra: '最高（ultra）' }[e] })));
+    const effort = h('select', {}, ['medium', 'high', 'xhigh', 'ultra'].map((e) => h('option', { value: e, text: { medium: '中', high: '高', xhigh: '很高', ultra: '最高' }[e] })));
     effort.value = r.effort || 'xhigh';
     const effortRow = h('label', { class: 'field' }, h('span', { text: '思考强度' }), effort);
     const mainBox = h('input', { type: 'checkbox' });
@@ -371,10 +372,10 @@
       mainRow.hidden = r.engine !== 'claude';
       note.textContent =
         r.engine === 'claude'
-          ? 'Claude Code 上的职位都由项目里那一个 Claude 会话担任：@ 到它时，Claude 换成这个身份自己做。主控的模型就是会话的模型。'
+          ? '由 Claude 直接切换成这个身份处理，不用另外派活。主控用的模型在 Claude 桌面软件里选，这里的模型设置不影响它。'
           : r.engine === 'codex'
             ? '派给它时，中控用 Codex 在后台跑。只有「写代码」会改文件，而且是在独立的副本里改，采纳了才合并。'
-            : '派给它时，中控用 Antigravity 在后台跑，只读，不改文件。';
+            : '派给它时，中控在后台用 Gemini 跑，只读：按规矩不改文件，万一改了会在「待处理」里提醒你。';
       paint();
     };
     engine.addEventListener('change', syncEngine);
@@ -428,7 +429,7 @@
       const skills = skillBoxes.map((l) => l.querySelector('input')).filter((c) => c.checked).map((c) => c.value);
       if (skills.length) r.skills = skills;
       else delete r.skills;
-      if (!r.name) return (err.textContent = '职位要有个名字');
+      if (!r.name) return (err.textContent = '请填写职位名称');
       let list = S.roles.map(clean);
       if (r.main) list = list.map((x) => ({ ...x, main: false }));
       if (isNew) list.push(r);
@@ -475,9 +476,9 @@
       h(
         'div',
         {},
-        h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '职位名' }), name), h('div', { class: 'field' }, h('span', { text: '工牌颜色' }), colorBox)),
+        h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '职位名称' }), name), h('div', { class: 'field' }, h('span', { text: '工牌颜色' }), colorBox)),
         h('label', { class: 'field' }, h('span', { text: '职责' }), desc),
-        h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '用哪个工具' }), engine), h('label', { class: 'field' }, h('span', { text: '怎么干活' }), mode)),
+        h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '使用工具' }), engine), h('label', { class: 'field' }, h('span', { text: '工作方式' }), mode)),
         h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '模型' }), model, modelList), effortRow),
         mainRow,
         note,

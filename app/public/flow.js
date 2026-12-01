@@ -8,7 +8,7 @@
   const LANE_PAD = 14;
   const X0 = 186;
   const EXTRA = 26; // 卡片上多一行（派出去的活、主控正在做的那一步）的高度
-  const ST = { todo: '待做', doing: '进行中', review: '待验收', done: '完成', blocked: '卡住' };
+  const ST = { todo: '待开始', doing: '进行中', review: '待验收', done: '已完成', blocked: '卡住了' };
   const ST_ICON = {
     todo: '<circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/>',
     doing: '<circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="6 3"/>',
@@ -55,11 +55,11 @@
     }
     if (j.mustFix) {
       cls = 'bad';
-      text += ` · ${j.mustFix} 个必须修`;
+      text += ` · ${j.mustFix} 项必改`;
     } else if (j.outcome === 'adopted' || j.mustFix === 0) cls = 'ok';
     else if (j.status === 'failed' || j.status === 'lost') {
       cls = 'bad';
-      text += ' · 没做完';
+      text += ' · 已失败';
     }
     return h('span', { class: `jobchip ${cls}`, title: `${r?.name || ''} · ${text}` }, avatar(r), text);
   }
@@ -143,7 +143,7 @@
           h('div', { class: 'empty-faces' }, S.roles.slice(0, 5).map((r) => avatar(r))),
           h('h2', { text: '任务图还是空的' }),
           h('p', { text: '把想法告诉主控，主控会在这里排出每一步：做什么、交给谁、要等哪几步。' }),
-          h('div', { class: 'acts' }, h('button', { class: 'btn', type: 'button', text: '自己加一个任务', onclick: addTask })),
+          h('div', { class: 'acts' }, h('button', { class: 'btn', type: 'button', text: '新建任务', onclick: addTask })),
         ),
       );
       return;
@@ -160,7 +160,7 @@
           'div',
           { class: 'lane-label' },
           l.key === 'user' ? avatar('user') : avatar(r),
-          h('div', {}, h('b', { text: l.key === 'user' ? '你' : r?.name || l.key }), h('small', { text: l.key === 'user' ? '拍板、验收' : r ? `${prettyModel(r.model)}` : '' })),
+          h('div', {}, h('b', { text: l.key === 'user' ? '你' : r?.name || '原职位已删除' }), h('small', { text: l.key === 'user' ? '拍板、验收' : r ? `${prettyModel(r.model)}` : '记得把任务改派给别人' })),
         );
         return h('div', { class: 'lane', 'data-lane': l.key, style: { top: l.top + 'px', height: l.height + 'px', width: '8000px' } }, label);
       }),
@@ -238,7 +238,7 @@
     for (const t of tasks) count[t.status] = (count[t.status] || 0) + 1;
     fill(
       $('flowBar'),
-      h('button', { class: 'btn small', type: 'button', text: '加任务', onclick: addTask }),
+      h('button', { class: 'btn small', type: 'button', text: '新建任务', onclick: addTask }),
       count.done
         ? h('button', {
             class: 'btn small' + (f.hideDone ? ' on' : ''),
@@ -256,8 +256,8 @@
       h(
         'div',
         { class: 'flow-zoom' },
-        h('button', { class: 'btn small', type: 'button', text: '看全部', onclick: () => fit(false) }),
-        h('button', { class: 'btn small', type: 'button', text: '看清楚', onclick: () => fit(true) }),
+        h('button', { class: 'btn small', type: 'button', text: '适应窗口', onclick: () => fit(false) }),
+        h('button', { class: 'btn small', type: 'button', text: '默认大小', onclick: () => fit(true) }),
         h('button', { class: 'btn small', type: 'button', text: '－', title: '缩小', onclick: () => zoomBy(1 / 1.2) }),
         h('button', { class: 'btn small', type: 'button', text: '＋', title: '放大', onclick: () => zoomBy(1.2) }),
       ),
@@ -269,7 +269,7 @@
     );
   }
 
-  // readable=true：开图时用，缩到看得清字为止，横向放不下就拖着看；按钮「看全部」才缩到全部放下
+  // readable=true：开图时用，缩到看得清字为止，横向放不下就拖着看；按钮「适应窗口」才缩到全部放下
   function fit(readable) {
     if (!f.L) return;
     const r = canvas.getBoundingClientRect();
@@ -459,10 +459,10 @@
       h('h3', {}, `任务 ${t.id}`, h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: () => select(null) })),
       h('div', { class: 'proc-wrap' }, h('div', { class: 'block-title', text: '进程' }), processView(t)),
       h('div', { class: 'edit-fold', text: '改这个任务' }),
-      h('label', { class: 'field' }, h('span', { text: '做什么' }), title),
-      h('div', { class: 'field' }, h('span', { text: '交给' }), whoBox),
+      h('label', { class: 'field' }, h('span', { text: '任务名称' }), title),
+      h('div', { class: 'field' }, h('span', { text: '负责人' }), whoBox),
       h('div', { class: 'field' }, h('span', { text: '状态' }), stBox),
-      h('div', { class: 'field' }, h('span', { text: '要等这些做完' }), deps),
+      h('div', { class: 'field' }, h('span', { text: '等待这些任务完成' }), deps),
       h('label', { class: 'field' }, h('span', { text: '备注' }), note),
       t.updatedBy ? h('div', { class: 'kv', style: { marginBottom: '10px' } }, `最后由${t.updatedBy === 'user' ? '你' : whoLabel(t.updatedBy)}更新 · ${ago(t.updated)}`) : null,
       h(
@@ -473,7 +473,7 @@
           type: 'button',
           text: '删除',
           onclick: async () => {
-            if (!(await confirmDlg(`删除任务 ${t.id}？`, `「${t.title}」会从任务图里去掉，等它的任务也会解除依赖。`, '删除', true))) return;
+            if (!(await confirmDlg(`删除任务 ${t.id}？`, `「${t.title}」会从任务图里去掉，等它的任务不再受它限制。`, '删除', true))) return;
             try {
               await api(`/api/projects/${enc(T.project)}/tasks/${enc(t.id)}/delete`, { method: 'POST' });
               f.sel = null;
@@ -556,7 +556,7 @@
     }
     if (f.drag) return;
     const p = currentProject();
-    const sig = JSON.stringify([T.tasks, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.status, j.outcome, j.mustFix]), mainAction(p), MON.events.length, f.hideDone]);
+    const sig = JSON.stringify([T.tasks, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.status, j.outcome, j.mustFix]), mainAction(p), MON.events.length, MON.events[MON.events.length - 1]?.t, f.hideDone]);
     if (sig === f.sig) return;
     f.sig = sig;
     render();
