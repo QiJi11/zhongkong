@@ -106,6 +106,7 @@ function prettyModel(m) {
     'claude-sonnet-5-5': 'Sonnet 5.5',
     'gpt-6.2-astra': 'GPT-6.2 Astra',
     'gpt-6.2-sol': 'GPT-6.2 Sol',
+    'gemini-4-neon-medium': 'Gemini 4 Neon',
     'gemini-4-neon-high': 'Gemini 4 Neon',
     'gemini-4-neon-xhigh': 'Gemini 4 Neon（深度思考）',
   };
@@ -1118,8 +1119,11 @@ async function renderJobDetail() {
   const busyNote = (b, id) =>
     h('div', { class: 'warn' }, `另一项外派任务（${b?.id || id}）还在进行中，等它结束后再补充要求。`, h('button', { class: 'link', type: 'button', text: '查看正在进行的那一项', onclick: () => openJob(b?.id || id) }));
   let resumeBox = null;
+  // 被还开着的紧急会议暂停的：开会期间不能手动接着做（后台也会拒绝），散会后自动接着做
+  const meetingHold = !running && !!j.pausedByMeeting && (views.meeting?.openList() || []).some((x) => x.id === j.pausedByMeeting);
   const busy = !running && busyJob();
-  if (!running && j.sessionId && !j.outcome && busy) resumeBox = h('div', {}, h('div', { class: 'block-title', text: '继续补充要求' }), busyNote(busy));
+  if (meetingHold) resumeBox = h('div', { class: 'warn', text: '这项外派任务因紧急会议暂停，散会后会自动接着做。' });
+  else if (!running && j.sessionId && !j.outcome && busy) resumeBox = h('div', {}, h('div', { class: 'block-title', text: '继续补充要求' }), busyNote(busy));
   else if (!running && j.sessionId && !j.outcome) {
     const ta = h('textarea', { placeholder: `告诉${r?.name || '它'}还需要补充或修改什么` });
     const note = h('div', {});
@@ -1179,7 +1183,8 @@ async function renderJobDetail() {
       { class: 'sb' },
       j.needsHuman ? h('div', { class: 'warn', text: j.statusNote || '需要人工干预' }) : null,
       retryNote,
-      ...(j.warnings || []).map((w) => h('div', { class: 'warn', text: w })),
+      // 下面已经写了「因紧急会议暂停，散会后会自动接着做」的，不再重复后台记的那句
+      ...(j.warnings || []).filter((w) => !(meetingHold && w === '因紧急会议暂停')).map((w) => h('div', { class: 'warn', text: w })),
       acts.length ? h('div', { class: 'row-acts' }, ...acts) : null,
       h('div', {}, h('div', { class: 'block-title', text: '任务内容' }), h('div', { class: 'box', text: j.task })),
       !running ? h('div', {}, h('div', { class: 'block-title', text: '返回结果' }), h('div', { class: 'box result', text: data.result || '暂无输出' })) : null,

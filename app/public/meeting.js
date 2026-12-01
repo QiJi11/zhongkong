@@ -73,10 +73,6 @@
   const tok = (n) => (n >= 10000 ? (n / 10000).toFixed(n >= 1000000 ? 0 : 1) + ' 万' : Number(n).toLocaleString('zh-CN'));
   const trimDot = (s) => String(s || '').replace(/[。．.！!\s]+$/, '');
   const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const prettyM = (m) => {
-    const p = prettyModel(m);
-    return p === m && /^gemini-4-neon/.test(m || '') ? 'Gemini 4 Neon' : p;
-  };
   const mApi = (id, sub = '', opts) => api(`/api/meetings/${enc(id)}${sub}`, opts);
   // 只在内容变了的时候重画（不打断正在点的按钮）
   function patch(el, sig, build) {
@@ -95,6 +91,8 @@
     return [...seats.filter((s) => s.front), ...seats.filter((s) => s.seat === 'pm')];
   };
   const isSys = (m) => !!m.system || m.from === 'system';
+  // 代表这次没回应：后台记成一条系统消息（刷新后也在）
+  const isSeatErr = (m) => m.kind === 'seat-error';
   const allMsgs = () => R.order.map((s) => R.msgs.get(s));
   const notesList = () => allMsgs().filter((m) => m.channel === 'note');
   const countPublic = () => allMsgs().filter((m) => m.channel !== 'note' && !m.pass && !isSys(m)).length;
@@ -109,13 +107,40 @@
     const m = R.meta;
     if (m.status === 'ended') return 'ended';
     if (R.endReq || m.ending) return 'ending';
-    // 纪要写好了、暂停的外派任务没接上：只能再试一次散会。纪要没写出来时会还开着，可以接着聊
-    if (R.endErr && m.summaryPath) return 'failed';
     return 'open';
   }
   const isBusy = () => !!R && phase() === 'open' && (R.running || (R.meta.seats || []).some((s) => ACTIVE.has(s.state)));
+  // 建议任务定完了没有：看第一次确认（decision）而且都写进了任务图；老会议没有这个字段，照旧看 accepted / reportedTasks
   function decided(m) {
+    if (m.decision) return (m.decision.keys || []).every((k) => m.accepted?.[k]);
     return !!(m.accepted && Object.keys(m.accepted).length) || m.reportedTasks != null;
+  }
+  // 散会没走完：这次请求失败，或后台重启时散会到一半（endError）。你接着聊以后不再挂着
+  function endFail() {
+    if (R.endErr) return `散会没走完（${R.endErr}）。讨论记录都完整留着，不会丢失。`;
+    const e = R.meta.endError;
+    if (!e || e === R.endErrSeen) return '';
+    // 后台重启写的那句已经说了散会没走完；别的原因（比如刷新前散会出错）补上前半句
+    return `${/散会/.test(e) ? trimDot(e) : `散会没走完（${trimDot(e)}）`}。讨论记录都完整留着，不会丢失。`;
+  }
+  // 每席最近一条「没回应」、而且之后这一席没再成功说过话（也没跳过）：只有这一条能重试
+  function retryable() {
+    const out = new Map();
+    if (phase() !== 'open') return out;
+    const seen = new Set();
+    const msgs = allMsgs();
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const x = msgs[i];
+      if (isSeatErr(x)) {
+        if (!seen.has(x.seat)) out.set(x.seat, x.seq);
+        seen.add(x.seat);
+      } else if (!isSys(x)) seen.add(x.from);
+    }
+    for (const seat of [...out.keys()]) {
+      const s = seatOf(seat);
+      if (!s || !(s.state === 'error' || ACTIVE.has(s.state))) out.delete(seat);
+    }
+    return out;
   }
 
   function newRoom(id) {
@@ -140,7 +165,11 @@
       err: '',
       endReq: false,
       endErr: '',
+      endErrSeen: null, // 后台记的 endError：你接着聊以后不再挂着
       endSince: null,
+      retrying: new Set(), // 点了重试、还没等到回音的席位
+      sumReq: false, // 正在请项目经理重新生成纪要
+      sumPoll: false,
       pausedOpen: false,
       interruptMark: false,
       pick: null,
@@ -322,6 +351,22 @@
       h('div', { class: 'mt-sys ' + cls }, h('span', { text }), btns.map((b) => h('button', { class: 'btn small', type: 'button', text: b.text, onclick: b.run }))),
     );
   }
+  // 台前代表、项目经理这次没回应：公屏系统提示 + 重试（只有这一席最近一条、之后没再说过话时才有按钮）
+  function errView(m) {
+    const pm = m.seat === 'pm';
+    const why = m.reason ? `（${trimDot(m.reason)}）` : '';
+    const text = pm ? '项目经理这一轮暂时没回应。' : `${seatName(m.seat)} 这次暂时没回应${why}。已先跳过，下一位继续。`;
+    const btn = h('button', { class: 'btn small', type: 'button', text: pm ? '重试' : '让他重试', onclick: () => retrySeat(m.seat) });
+    const v = plainView(h('div', { class: 'mt-sys warn' }, h('span', { text }), btn));
+    v.sync = (rt) => {
+      btn.hidden = rt.get(m.seat) !== m.seq;
+      const busy = isBusy();
+      btn.disabled = busy || R.retrying.has(m.seat);
+      btn.title = busy ? '等这一轮说完就能重试' : '';
+    };
+    v.sync(retryable());
+    return v;
+  }
   function userView(m) {
     const imgs = (m.images || []).map((f) => thumb(f));
     return plainView(
@@ -400,6 +445,7 @@
   // ---------- 公屏 ----------
   function viewFor(m) {
     if (m.from === 'user') return userView(m);
+    if (isSeatErr(m)) return errView(m);
     if (isSys(m)) return sysView(m.text, [], 'warn');
     const v = speechView(m.from);
     v.finish(m);
@@ -407,7 +453,8 @@
   }
   // animate：新来的一条按读的速度出字；整页重画、补读时也排队，只是积压多了会加快
   function placeMsg(m, animate) {
-    if (m.channel === 'note' || m.pass) return;
+    // 纸条、把关代表没回应：在右栏，不上公屏
+    if (m.channel === 'note' || m.pass || (isSeatErr(m) && m.seat === 'gate')) return;
     if (m.from === 'user') {
       // 你一发话，上一轮没说完的就停了：没说完的气泡收起，排着的一次显示完，你的话马上出现
       for (const seat of [...R.live.keys()]) dropLive(seat);
@@ -584,9 +631,24 @@
         if (Number.isFinite(d.round)) R.meta.round = d.round;
         R.running = d.state === 'start';
         return drawAll();
+      case 'meta':
+        return onMeta(d);
       case 'ended':
         return onEnded(d);
     }
+  }
+  // 散会进度、纪要、暂停和恢复的结果、建议任务的决定变了：后台推整个 meta
+  function onMeta(meta) {
+    if (!meta || (meta.id && meta.id !== R.id)) return;
+    const was = phase();
+    R.meta = { ...R.meta, ...meta };
+    if (was === 'open' && phase() === 'ending') {
+      // 别处点了散会：正在说的停下，排着的一次显示完
+      R.endSince = Date.now();
+      flushReveal();
+      for (const seat of [...R.live.keys()]) dropLive(seat);
+    }
+    drawAll();
   }
   function onMessage(m) {
     const kind = store(m);
@@ -666,15 +728,8 @@
         R.flash[d.seat] = Date.now() + 3000;
         later(drawSide, 3100);
       }
-      if (now === 'error' && prev !== 'error') seatError(s);
     }
     drawAll();
-  }
-  function seatError(s) {
-    if (s.seat === 'gate') return; // 右栏纸条区提示，不打断公屏
-    const why = s.error ? `（${trimDot(s.error)}）` : '';
-    if (s.seat === 'pm') addSys('项目经理这一轮暂时没回应。', [{ text: '重试', run: () => act('pm') }]);
-    else addSys(`${s.name} 这次暂时没回应${why}。`);
   }
   async function onEnded(meta) {
     const room = R;
@@ -687,7 +742,9 @@
       await pull(room);
     } catch {}
     if (room !== R) return;
-    const n = (R.meta.resumedJobs || []).length;
+    // 自动接上的（新派的、或这场会已经派过的）；已经手动接着做的不算
+    const res = R.meta.resumeResults;
+    const n = res ? res.filter((r) => r.ok && r.how !== 'manual').length : (R.meta.resumedJobs || []).length;
     if (n && !R.toldResume) toast(`已自动恢复开会前暂停的 ${n} 项外派任务。`);
     R.toldResume = true;
     poll();
@@ -772,14 +829,24 @@
     }
   }
   function clearEndErr() {
-    if (!R?.endErr) return;
+    if (!R || (!R.endErr && (!R.meta?.endError || R.meta.endError === R.endErrSeen))) return;
     R.endErr = '';
+    R.endErrSeen = R.meta?.endError || null;
     drawAll();
   }
   function skipSeat(seat, btn) {
     if (btn) btn.disabled = true;
     R.skipped.add(seat);
     act('skip', { seat });
+  }
+  // 没回应的重试：项目经理照旧请他收一下；台前代表只请这一位再说一次；把关代表重新写纸条
+  async function retrySeat(seat) {
+    const room = R;
+    room.retrying.add(seat);
+    drawAll();
+    await (seat === 'pm' ? act('pm') : act('retry', { seat }));
+    room.retrying.delete(seat);
+    if (room === R) drawAll();
   }
   async function confirmEnd() {
     const n = (R.meta.pausedJobs || []).length;
@@ -791,7 +858,7 @@
     cancel.textContent = '取消';
     if (ok) endMeeting();
   }
-  // 散会要等经理写完纪要才返回；这段时间公屏底下显示进度
+  // 散会要等写完纪要、接上暂停的外派任务才返回（纪要没写出来也照样散会）；这段时间公屏底下显示进度
   async function endMeeting() {
     const room = R;
     room.endReq = true;
@@ -803,16 +870,55 @@
     try {
       const meta = await mApi(room.id, '/end', { method: 'POST' });
       if (room !== R) return;
-      if (meta?.status === 'ended') await onEnded(meta);
+      if (meta?.status === 'ended') return await onEnded(meta);
+      room.endReq = false;
+      if (meta?.id) room.meta = { ...room.meta, ...meta };
     } catch (e) {
       if (room !== R) return;
       room.endReq = false;
-      room.endErr = trimDot(e.message) || '没有收到纪要';
+      room.endErr = trimDot(e.message) || '没有收到回复';
       try {
         await pull(room);
       } catch {}
-      drawAll();
     }
+    if (room === R) drawAll();
+  }
+  // 纪要没生成出来：请项目经理重新写一次（讨论记录都在）
+  async function regenSummary() {
+    const room = R;
+    if (room.sumReq) return;
+    room.sumReq = true;
+    drawTail();
+    let err = null;
+    try {
+      const meta = await mApi(room.id, '/summary', { method: 'POST' });
+      if (room === R && meta?.id) room.meta = { ...room.meta, ...meta };
+    } catch (e) {
+      err = e;
+    }
+    if (room !== R) return;
+    try {
+      await pull(room);
+    } catch {}
+    if (room !== R) return;
+    room.sumReq = false;
+    room.pick = null;
+    // 没生成出来的原因后台会写进 summaryError，纪要卡上已经有了；别的出错（比如已经有纪要了）才单独提示
+    if (err && !room.meta.summaryError) toast(err.message, true);
+    drawAll();
+  }
+  // 别处在重新生成纪要（或刷新时还没写完）：隔几秒读一次，写完为止
+  function watchSummary() {
+    if (R.sumPoll || R.sumReq) return;
+    const room = R;
+    room.sumPoll = true;
+    later(async () => {
+      try {
+        await pull(room);
+      } catch {}
+      room.sumPoll = false;
+      if (room === R) drawAll();
+    }, 3000);
   }
   async function acceptTasks(keys) {
     const room = R;
@@ -826,11 +932,25 @@
       if (!keys.length && room.meta.reportedTasks == null) room.meta.reportedTasks = 0;
       refresh();
     } catch (e) {
-      if (room === R) room.taskErr = trimDot(e.message);
+      if (room !== R) return;
+      if (e.status === 409) {
+        // 已经确认过了（比如在别的窗口）：重新读一遍，显示已经定下的结果
+        toast(trimDot(e.message), true);
+        try {
+          await pull(room);
+        } catch {}
+        if (room !== R) return;
+        room.pick = null;
+      } else room.taskErr = trimDot(e.message);
     }
-    if (room !== R) return;
     room.taskBusy = false;
     drawTail();
+  }
+  // 外派任务详情在项目页右栏：先回到那个项目再打开
+  function showJob(id) {
+    const project = jobById(id)?.project || R?.meta?.project;
+    if (project) selectProject(project);
+    openJob(id);
   }
   async function toTaskGraph() {
     const m = R.meta;
@@ -878,7 +998,7 @@
       p.pm = h('button', { class: 'btn small', type: 'button', text: '请经理收一下', title: '只让项目经理看一眼现在的讨论，需要你拍板时会向你汇报', onclick: () => act('pm') });
       acts.push(p.again, p.pm, h('button', { class: 'btn small mt-end', type: 'button', text: '散会', title: '结束讨论，让项目经理整理纪要和待办任务', onclick: confirmEnd }));
     }
-    if (ph === 'ended' || ph === 'failed') {
+    if (ph === 'ended') {
       if (m.project) acts.push(h('button', { class: 'btn small', type: 'button', text: '返回项目', onclick: toProject }));
       acts.push(h('button', { class: 'btn small', type: 'button', text: '往期会议纪要', onclick: () => go({ lobby: true }) }));
     } else {
@@ -936,9 +1056,13 @@
 
   // ---------- 暂停提示条 ----------
   const jobById = (id) => S.jobs.find((j) => j.id === id) || null;
-  const jobName = (id) => {
+  const jobName = (id, n = 40) => {
     const j = jobById(id);
-    return j ? firstLine(j.task, 40) : id;
+    return j ? firstLine(j.task, n).replace(/[：:，,、；;\s]+$/, '') : id;
+  };
+  const jobLabel = (id) => {
+    const j = jobById(id);
+    return `${(j && roleForJob(j)?.name) || '外派任务'} · ${jobName(id)}`;
   };
   function drawPaused() {
     const m = R?.meta;
@@ -947,17 +1071,12 @@
     const rows = [];
     if (m && ph !== 'ended' && paused.length) {
       rows.push(['row', `已为你暂停 ${paused.length} 项正在进行的外派任务，散会后会自动接着做。`, true]);
-      if (R.pausedOpen)
-        for (const id of paused) {
-          const j = jobById(id);
-          rows.push(['job', `${(j && roleForJob(j)?.name) || '外派任务'} · ${jobName(id)}`]);
-        }
+      if (R.pausedOpen) for (const id of paused) rows.push(['job', jobLabel(id)]);
     }
-    // 开会前就在跑、开会后还在跑的：没能暂停
-    if (m && ph === 'open' && m.project) {
-      const missed = S.jobs.filter((j) => j.project === m.project && j.status === 'running' && !paused.includes(j.id) && new Date(j.started) < new Date(m.started));
-      if (missed.length) rows.push(['warn', `有 ${missed.length} 项外派任务没能暂停（${missed.map((j) => firstLine(j.task, 24)).join('、')}），它们仍在后台运行。`]);
-    }
+    // 开会时没能暂停的（后台记了原因）：它们还在跑
+    const failed = (m && ph === 'open' && m.pauseFailed) || [];
+    if (failed.length)
+      rows.push(['warn', `有 ${failed.length} 项外派任务没能暂停（${failed.map((f) => jobName(f.job, 24) + (f.reason ? `：${trimDot(f.reason)}` : '')).join('；')}），它们仍在后台运行。`]);
     ui.paused.hidden = !rows.length;
     patch(ui.paused, JSON.stringify([rows, R?.pausedOpen]), () => {
       const out = [];
@@ -1026,19 +1145,32 @@
           h('div', { class: 'mt-ending-l' }, h('span', { class: 'spin' }), h('b', { text: '会议已结束，项目经理正在整理会议纪要和待办任务…' })),
           h('div', { class: 'mt-ending-s', text: line }),
         );
-    } else if (ph === 'failed' || (ph === 'open' && R.endErr)) {
-      const m = R.meta;
-      // 纪要写好了、但暂停的外派任务没接上：照文案稿说清是哪几项
-      const resumeFail = ph === 'failed';
-      const left = (m.pausedJobs || []).filter((id) => !S.jobs.some((j) => j.parent === id && (m.resumedJobs || []).includes(j.id)));
-      const text = resumeFail
-        ? `有 ${left.length} 项暂停的外派任务没能自动恢复（${left.map(jobName).join('、')}），请到项目页手动重派。`
-        : `项目经理刚才没能生成纪要（${R.endErr}）。讨论记录都完整留着，不会丢失。`;
+    } else if (ph === 'open' && endFail()) {
+      const text = endFail();
       sig = 'failed' + text;
-      build = () =>
-        h('div', { class: 'mt-card mt-fail' }, h('div', { text }), h('div', { class: 'row-acts' }, h('button', { class: 'btn small', type: 'button', text: resumeFail ? '再试一次' : '重新生成纪要', onclick: endMeeting })));
+      build = () => h('div', { class: 'mt-card mt-fail' }, h('div', { text }), h('div', { class: 'row-acts' }, h('button', { class: 'btn small', type: 'button', text: '再试一次', onclick: endMeeting })));
     } else if (ph === 'ended') {
-      sig = JSON.stringify(['ended', R.summary, R.meta.proposals, R.meta.accepted, R.meta.reportedTasks, [...(R.pick || [])], R.taskBusy, R.taskErr, S.roles.length]);
+      const m = R.meta;
+      if (m.summarizing && !R.sumReq) watchSummary();
+      const resume = (m.resumeResults || []).map((r) => [r.job, r.ok, r.how, r.newJob, r.reason, jobLabel(r.job)]);
+      sig = JSON.stringify([
+        'ended',
+        R.summary,
+        m.proposals,
+        m.accepted,
+        m.reportedTasks,
+        m.decision,
+        m.summarizing,
+        m.summaryError,
+        m.summaryPath,
+        m.summaryCopyError,
+        resume,
+        [...(R.pick || [])],
+        R.taskBusy,
+        R.taskErr,
+        R.sumReq,
+        S.roles.length,
+      ]);
       build = summaryCard;
     } else if (ph === 'open' && !isBusy() && !RV.q.length && R.meta.round >= 1) {
       const last = R.meta.round;
@@ -1071,13 +1203,56 @@
     }
     return out;
   }
+  // 散会后暂停的外派任务：没能自动恢复的逐项列出原因，已经手动接着做的说一声；每项都能点开外派任务详情
+  function resumeBlock(m) {
+    const res = m.resumeResults || [];
+    const failed = res.filter((r) => !r.ok);
+    const manual = res.filter((r) => r.ok && r.how === 'manual');
+    if (!failed.length && !manual.length) return null;
+    const item = (r, text, open) =>
+      h('li', {}, h('button', { class: 'link', type: 'button', text: jobLabel(r.job), onclick: () => showJob(open) }), text ? h('span', { text: '：' + text }) : null);
+    return h(
+      'div',
+      { class: 'mt-resume' },
+      failed.length
+        ? h('div', { class: 'mt-resume-fail' }, h('b', { text: `有 ${failed.length} 项暂停的外派任务没能自动恢复` }), h('ul', {}, failed.map((r) => item(r, r.reason ? trimDot(r.reason) : '', r.job))))
+        : null,
+      manual.length ? h('ul', { class: 'mt-resume-manual' }, manual.map((r) => item(r, '已手动接着做，没有重复派', r.newJob || r.job))) : null,
+    );
+  }
   function summaryCard() {
     const m = R.meta;
+    const sub = [m.project, m.topic, m.ended ? `历时 ${dur(m.started, m.ended)}` : null].filter(Boolean).join(' · ');
+    const card = (...kids) => h('div', { class: 'mt-card mt-sum' }, h('h3', { text: '会议纪要' }), h('div', { class: 'sub', text: sub }), resumeBlock(m), ...kids);
+    if (m.summarizing || R.sumReq) return card(h('div', { class: 'mt-sum-wait' }, h('span', { class: 'spin' }), '项目经理正在整理会议纪要…'));
+    if (m.summaryError && !m.summaryPath)
+      return card(
+        h(
+          'div',
+          { class: 'mt-sum-fail' },
+          h('span', { text: `项目经理刚才没能生成纪要（${trimDot(m.summaryError)}）。讨论记录都完整留着，不会丢失。` }),
+          h('button', { class: 'btn small', type: 'button', text: '重新生成纪要', onclick: regenSummary }),
+        ),
+      );
     const sm = parseSummary(R.summary);
     const props = m.proposals || [];
+    // 第一次确认过、但任务没写完（写到一半出错）：只能按那次的选择补完
+    const dec = m.decision;
     const done = decided(m);
-    if (!R.pick) R.pick = new Set(props.map((p) => p.key));
+    const locked = !!dec && !done;
+    if (!R.pick || locked) R.pick = new Set(locked ? dec.keys : props.map((p) => p.key));
     const pickN = props.filter((p) => R.pick.has(p.key)).length;
+    const keys = () => props.filter((p) => R.pick.has(p.key)).map((p) => p.key);
+    // 勾了要等别的建议的、而那条没勾：前置不能悄悄丢，确认按钮先不让点
+    let gap = '';
+    for (const p of props) {
+      if (!R.pick.has(p.key)) continue;
+      const q = (p.after || []).map((k) => props.find((x) => x.key === k)).find((x) => x && !R.pick.has(x.key));
+      if (q) {
+        gap = `「${p.title}」要等「${q.title}」，请一起勾选`;
+        break;
+      }
+    }
     const sec = (title, items, empty) =>
       h('section', { class: 'mt-sum-sec' }, h('h4', { text: title }), items.length ? h('ul', {}, items.map((t) => h('li', { text: t }))) : h('p', { class: 'mt-empty', text: empty }));
     const afterNames = (p) =>
@@ -1097,7 +1272,7 @@
       const box = h('input', {
         type: 'checkbox',
         checked: R.pick.has(p.key),
-        disabled: R.taskBusy,
+        disabled: R.taskBusy || locked,
         onchange: (e) => {
           if (e.target.checked) R.pick.add(p.key);
           else R.pick.delete(p.key);
@@ -1112,6 +1287,7 @@
       if (!done) tasksPart.push(h('p', { class: 'mt-sum-hint', text: '勾选你要落实的任务，确认后才会写进任务图，项目经理会盯着推进。' }));
       tasksPart.push(h('ul', { class: 'mt-props' }, props.map(propRow)));
       if (!done) {
+        const still = R.taskBusy || locked;
         tasksPart.push(
           h(
             'div',
@@ -1119,21 +1295,22 @@
             h(
               'div',
               { class: 'mt-sum-all' },
-              h('button', { class: 'link', type: 'button', text: '全选', disabled: R.taskBusy, onclick: () => ((R.pick = new Set(props.map((p) => p.key))), drawTail()) }),
-              h('button', { class: 'link', type: 'button', text: '全不选', disabled: R.taskBusy, onclick: () => ((R.pick = new Set()), drawTail()) }),
+              h('button', { class: 'link', type: 'button', text: '全选', disabled: still, onclick: () => ((R.pick = new Set(props.map((p) => p.key))), drawTail()) }),
+              h('button', { class: 'link', type: 'button', text: '全不选', disabled: still, onclick: () => ((R.pick = new Set()), drawTail()) }),
             ),
             h(
               'div',
               { class: 'row-acts' },
-              h('button', { class: 'btn small', type: 'button', text: '暂不加入', disabled: R.taskBusy, onclick: () => acceptTasks([]) }),
+              h('button', { class: 'btn small', type: 'button', text: '暂不加入', disabled: still, onclick: () => acceptTasks([]) }),
               h('button', {
                 class: 'btn small primary',
                 type: 'button',
                 text: pickN ? `确认加入任务图（已选 ${pickN} 项）` : '请先勾选要加入的任务',
-                disabled: !pickN || R.taskBusy,
-                onclick: () => acceptTasks(props.filter((p) => R.pick.has(p.key)).map((p) => p.key)),
+                disabled: !pickN || !!gap || R.taskBusy,
+                onclick: () => acceptTasks(keys()),
               }),
             ),
+            gap ? h('div', { class: 'mt-sum-gap', text: gap }) : null,
           ),
         );
         if (R.taskErr)
@@ -1142,7 +1319,7 @@
               'div',
               { class: 'mt-sum-err' },
               h('span', { text: `任务没能写进任务图：${R.taskErr}。勾选内容已保留，请再试一次。` }),
-              h('button', { class: 'btn small', type: 'button', text: '重新加入', onclick: () => acceptTasks(props.filter((p) => R.pick.has(p.key)).map((p) => p.key)) }),
+              h('button', { class: 'btn small', type: 'button', text: '重新加入', disabled: !!gap || R.taskBusy, onclick: () => acceptTasks(keys()) }),
             ),
           );
       } else {
@@ -1152,19 +1329,15 @@
             ? h(
                 'div',
                 { class: 'mt-done' },
-                h('span', { text: `已把 ${added.length} 项任务加入任务图。会议纪要已同步给 Claude 桌面软件里的主控，项目经理会盯着落实并向你汇报。` }),
+                h('span', { text: `已把 ${added.length} 项任务加入任务图。主控下次收到你的消息时会一并收到会议纪要，项目经理会盯着落实并向你汇报。` }),
                 m.project ? h('button', { class: 'btn small primary', type: 'button', text: '去任务图看看', onclick: toTaskGraph }) : null,
               )
-            : h('div', { class: 'mt-done none', text: '未新增任务。会议纪要已保留并同步给 Claude 桌面软件里的主控。' }),
+            : h('div', { class: 'mt-done none', text: '未新增任务。会议纪要已保留，主控下次收到你的消息时会一并收到。' }),
         );
       }
     }
-    const sub = [m.project, m.topic, m.ended ? `历时 ${dur(m.started, m.ended)}` : null].filter(Boolean).join(' · ');
-    return h(
-      'div',
-      { class: 'mt-card mt-sum' },
-      h('h3', { text: '会议纪要' }),
-      h('div', { class: 'sub', text: sub }),
+    return card(
+      m.summaryCopyError ? h('p', { class: 'mt-sum-note', text: `纪要没能存进项目的「会议纪要」文件夹（${trimDot(m.summaryCopyError)}），中控里保留了一份。` }) : null,
       sec('已经定下的事', sm.decided, '这次讨论还没有拍板的决定。'),
       sec('还有分歧的地方', sm.disputes, '各方没有未解决的分歧。'),
       h('section', { class: 'mt-sum-sec' }, h('h4', { text: '建议加入任务图' }), ...tasksPart),
@@ -1212,8 +1385,11 @@
     const ph = phase();
     const st = seats.map((s) => [s.seat, s.name, s.model, s.roleId, seatStatus(s), usageOf(s)]);
     const hl = R.hl && R.hl.until > Date.now() ? R.hl.round : null;
-    const gateErr = ph === 'open' && seatOf('gate')?.state === 'error';
-    const sig = JSON.stringify([ph, st, notes.map((n) => [n.seq, n.verification, ago(n.t), R.fresh.has(n.seq)]), verdictSig(), hl, gateErr, R.meta.round, countPublic(), S.roles.map((r) => r.avatarUrl)]);
+    // 把关代表没回应：在纸条区提示，能重新核对（这一轮还在进行时先不让点）
+    const gateErr = retryable().has('gate');
+    const gateWait = gateErr && isBusy();
+    const gateBusy = gateWait || (gateErr && R.retrying.has('gate'));
+    const sig = JSON.stringify([ph, st, notes.map((n) => [n.seq, n.verification, ago(n.t), R.fresh.has(n.seq)]), verdictSig(), hl, gateErr, gateWait, gateBusy, R.meta.round, countPublic(), S.roles.map((r) => r.avatarUrl)]);
     patch(ui.side, sig, () => {
       const row = (s) => {
         const x = seatStatus(s);
@@ -1222,7 +1398,7 @@
           'li',
           { class: `mt-seat ${x.cls}`, title: x.title || '' },
           seatAvatar(s.seat),
-          h('div', { class: 'ms-n' }, h('b', { text: s.name }), h('small', { text: prettyM(s.model) })),
+          h('div', { class: 'ms-n' }, h('b', { text: s.name }), h('small', { text: prettyModel(s.model) })),
           x.text || showSkip
             ? h(
                 'div',
@@ -1271,7 +1447,21 @@
                 { class: 'hud-title' },
                 h('span', { title: '把关代表写给项目经理的提醒，不打断公屏，你随时可以点开看' }, '后台纸条', notes.length ? h('span', { class: 'mt-badge' + (R.fresh.size ? ' pulse' : ''), text: String(notes.length) }) : null),
               ),
-              gateErr ? h('div', { class: 'warn mt-gate-err', text: '把关代表这一轮暂时没回应，没能完成核对。' }) : null,
+              gateErr
+                ? h(
+                    'div',
+                    { class: 'warn mt-gate-err' },
+                    h('span', { text: '把关代表这一轮暂时没回应，没能完成核对。' }),
+                    h('button', {
+                      class: 'btn small',
+                      type: 'button',
+                      text: '重新核对',
+                      disabled: gateBusy,
+                      title: gateWait ? '等这一轮说完就能重试' : '',
+                      onclick: () => retrySeat('gate'),
+                    }),
+                  )
+                : null,
               notes.length ? h('ul', { class: 'mt-notes' }, notes.map(noteCard)) : h('div', { class: 'hud-empty', text: '还没有纸条。把关代表发现事实错误、风险或和现有代码、规矩冲突时，会在这里写给项目经理。' }),
             ),
         h(
@@ -1585,6 +1775,9 @@
     drawTail();
     drawCompose();
     for (const v of R.live.values()) v.render();
+    // 公屏上「没回应」的重试按钮：该不该有、能不能点
+    const rt = retryable();
+    for (const v of R.views.values()) v.sync?.(rt);
   }
 
   // ---------- 往期会议 ----------
@@ -1823,6 +2016,7 @@
     if (page !== 'meeting' || !R?.meta) return;
     drawPaused();
     drawSide();
+    drawTail();
   }
   async function poll() {
     let list;

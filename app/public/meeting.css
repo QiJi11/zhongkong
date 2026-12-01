@@ -211,6 +211,18 @@
 .mt-fail { display: flex; flex-direction: column; gap: 10px; color: color-mix(in srgb, var(--st-blocked) 80%, var(--ink)); background: color-mix(in srgb, var(--st-blocked) 6%, var(--card)); }
 .mt-sum h3 { margin: 0; font-size: 16px; }
 .mt-sum .sub { margin-top: 2px; font-size: 12.5px; color: var(--ink3); }
+/* 纪要还在写 / 没写出来 / 没存进项目文件夹 */
+.mt-sum-wait { display: flex; align-items: center; gap: 9px; margin-top: 14px; font-size: 13.5px; color: var(--ink2); }
+.mt-sum-fail { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.6; background: color-mix(in srgb, var(--st-blocked) 6%, transparent); color: color-mix(in srgb, var(--st-blocked) 80%, var(--ink)); }
+.mt-sum-note { margin: 8px 0 0; font-size: 12px; line-height: 1.55; color: var(--ink3); }
+/* 散会后暂停的外派任务没能自动恢复 / 已手动接着做 */
+.mt-resume { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; font-size: 12.5px; line-height: 1.55; }
+.mt-resume ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.mt-resume li { min-width: 0; word-break: break-word; }
+.mt-resume .link { text-align: left; }
+.mt-resume-fail { padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--st-blocked) 6%, transparent); color: color-mix(in srgb, var(--st-blocked) 80%, var(--ink)); }
+.mt-resume-fail b { display: block; margin-bottom: 3px; font-weight: 600; }
+.mt-resume-manual { padding: 0 12px; color: var(--ink2); }
 .mt-sum-sec { margin-top: 16px; }
 .mt-sum-sec h4 { margin: 0 0 6px; font-size: 13px; font-weight: 650; color: var(--ink2); }
 .mt-sum-sec ul:not(.mt-props) { margin: 0; padding-left: 20px; line-height: 1.65; }
@@ -228,6 +240,7 @@ label.mt-prop:hover { background: var(--hover); }
 .mt-prop .pid code { font-size: 11.5px; color: var(--st-done); font-weight: 600; }
 .mt-sum-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
 .mt-sum-all { display: flex; gap: 14px; }
+.mt-sum-gap { flex-basis: 100%; margin-top: -4px; text-align: right; font-size: 12px; color: color-mix(in srgb, var(--st-review) 85%, var(--ink)); }
 .mt-sum-err { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; font-size: 12.5px; color: var(--st-blocked); }
 .mt-done { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 13px; background: color-mix(in srgb, var(--st-done) 10%, transparent); color: color-mix(in srgb, var(--st-done) 70%, var(--ink)); }
 .mt-done.none { background: var(--sunk); color: var(--ink2); }
@@ -298,7 +311,7 @@ dialog.mt-lightbox img { display: block; max-width: 92vw; max-height: 88vh; bord
 .mt-badge { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--st-review); color: #fff; font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; vertical-align: 1px; }
 .mt-badge.pulse { animation: mt-pop 0.5s ease-out; }
 @keyframes mt-pop { 40% { transform: scale(1.3); } }
-.mt-gate-err { margin-bottom: 8px; }
+.mt-gate-err { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
 .mt-notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .mt-note { position: relative; padding: 9px 10px 9px 12px; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line); font-size: 12.5px; transition: box-shadow 0.2s; }
 .mt-note::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--line2); }

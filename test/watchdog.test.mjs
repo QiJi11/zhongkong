@@ -83,6 +83,11 @@ test('同一个会话或工作树同一时间只许一单在跑：命令行和�
   const request = await api(f);
   assert.deepEqual(await request('/api/jobs/cx-old/resume', 'POST', { text: '再补一句' }), { code: 409, body: { error: 'cx-run1 还在跑，等它结束', job: 'cx-run1' } });
   assert.deepEqual((await request('/api/jobs/cx-run2/resume', 'POST', { text: '再补一句' })).body.job, 'cx-run2');
+  // 别的原因被拒（这里是没有会话号）：回 400，原因当报错给页面显示
+  C.saveJob({ ...base, id: 'cx-nosess', status: 'done' });
+  const refused = await request('/api/jobs/cx-nosess/resume', 'POST', { text: '再补一句' });
+  assert.equal(refused.code, 400);
+  assert.match(refused.body.error, /没有记录到会话号/);
   assert.equal(C.readJobs().filter((j) => j.parent).length, 0);
   // 那一单结束了就能续接
   C.updateJob('cx-run1', { status: 'done' });

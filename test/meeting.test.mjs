@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { EventEmitter, once } from 'node:events';
-import { execFileSync } from 'node:child_process';
-import { fixture, until } from './fixture.mjs';
+import { execFileSync, spawn } from 'node:child_process';
+import { api, fixture, until } from './fixture.mjs';
 import { parseFront, parseManager, parseNotes, parseSummary, visibleMessages } from '../lib/meeting.mjs';
 
 const speech = (who, next = '按顺序') => '[轻重] 建议\n[正文]\n' + who + '发言\n[下一位] ' + next;
@@ -52,6 +52,10 @@ function fakeCommand() {
   fs.appendFileSync(dir, JSON.stringify({ args, seat, text, cwd:process.cwd(), meeting:process.env.ZK_MEETING }) + '\n');
   const answer = text.includes('现在散会，请') ? config.summary : config.answers[seat] || '[跳过]';
   const out = (v) => console.log(JSON.stringify(v));
+  // 模拟代表没回应：exit 进程出错退出，silent 什么都不说
+  if (config.fail?.[seat] === 'exit') process.exit(3);
+  if (config.fail?.[seat] === 'silent') return;
+  const cut = config.cut?.[seat] ?? 15;
   setTimeout(() => {
     if (codex) {
       out({ type:'thread.started', thread_id:'thread-' + seat });
@@ -66,7 +70,7 @@ function fakeCommand() {
     } else {
       out({ type:'system', subtype:'init', session_id:'claude-' + seat });
       out({ type:'assistant', message:{ content:[{ type:'tool_use', name:'Read', input:{ file_path:'/项目/入口.js' } }] } });
-      for (const [type, text] of [['thinking_delta','私有思考'], ['text_delta',answer.slice(0,15)], ['text_delta',answer.slice(15)]]) {
+      for (const [type, text] of [['thinking_delta','私有思考'], ['text_delta',answer.slice(0,cut)], ['text_delta',answer.slice(cut)]]) {
         out({ type:'stream_event', event:{ type:'content_block_delta', delta:{ type, text } } });
       }
       out({ type:'result', result:answer, usage:{ input_tokens:10, cache_read_input_tokens:4, output_tokens:3 } });
@@ -81,7 +85,8 @@ async function setup(t, meeting = {}) {
   fs.writeFileSync(fake, '#!/usr/bin/env node\n(' + fakeCommand.toString() + ')();', { mode:0o755 });
   f.config({ ...Object.fromEntries(['claude','codex','gemini'].map((k) => [k, { command:fake }])), meeting });
   const models = Object.fromEntries(Object.entries(f.C.loadConfig().meeting.seats).map(([id, s]) => [s.model, id]));
-  const plan = (answers = {}, delay = {}) => f.C.writeJSON(path.join(f.home, 'answers.json'), { models, summary, answers: { pm:'[继续听]', gate:'[无纸条]', ...answers }, delay });
+  // more：summary 换一份纪要，fail 让某席没回应，cut 是 Claude 正文分两段推的位置
+  const plan = (answers = {}, delay = {}, more = {}) => f.C.writeJSON(path.join(f.home, 'answers.json'), { models, summary, answers: { pm:'[继续听]', gate:'[无纸条]', ...answers }, delay, ...more });
   plan();
   const calls = () => f.C.readText(path.join(f.home, 'calls.jsonl')).trim().split('\n').filter(Boolean).map((s) => JSON.parse(s));
   const open = (more = {}) => M.getMeeting(M.startMeeting({ project:'甲', topic:'议题', ...more }).id);
@@ -146,13 +151,16 @@ test('打断旧轮、跳过、发言超时与只请经理收口', async (t) => {
   assert.ok(room.messages.every((m) => m.text !== '旧内容发言'));
   room.startRound('say', { text:'跳过本席' });
   assert.ok(await until(() => calls().at(-1)?.seat === 'content'));
-  room.skip();
+  room.skip('content');
   await room.run.done;
   assert.ok(room.messages.some((m) => m.round === 3 && m.from === 'backend'));
   room.startRound('say', { text:'超时', mentions:['content'] });
   await room.run.done;
   assert.equal(room.meta.seats[0].state, 'error');
-  assert.match(room.meta.seats[0].error, /超时/);
+  assert.equal(room.meta.seats[0].error, '等待超时');
+  // 被打断（第 1 轮）、被跳过的不算没回应；第 3 轮内容代表第二次发言和第 4 轮都是超时
+  assert.deepEqual(room.messages.filter((m) => m.kind === 'seat-error').map((m) => [m.from, m.channel, m.seat, m.round, m.reason]),
+    [['system','system','content',3,'等待超时'], ['system','system','content',4,'等待超时']]);
   const before = calls().length;
   room.startRound('pm');
   await room.run.done;
@@ -189,6 +197,9 @@ test('同项目暂停两张真实运行的假工单，散会续接或重派，�
     assert.match(hook(), /先放下手头的事/);
     await Promise.all([room.end(), room.end()]);
     assert.equal(room.meta.status,'ended');
+    assert.equal(room.meta.ending, false);
+    assert.deepEqual(room.meta.resumeResults.map((r) => [r.job, r.ok, r.how, r.newJob]),
+      room.meta.pausedJobs.map((id, i) => [id, true, 'resumed', room.meta.resumedJobs[i]]));
     assert.match(fs.readFileSync(room.meta.summaryPath,'utf8'), /用户拍板甲/);
     assert.ok(room.meta.summaryPath.startsWith(path.join(project,'会议纪要') + path.sep));
     assert.deepEqual(fs.readFileSync(path.join(room.dir,'summary.md')), fs.readFileSync(room.meta.summaryPath));
@@ -352,4 +363,266 @@ test('zk meeting start 把议题、前情、项目和口令交给后台并打印
     'meeting','start','--project',project,'议题甲','--brief','前情乙'],
   { cwd:home, env:{...process.env, HOME:home, ZK_PORT:'7788'}, encoding:'utf8' });
   assert.equal(out, '会议号：mt-0101-123456-0001\n中控地址：http://127.0.0.1:7788\n');
+});
+
+// 假的「正在运行的外派任务」：真起一个独立进程组的 sleep 当运行进程，工单文件直接写进 state
+function runningJob(t, C, fields = {}) {
+  const child = spawn('sleep', ['30'], { detached:true, stdio:'ignore' });
+  t.after(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} });
+  return C.saveJob({ id:C.newId('cx'), kind:'codex', mode:'read', project:'甲', task:'原来的任务', status:'running',
+    pid:child.pid, started:C.now(), warnings:[], ...fields });
+}
+
+test('开会暂停：没有进程号、停止信号发不出去的记进 pauseFailed 并恢复原样，不影响其余', async (t) => {
+  const { C, open } = await setup(t);
+  const starting = C.saveJob({ id:C.newId('cx'), kind:'codex', mode:'read', project:'甲', task:'刚派出', status:'running', started:C.now(), warnings:['旧提醒'] });
+  const blocked = runningJob(t, C, { warnings:['旧提醒'] });
+  const paused = runningJob(t, C);
+  const elsewhere = runningJob(t, C, { project:'乙' });
+  const kill = process.kill;
+  t.after(() => { process.kill = kill; });
+  process.kill = (pid, signal) => {
+    if (signal === 'SIGTERM' && Math.abs(pid) === blocked.pid) throw Object.assign(new Error('不许'), { code:'EPERM' });
+    return kill.call(process, pid, signal);
+  };
+  const room = open();
+  process.kill = kill;
+  assert.deepEqual(room.meta.pausedJobs, [paused.id]);
+  assert.deepEqual(room.meta.pauseFailed.toSorted((a, b) => a.job.localeCompare(b.job)),
+    [{ job:starting.id, reason:'刚派出、还没开始运行，没法暂停' }, { job:blocked.id, reason:'没能让它停下来' }].toSorted((a, b) => a.job.localeCompare(b.job)));
+  for (const id of [starting.id, blocked.id]) {
+    const job = C.getJob(id);
+    assert.deepEqual([job.stopRequested, job.pausedByMeeting, job.warnings], [undefined, undefined, ['旧提醒']]);
+  }
+  assert.equal(C.getJob(paused.id).pausedByMeeting, room.meta.id);
+  assert.ok(await until(() => !C.isAlive(paused.pid)));
+  assert.ok(C.isAlive(blocked.pid));
+  assert.equal(C.getJob(elsewhere.id).stopRequested, undefined);
+  assert.deepEqual(C.recentEvents().filter((e) => e.event === 'meeting_pause').map((e) => e.job), [paused.id]);
+});
+
+test('散会恢复外派任务：开会期间不许手动续接；已有续接的不再重派；恢复失败照样散会并放进待处理；进程不退出的有上限', async (t) => {
+  const { C, zk, open, project, home } = await setup(t);
+  const manual = runningJob(t, C, { cwd:project });
+  const existing = runningJob(t, C, { cwd:project });
+  const broken = runningJob(t, C, { cwd:path.join(project, '不在了') });
+  const room = open();
+  assert.equal(room.meta.pausedJobs.length, 3);
+  assert.ok(await until(() => [manual, existing, broken].every((j) => !C.isAlive(j.pid))));
+  const refusal = (id) => { try { zk(['codex','resume',id,'补充要求']); return ''; } catch (e) { return e.stderr; } };
+  assert.match(refusal(manual.id), /这项外派任务因紧急会议暂停，散会后会自动接着做/);
+  // 一项是手动续接过的（比如开会前就在路上），一项是这场会已经派过的（上次散会没走完）
+  const child = (parent, more) => C.saveJob({ id:C.newId('cx'), kind:'codex', mode:'read', project:'甲', cwd:project,
+    task:'补充', parent, status:'done', started:C.now(), warnings:[], ...more });
+  const hand = child(manual.id);
+  const again = child(existing.id, { resumedFromMeeting:room.meta.id });
+  const jobs = C.readJobs().length;
+  await room.end();
+  assert.equal(room.meta.status, 'ended');
+  assert.equal(C.readJobs().length, jobs);
+  const results = Object.fromEntries(room.meta.resumeResults.map((r) => [r.job, r]));
+  assert.deepEqual(results[manual.id], { job:manual.id, ok:true, how:'manual', newJob:hand.id });
+  assert.deepEqual(results[existing.id], { job:existing.id, ok:true, how:'existing', newJob:again.id });
+  assert.deepEqual(results[broken.id], { job:broken.id, ok:false, how:'resumed', reason:'原来的工作目录已经不在了' });
+  assert.deepEqual(room.meta.resumedJobs, [again.id]);
+  const item = C.listInbox().find((i) => i.key === 'meeting-resume:' + room.meta.id + ':' + broken.id);
+  assert.deepEqual([item.title, item.detail, item.jobId, item.project], ['散会后外派任务没能自动恢复', '原来的工作目录已经不在了', broken.id, '甲']);
+  // 散会以后不再拦（这一项没有会话号，换成这句）
+  assert.match(refusal(manual.id), /没有记录到会话号/);
+  // 原来的进程到点还没退出：算失败，不杀它
+  const { resumeMeetingJob } = await import(path.join(home, 'lib/zk.mjs'));
+  const alive = runningJob(t, C, { cwd:project, pausedByMeeting:'mt-0101-000000-abcd', stopRequested:true });
+  await assert.rejects(resumeMeetingJob(alive.id, 'mt-0101-000000-abcd', { deadline:Date.now() + 100 }), { message:'原来的进程还没退出' });
+  assert.ok(C.isAlive(alive.pid));
+});
+
+test('纪要写不成照样散会、记下原因，重新生成后补上；复制进项目失败只记一句', async (t) => {
+  const { C, M, open, plan, project } = await setup(t);
+  const room = open();
+  const events = [];
+  room.subscribe(0, (e, d) => events.push([e, structuredClone(d)]));
+  plan({}, {}, { summary:'半份纪要' });
+  await room.end();
+  assert.equal(room.meta.status, 'ended');
+  assert.deepEqual([room.meta.ending, room.meta.summarizing, room.meta.summaryError, room.meta.summaryPath],
+    [false, false, '项目经理没有交回完整的会议纪要', undefined]);
+  const metas = events.filter(([e]) => e === 'meta').map(([, d]) => d);
+  assert.ok(metas.some((m) => m.ending === true && m.status === 'open'));
+  assert.ok(metas.some((m) => m.summarizing === true));
+  assert.ok(metas.some((m) => m.status === 'ended' && m.ending === false));
+  assert.ok(events.some(([e]) => e === 'ended'));
+  assert.throws(() => room.accept([]), { status:409, message:'这场会还没有纪要，没有可勾选的建议任务' });
+  assert.deepEqual(M.meetingContext('甲'), []);
+  assert.throws(() => M.getMeeting(M.startMeeting({ project:null, topic:'别的会' }).id).regenerateSummary(), { status:409 });
+  // 项目里「会议纪要」被同名文件占了：纪要留在中控，只记一句
+  fs.writeFileSync(path.join(project, '会议纪要'), '挡路');
+  plan();
+  const done = await room.regenerateSummary();
+  assert.deepEqual([done.summaryError, done.summaryPath, done.summaryCopyError, done.proposals.length],
+    [null, path.join(room.dir, 'summary.md'), '同名文件已经存在', 3]);
+  assert.match(fs.readFileSync(done.summaryPath, 'utf8'), /用户拍板甲/);
+  assert.match(M.meetingContext('甲')[0], /用户拍板甲/);
+  assert.throws(() => room.regenerateSummary(), { status:409, message:'这场会已经有纪要了' });
+  // 有建议任务的等勾选时再记 meeting_end；没有的重新生成成功就记
+  assert.equal(C.recentEvents().filter((e) => e.event === 'meeting_end').length, 0);
+  const plain = M.getMeeting(M.startMeeting({ project:null, topic:'没有任务的会' }).id);
+  plan({}, {}, { summary:'[会议纪要]\n[已经定下的事]\n- 定了\n[还有分歧的地方]\n无\n[建议任务]\n无\n[/会议纪要]', fail:{ pm:'exit' } });
+  await plain.end();
+  assert.equal(plain.meta.summaryError, '程序意外退出');
+  plan({}, {}, { summary:'[会议纪要]\n[已经定下的事]\n- 定了\n[还有分歧的地方]\n无\n[建议任务]\n无\n[/会议纪要]' });
+  await plain.regenerateSummary();
+  assert.deepEqual(C.recentEvents().filter((e) => e.event === 'meeting_end').map((e) => e.meeting), [plain.meta.id]);
+});
+
+test('后台重启后：没走完的散会和纪要改成失败提示，再点散会能走完并清掉提示', async (t) => {
+  const { C, home, open } = await setup(t);
+  const room = open();
+  const file = path.join(room.dir, 'meta.json');
+  C.writeJSON(file, { ...C.readJSON(file), ending:true, summarizing:true });
+  const restarted = await import(path.join(home, 'lib/meeting.mjs') + '?restart-ending');
+  const again = restarted.getMeeting(room.meta.id);
+  assert.deepEqual([again.meta.ending, again.meta.summarizing, again.meta.endError, again.meta.summaryError],
+    [false, false, '中控后台重启了，散会没走完，请再点一次「散会」', '中控后台重启了，纪要没写完，请重新生成']);
+  assert.equal(C.readJSON(file).endError, again.meta.endError);
+  assert.equal(again.meta.status, 'open');
+  await again.end();
+  assert.deepEqual([again.meta.status, again.meta.endError, again.meta.summaryError], ['ended', null, null]);
+  assert.ok(again.meta.summaryPath);
+});
+
+test('勾选建议任务：漏勾前置被拒；只认第一次确认，相同选择照常、不同选择被拒', async (t) => {
+  const { C, open } = await setup(t);
+  const room = open();
+  await room.end();
+  assert.throws(() => room.accept(['p1']), { status:400, message:'「发布」要等「整理」，请一起勾选' });
+  assert.deepEqual([room.meta.decision, C.loadTasks('甲').tasks.length], [null, 0]);
+  const events = [];
+  room.subscribe(0, (e, d) => events.push([e, structuredClone(d)]));
+  room.accept(['p2','p1']);
+  assert.deepEqual(room.meta.decision.keys, ['p2','p1']);
+  assert.ok(Date.parse(room.meta.decision.at));
+  assert.ok(events.some(([e, d]) => e === 'meta' && d.decision?.keys.length === 2));
+  room.accept(['p1','p2','p1']);
+  assert.equal(C.loadTasks('甲').tasks.length, 2);
+  for (const keys of [['p3'], [], ['p1','p2','p3']]) {
+    assert.throws(() => room.accept(keys), { status:409, message:'这场会的建议任务已经确认过了' });
+  }
+  assert.equal(C.loadTasks('甲').tasks.length, 2);
+  assert.deepEqual(C.readJSON(path.join(room.dir, 'meta.json')).decision.keys, ['p2','p1']);
+  // 第一次选了「暂不加入」，之后再勾也不行
+  const later = (await setup(t)).open();
+  await later.end();
+  later.accept([]);
+  assert.deepEqual(later.meta.decision.keys, []);
+  assert.throws(() => later.accept(['p3']), { status:409, message:'这场会的建议任务已经确认过了' });
+});
+
+test('Claude 代表不带外接工具；每次发言第一段带轻重；没回应的记成只给项目经理看的系统消息', async (t) => {
+  const { open, plan, calls } = await setup(t);
+  const room = open({ seats:['content','backend','pm'] });
+  const key = '[轻重] 重要\n[回应] 后端代表\n[为什么重要] 要先定\n[正文]\n先定接口再说\n[下一位] 按顺序';
+  plan({ content:key }, {}, { cut:{ content:key.indexOf('[正文]') + 6 }, fail:{ backend:'exit' } });
+  const events = [];
+  room.subscribe(0, (e, d) => events.push([e, structuredClone(d)]));
+  room.startRound('say', { text:'查一下', mentions:['backend'] });
+  await room.run.done;
+  const fields = (m) => [m.from, m.system, m.channel, m.kind, m.seat, m.round, m.reason];
+  assert.deepEqual(room.messages.filter((m) => m.kind).map(fields), [['system', true, 'system', 'seat-error', 'backend', 1, '程序意外退出']]);
+  assert.equal(room.meta.seats.find((s) => s.seat === 'backend').state, 'error');
+  assert.match(calls().at(-1).text, /seat-error/);
+  assert.equal(room.usage().public, 1);
+  room.startRound('say', { text:'说说', mentions:['content'] });
+  await room.run.done;
+  const content = calls().find((c) => c.seat === 'content');
+  assert.doesNotMatch(content.text, /seat-error|程序意外退出/);
+  for (const c of calls().filter((c) => ['content','pm'].includes(c.seat))) assert.ok(c.args.includes('--strict-mcp-config'));
+  const deltas = events.filter(([e, d]) => e === 'delta' && d.seat === 'content').map(([, d]) => d);
+  // 这一轮内容代表说了两次：每次的第一段都带轻重，后面的只有席位和文字
+  const first = { seat:'content', text:'先', importance:'key', why:'要先定', replyTo:'后端代表' };
+  assert.deepEqual(deltas, [first, { seat:'content', text:'定接口再说' }, first, { seat:'content', text:'定接口再说' }]);
+  plan({}, {}, { fail:{ backend:'silent' } });
+  room.startRound('say', { text:'再查', mentions:['backend'] });
+  await room.run.done;
+  assert.equal(room.messages.findLast((m) => m.kind === 'seat-error').reason, '没有收到回复');
+});
+
+test('重试：台前只请这一位再说一次再走纸条和经理，把关重新写纸条再请经理；不加轮次；这一轮没完时拒绝', async (t) => {
+  const { open, plan, calls } = await setup(t);
+  const room = open();
+  plan({}, {}, { fail:{ content:'exit' } });
+  room.startRound('say', { text:'看看', mentions:['content'] });
+  await room.run.done;
+  plan({ content:speech('设计'), gate:note });
+  const before = calls().length;
+  room.retry('content');
+  assert.throws(() => room.retry('gate'), { status:409, message:'这一轮还在进行，等说完再重试' });
+  await room.run.done;
+  assert.deepEqual(calls().slice(before).map((c) => c.seat), ['content','gate','pm']);
+  assert.equal(room.meta.round, 1);
+  assert.ok(room.messages.some((m) => m.from === 'content' && m.round === 1 && m.text === '设计发言'));
+  assert.ok(room.messages.some((m) => m.channel === 'note' && m.round === 1 && m.noteId === '纸条1'));
+  const middle = calls().length;
+  room.retry('gate');
+  await room.run.done;
+  assert.deepEqual(calls().slice(middle).map((c) => c.seat), ['gate','pm']);
+  assert.equal(room.meta.round, 1);
+  assert.ok(room.messages.some((m) => m.noteId === '纸条2'));
+  assert.throws(() => room.retry('pm'), { status:400 });
+  await room.end();
+  assert.throws(() => room.retry('content'), { status:409 });
+});
+
+test('跳过只停你点的那一位：不是正在发言的席位就什么都不做', async (t) => {
+  const { open, plan, calls } = await setup(t);
+  const room = open({ seats:['content','backend','pm'] });
+  plan({ content:speech('设计') }, { content:400 });
+  room.startRound('say', { text:'看看', mentions:['content'] });
+  assert.ok(await until(() => calls().at(-1)?.seat === 'content'));
+  for (const seat of ['backend', 'pm', undefined]) assert.equal(room.skip(seat), room.meta);
+  await room.run.done;
+  assert.ok(room.messages.some((m) => m.from === 'content' && m.round === 1 && m.text === '设计发言'));
+  const said = calls().filter((c) => c.seat === 'content').length;
+  room.startRound('say', { text:'再看', mentions:['content'] });
+  assert.ok(await until(() => calls().filter((c) => c.seat === 'content').length === said + 1));
+  room.skip('content');
+  await room.run.done;
+  assert.equal(room.messages.filter((m) => m.from === 'content' && m.round === 2).length, 0);
+  assert.equal(room.meta.seats[0].state, 'passed');
+  assert.equal(room.messages.filter((m) => m.kind === 'seat-error').length, 0);
+  assert.equal(calls().at(-1).seat, 'pm');
+});
+
+test('会议接口：retry、summary、skip 带席位，列表认出上次没走完的散会', async (t) => {
+  const f = await setup(t);
+  const { C, M, plan } = f;
+  const request = await api(f);
+  const meta = (await request('/api/meetings', 'POST', { project:'甲', topic:'议题' })).body;
+  const base = '/api/meetings/' + meta.id;
+  const room = M.getMeeting(meta.id);
+  plan({}, {}, { fail:{ content:'exit' } });
+  assert.equal((await request(base + '/say', 'POST', { text:'看看', mentions:['content'] })).code, 200);
+  await room.run.done;
+  plan({ content:speech('设计') }, { content:300 });
+  assert.equal((await request(base + '/retry', 'POST', { seat:'content' })).code, 200);
+  const busy = await request(base + '/retry', 'POST', { seat:'content' });
+  assert.deepEqual([busy.code, busy.body.error], [409, '这一轮还在进行，等说完再重试']);
+  const skip = await request(base + '/skip', 'POST', { seat:'backend' });
+  assert.deepEqual([skip.code, skip.body.id], [200, meta.id]);
+  await room.run.done;
+  assert.ok(room.messages.some((m) => m.from === 'content' && m.text === '设计发言'));
+  plan({}, {}, { summary:'半份纪要' });
+  const ended = await request(base + '/end', 'POST');
+  assert.deepEqual([ended.code, ended.body.status, ended.body.summaryError], [200, 'ended', '项目经理没有交回完整的会议纪要']);
+  plan();
+  const regenerated = await request(base + '/summary', 'POST');
+  assert.deepEqual([regenerated.code, regenerated.body.summaryError], [200, null]);
+  assert.ok(regenerated.body.summaryPath);
+  assert.equal((await request(base + '/summary', 'POST')).code, 409);
+  // 盘上还挂着散会中的会（上次后台没走完、这次还没打开过）：列表里就改成失败提示
+  const id = C.newId('mt');
+  fs.mkdirSync(path.join(C.STATE, 'meetings', id));
+  fs.writeFileSync(path.join(C.STATE, 'meetings', id, 'messages.jsonl'), '');
+  C.writeJSON(path.join(C.STATE, 'meetings', id, 'meta.json'), { ...meta, id, status:'open', ending:true });
+  const listed = (await request('/api/meetings?status=open')).body.meetings.find((m) => m.id === id);
+  assert.deepEqual([listed.ending, listed.endError], [false, '中控后台重启了，散会没走完，请再点一次「散会」']);
 });

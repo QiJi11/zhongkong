@@ -41,7 +41,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '14';
+export const ZK_VERSION = '15';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -300,7 +300,10 @@ async function handleApi(req, res, url) {
       if (method === 'POST') return send(res, 200, startMeeting(body));
       if (method === 'GET') {
         const project = url.searchParams.get('project');
-        return send(res, 200, { meetings: listMeetings({ project: project || undefined, status: url.searchParams.get('status') }) });
+        // 还挂着散会中、写纪要中的，经 getMeeting 认一下：上次后台没走完的会改成失败提示
+        const meetings = listMeetings({ project: project || undefined, status: url.searchParams.get('status') })
+          .map((m) => (m.ending || m.summarizing ? getMeeting(m.id).meta : m));
+        return send(res, 200, { meetings });
       }
     }
     const room = getMeeting(parts[2]);
@@ -326,16 +329,18 @@ async function handleApi(req, res, url) {
       return;
     }
     if (method === 'POST' && parts.length === 4) {
+      const quota = () => {
+        const short = codexUsage()?.short;
+        return claudeUsage()?.short?.used >= 80 || ((!short?.minutes || short.minutes === 300) && short?.used >= 80);
+      };
       switch (action) {
         case 'upload': return send(res, 200, room.upload(body.dataUrl));
-        case 'say': case 'again': case 'pm':
-          return send(res, 200, room.startRound(action, body, () => {
-            const short = codexUsage()?.short;
-            return claudeUsage()?.short?.used >= 80 || ((!short?.minutes || short.minutes === 300) && short?.used >= 80);
-          }));
-        case 'skip': room.skip(); return send(res, 200, room.meta);
+        case 'say': case 'again': case 'pm': return send(res, 200, room.startRound(action, body, quota));
+        case 'retry': return send(res, 200, room.retry(body.seat, quota));
+        case 'skip': return send(res, 200, room.skip(body.seat));
         case 'interrupt': room.requireOpen(); await room.interrupt(); return send(res, 200, room.meta);
         case 'end': return send(res, 200, await room.end());
+        case 'summary': return send(res, 200, await room.regenerateSummary());
         case 'tasks': return send(res, 200, room.accept(body.accept));
       }
     }
@@ -481,6 +486,8 @@ async function handleApi(req, res, url) {
       if (b) return send(res, 409, { error: `${b.id} 还在跑，等它结束`, job: b.id });
       const r = runZk([job.kind, 'resume', job.id, text]);
       if (!r.ok && (b = busy())) return send(res, 409, { error: `${b.id} 还在跑，等它结束`, job: b.id });
+      // 被拒绝（比如开会期间被会议暂停的）：把原因当报错回给页面
+      if (!r.ok) return send(res, 400, { error: r.out.split('\n').filter(Boolean).pop() || '没能接着做' });
       return send(res, 200, r);
     }
   }
