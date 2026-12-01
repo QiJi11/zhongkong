@@ -109,7 +109,8 @@ test('08:00 出报，经真实职位入口派两次，重启接续、通知和�
   const server = await import(path.join(f.home, 'app/server.mjs'));
   C.writeJSON(path.join(f.project, C.PROJECT_META), { code: f.home });
   assert.equal(C.projectOf(f.financeDir), '甲', '代码目录本来会被归到项目，报表派活要显式留空');
-  C.saveRoles([...C.loadRoles(), { id: 'cfo', name: '首席财务官', engine: 'codex', mode: 'read', model: 'gpt-6.2-astra' }]);
+  // 默认职位表里已经有首席财务官：换成测试用的这一份
+  C.saveRoles([...C.loadRoles().filter((r) => r.id !== 'cfo' && r.name !== '首席财务官'), { id: 'cfo', name: '首席财务官', engine: 'codex', mode: 'read', model: 'gpt-6.2-astra' }]);
   const codex = fakeCommand(f, 'fake-codex', `const fs = require('node:fs'), args = process.argv.slice(2);
 fs.writeFileSync('cfo-args.json', JSON.stringify(args));
 fs.writeFileSync(args[args.indexOf('-o')+1], ${JSON.stringify(JSON.stringify(cfo))});
