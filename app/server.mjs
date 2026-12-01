@@ -7,7 +7,7 @@ import zlib from 'node:zlib';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as C from '../lib/core.mjs';
-import { latestMainAction, projectFeed } from '../lib/feed.mjs';
+import { latestMainAction, projectEventStates, projectFeed, projectSessionStates } from '../lib/feed.mjs';
 import * as history from '../lib/history.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
@@ -40,45 +40,36 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '10';
+export const ZK_VERSION = '11';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
 if (!/UTF-?8/i.test(process.env.LANG || '')) process.env.LANG = 'en_US.UTF-8';
 
 // ---------- 状态 ----------
-const STATE_OF_EVENT = { prompt: 'working', stop: 'idle', start: 'idle', end: 'idle', idle: 'idle', permission: 'needs' };
-
-function isSessionEvent(e) {
-  return e.event === 'notification' || Object.hasOwn(STATE_OF_EVENT, e.event);
+// 每个项目的对话状态：钩子给每个对话写的最新状态（state/sessions，最近 7 天改过的），按项目合并。
+// 一个状态文件都还没有（刚升级、还没有对话触发过新钩子）时，退回按事件文件里每个项目的最后一件事算。
+// 事件到状态的对应（STATE_OF_EVENT、isSessionEvent，含 resume：批准以后接着干活）在 lib/feed.mjs
+function projectStates() {
+  const records = C.readSessionStates();
+  return records ? projectSessionStates(records) : projectEventStates(C.recentEvents());
 }
 
 function snapshotState() {
   cfg = C.loadConfig();
-  const events = C.recentEvents().filter(isSessionEvent);
-  const transcripts = lastTranscripts(events);
-  const lastByProject = new Map();
-  for (const e of events) if (e.project) lastByProject.set(e.project, e);
+  const states = projectStates();
   const jobs = C.listJobs(200);
   const contexts = claudeContexts();
   const lib = avatarLibrary();
   const projects = C.listProjects().map((p) => {
-    let state = 'off';
-    let since = null;
-    let message = '';
-    // 对话在桌面软件里：只看钩子报上来的最后一件事；对话结束了就算没在运行
-    const e = lastByProject.get(p.name);
-    if (e && e.event !== 'end') {
-      since = e.t;
-      state = e.event === 'notification' ? (e.waitKind === 'permission' ? 'needs' : 'idle') : STATE_OF_EVENT[e.event] || 'idle';
-      if (state === 'needs') message = e.message || '';
-    }
+    const s = states.get(p.name);
+    const state = s?.state || 'off';
     return {
       ...p,
       state,
-      since,
-      message,
-      mainAction: state === 'working' ? mainActionFor(p, transcripts) : null,
+      since: s?.since ?? null,
+      message: s?.message || '',
+      mainAction: state === 'working' ? mainActionFor(p, s.transcript) : null,
       runningJobs: jobs.filter((j) => j.project === p.name && j.status === 'running').length,
       context: contexts[p.name] || null,
     };
@@ -220,14 +211,8 @@ function codexUsage() {
 }
 
 // ---------- 主控现在在做什么：读 Claude Code 的会话记录 ----------
-function lastTranscripts(events) {
-  const map = new Map();
-  for (const e of events) if (e.project && e.transcript) map.set(e.project, e.transcript);
-  return map;
-}
-
-function transcriptFor(p, known) {
-  const fromHook = known.get(p.name);
+// fromHook：决定项目状态的那个对话的记录文件
+function transcriptFor(p, fromHook) {
   if (fromHook && fs.existsSync(fromHook)) return fromHook;
   // 还没收到钩子：按 Claude Code 的目录规则找这个项目最新的会话记录
   const dir = path.join(HOME, '.claude', 'projects', p.dir.replace(/[^a-zA-Z0-9]/g, '-'));
@@ -244,8 +229,8 @@ function transcriptFor(p, known) {
 }
 
 const mainActions = new Map();
-function mainActionFor(p, known) {
-  const file = transcriptFor(p, known);
+function mainActionFor(p, transcript) {
+  const file = transcriptFor(p, transcript);
   if (!file) return null;
   try {
     const { size, mtimeMs } = fs.statSync(file);
@@ -370,10 +355,11 @@ async function handleApi(req, res, url) {
     if (parts[2] === 'trash' && body.id) return send(res, 200, C.trashSkill(String(body.id)));
   }
 
-  // 归档里的项目：恢复、彻底删除（移到废纸篓）
-  if (parts[1] === 'archived' && parts[2] && method === 'POST') {
+  // 归档里的项目：恢复、彻底删除（移到废纸篓）。只认归档列表里名字完全一样的文件夹
+  if (parts[1] === 'archived' && parts.length === 4 && method === 'POST' && ['restore', 'delete'].includes(parts[3])) {
+    if (!C.listArchived().some((a) => a.folder === parts[2])) return send(res, 404, { error: '归档里没有这个项目' });
     if (parts[3] === 'restore') return send(res, 200, { name: C.restoreArchived(parts[2]) });
-    if (parts[3] === 'delete') return send(res, 200, C.trashProject(parts[2], true));
+    return send(res, 200, C.trashProject(parts[2], true));
   }
 
   if (parts[1] === 'projects') {
@@ -389,11 +375,10 @@ async function handleApi(req, res, url) {
       return send(res, 200, { events });
     }
     if (method === 'POST' && (action === 'archive' || action === 'delete')) {
-      C.appendEvent({ event: 'end', project: p.name });
+      // 移动成功以后才清「等你批准」：移动失败时项目和对话都还在
+      const r = action === 'archive' ? { where: C.archiveProject(p.name) } : C.trashProject(p.name);
+      if (action === 'delete') C.clearTasks(p.name);
       C.resolveInbox(`claude-wait:${p.name}`);
-      if (action === 'archive') return send(res, 200, { where: C.archiveProject(p.name) });
-      const r = C.trashProject(p.name);
-      C.clearTasks(p.name);
       return send(res, 200, r);
     }
     if (method === 'GET' && action === 'info') {

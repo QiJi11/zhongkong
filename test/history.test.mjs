@@ -2,14 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   parseCodex, parseGemini, parseClaude, skillUses, problemCodes, copyText,
   contextWindow, latestClaudeContext, watchdogSessions,
 } from '../lib/history.mjs';
-
-const lines = (...rows) => rows.map((r) => typeof r === 'string' ? r : JSON.stringify(r)).join('\n');
+import { fixture, lines } from './fixture.mjs';
 const library = ['a', 'b', 'c', 'd'].map((id) => ({ id, name: '技能' + id, file: '/team/skills/' + id + '/SKILL.md' }));
 const scope = { library, root: '/team/skills', assigned: ['a'], asked: ['b','d'], t: 100 };
 const item = (id, command, exit_code, aggregated_output = '') => ({ type: 'item.completed',
@@ -118,27 +115,6 @@ test('同一次批准只提醒一次，停滞要求钩子和对话记录都沉�
   assert.equal(check([permission,e('stop', 12 * 60000),e('permission', 13 * 60000)], 24).remind, true);
   assert.equal(check([e('end', 100, { session: undefined })], 31).stalled, false);
 });
-
-const repo = fileURLToPath(new URL('..', import.meta.url));
-async function fixture(t) {
-  const root = fs.mkdtempSync(path.join(repo, '.history-test-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const home = path.join(root, '_zk');
-  for (const f of ['lib/core.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs']) {
-    fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });
-    fs.copyFileSync(path.join(repo, f), path.join(home, f));
-  }
-  const cli = path.join(home, 'lib/zk.mjs');
-  const C = await import(pathToFileURL(path.join(home,'lib/core.mjs')));
-  const H = await import(pathToFileURL(path.join(home,'lib/history.mjs')));
-  C.ensureDirs();
-  const project = path.join(root, '甲');
-  fs.mkdirSync(project);
-  const config = (more) => C.writeJSON(path.join(home,'config.json'), { notify:{mac:false,jobs:false}, ...more });
-  config({});
-  const zk = (args, input) => execFileSync(process.execPath, [cli,...args], { cwd:project, env:{...process.env,HOME:root}, input, encoding:'utf8' });
-  return { root, home, C, H, project, config, zk };
-}
 
 test('轮换保留同分钟多个档案和旧版 .old，按毫秒翻页不漏同刻事件', async (t) => {
   const { C,H } = await fixture(t);

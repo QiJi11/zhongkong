@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fixture } from './fixture.mjs';
+
+test('技能库跳过符号链接指到库外的技能，库外的不能移到废纸篓', async (t) => {
+  const { C, root } = await fixture(t);
+  const outside = path.join(root, '库外');
+  fs.mkdirSync(path.join(outside, 'x'), { recursive: true });
+  fs.writeFileSync(path.join(outside, 'x', 'SKILL.md'), '---\nname: 库外技能\n---\n');
+  // 合集里的 skills 文件夹是指到库外的符号链接；合集里还有一个真的技能
+  const coll = path.join(C.SKILLS, '合集');
+  fs.mkdirSync(path.join(coll, 'y'), { recursive: true });
+  fs.writeFileSync(path.join(coll, 'y', 'SKILL.md'), '---\nname: 库内技能\n---\n');
+  fs.symlinkSync(outside, path.join(coll, 'skills'));
+  // 只有符号链接、没有真技能的合集算「缺 SKILL.md」
+  fs.mkdirSync(path.join(C.SKILLS, '空合集'));
+  fs.symlinkSync(outside, path.join(C.SKILLS, '空合集', 'skills'));
+  const lib = C.skillLibrary();
+  assert.deepEqual(lib.skills.map((s) => s.id), [path.join('合集', 'y')]);
+  assert.deepEqual(lib.missing, ['空合集']);
+  assert.throws(() => C.trashSkill(path.join('合集', 'skills', 'x')), /技能库里没有这个技能/);
+  assert.ok(fs.existsSync(path.join(outside, 'x', 'SKILL.md')));
+});
+
+test('归档的恢复和删除只认归档列表里名字完全一样的文件夹', async (t) => {
+  const { C, root } = await fixture(t);
+  fs.mkdirSync(path.join(C.ARCHIVE, '乙'), { recursive: true });
+  C.writeJSON(path.join(C.ARCHIVE, '乙', C.PROJECT_META), { archived: { from: '乙', at: C.now() } });
+  for (const bad of ['', '.', '..', '../甲', '乙/..', '乙/../..', '不存在', path.join(root, '甲'), undefined]) {
+    assert.throws(() => C.restoreArchived(bad), /归档里没有这个项目/, String(bad));
+    assert.throws(() => C.trashProject(bad, true), /归档里没有这个项目/, String(bad));
+  }
+  // 什么都没被挪走
+  assert.ok(fs.existsSync(path.join(C.ARCHIVE, '乙')) && fs.existsSync(path.join(root, '甲')));
+  assert.equal(C.restoreArchived('乙'), '乙');
+  assert.ok(fs.existsSync(path.join(root, '乙')));
+  assert.equal(C.readJSON(path.join(root, '乙', C.PROJECT_META)).archived, undefined);
+});
+
+test('新建项目时名字和想法按字面写进 CLAUDE.md，$$ 和占位符原样保留', async (t) => {
+  const { C, root } = await fixture(t);
+  const idea = '公式用 $$x$$ 包起来，$& 和 $1 也别动；{{项目名}} 是字面';
+  const p = C.createProject('价格$$表', null, idea);
+  const text = fs.readFileSync(path.join(root, '价格$$表', 'CLAUDE.md'), 'utf8');
+  assert.match(text, /^# 价格\$\$表\n/);
+  assert.ok(text.includes('\n' + idea + '\n'));
+  assert.equal(p.desc, idea);
+});
+
+test('项目设置挂上用完工具的钩子；只清旧版生成的 PATH', async (t) => {
+  const { C, project } = await fixture(t);
+  const file = path.join(project, C.PROJECT_SETTINGS);
+  const write = (env) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    C.writeJSON(file, { env, hooks: { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo 别人的' }] }] } });
+    C.writeProjectSettings(project);
+    return C.readJSON(file);
+  };
+  const old = write({ PATH: C.BIN + ':/usr/bin:/bin', OTHER: '1' });
+  assert.deepEqual(old.env, { OTHER: '1' });
+  const tool = old.hooks.PostToolUse;
+  assert.deepEqual(tool[0], { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo 别人的' }] });
+  assert.equal(tool.length, 2);
+  assert.equal(tool[1].matcher, undefined);
+  assert.equal(tool[1].hooks[0].timeout, 5);
+  assert.match(tool[1].hooks[0].command, / hook tool$/);
+  assert.equal(old.hooks.Stop[0].hooks[0].timeout, 10);
+  // 用户自己写的、只是包含中控目录的 PATH 不动
+  const mine = '/my/tools:' + C.BIN + ':/usr/bin';
+  assert.equal(write({ PATH: mine }).env.PATH, mine);
+});
+
+test('职位表读出来的颜色统一成 #RRGGBB', async (t) => {
+  const { C } = await fixture(t);
+  C.writeJSON(C.ROLES_FILE, [
+    { id: 'a', name: '甲', engine: 'claude', mode: 'self', color: '#12abEF', main: true },
+    { id: 'b', name: '乙', engine: 'codex', mode: 'write', color: 'red"><script>' },
+    { id: 'c', name: '丙', engine: 'gemini', mode: 'ask' },
+    { id: 'd', name: '丁', engine: 'gemini', mode: 'ask', color: ['#123456'] },
+  ]);
+  assert.deepEqual(C.loadRoles().map((r) => r.color), ['#12abEF', '#7b8494', '#7b8494', '#7b8494']);
+  assert.equal(C.ENGINES.gemini.label, 'Gemini');
+});
+
+test('挪进 _已删除 的名字带秒和随机串，同名不撞，返回实际位置', async (t) => {
+  const { C, root } = await fixture(t);
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  // 不走访达（会真的进废纸篓），只测挪进 General/_已删除
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  const made = [];
+  for (const n of [1, 2]) {
+    const dir = path.join(root, '同名', String(n), '技能');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '记号'), String(n));
+    made.push(C.trashPath(dir));
+  }
+  assert.notEqual(made[0].path, made[1].path);
+  for (const [i, r] of made.entries()) {
+    assert.equal(r.where, 'General/_已删除');
+    assert.equal(path.dirname(r.path), path.join(root, '_已删除'));
+    assert.match(path.basename(r.path), /^技能-\d{8}-\d{6}-[0-9a-f]{6}$/);
+    assert.equal(fs.readFileSync(path.join(r.path, '记号'), 'utf8'), String(i + 1));
+  }
+});
