@@ -286,6 +286,28 @@ function processView(t) {
   );
 }
 
+// 交给你的任务：做完了自己标（当前进展的「待你处理」和进程面板里都有）
+function userDoneBtn(project, t) {
+  const btn = h('button', {
+    class: 'btn small',
+    type: 'button',
+    text: '标为已完成',
+    onclick: async (e) => {
+      e.stopPropagation();
+      btn.disabled = true;
+      try {
+        await api(`/api/projects/${enc(project)}/tasks/${enc(t.id)}`, { method: 'POST', body: { status: 'done' } });
+        toast(`已把 ${t.id} 标为已完成`);
+        await refresh();
+      } catch (err) {
+        toast(err.message, true);
+        btn.disabled = false;
+      }
+    },
+  });
+  return btn;
+}
+
 // ---------- 选中同步 + 进程面板（现在、时间轴用；任务图有自己的面板） ----------
 function monSelect(id) {
   MON.sel = id;
@@ -330,7 +352,12 @@ function renderMonPanel() {
     t.note ? h('div', { class: 'mp-note', text: t.note }) : null,
     h('div', { class: 'block-title', text: '进程' }),
     processView(t),
-    h('div', { class: 'mp-acts' }, h('button', { class: 'btn small', type: 'button', text: '在任务图里看', onclick: () => (closeMonPanel(), showView('flow'), views.flow?.focus?.(t.id)) })),
+    h(
+      'div',
+      { class: 'mp-acts' },
+      t.who === 'user' && t.status !== 'done' ? userDoneBtn(T.project, t) : null,
+      h('button', { class: 'btn small', type: 'button', text: '在任务图里看', onclick: () => (closeMonPanel(), showView('flow'), views.flow?.focus?.(t.id)) }),
+    ),
   );
   panel.hidden = false;
 }

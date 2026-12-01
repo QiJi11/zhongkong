@@ -231,8 +231,16 @@
         ),
       );
     }
+    // 任务图里交给你的事：点卡片看进程，做完了自己点「标为已完成」
     for (const t of T.tasks.filter((t) => t.who === 'user' && (t.status === 'doing' || isReady(t))))
-      items.push(h('button', { class: 'box2 mini ask', type: 'button', onclick: () => openProcess(t.id) }, h('div', { class: 'who' }, avatar('user'), h('div', {}, h('b', { text: t.title }), h('small', { text: `${t.id} · 需要你完成` })))));
+      items.push(
+        h(
+          'div',
+          { class: 'box2 mini ask clickable', onclick: () => openProcess(t.id) },
+          h('div', { class: 'who' }, avatar('user'), h('div', {}, h('b', { text: t.title }), h('small', { text: `${t.id} · 需要你完成` }))),
+          h('div', { class: 'acts' }, userDoneBtn(p.name, t)),
+        ),
+      );
     return items;
   }
 

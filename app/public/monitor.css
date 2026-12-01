@@ -208,3 +208,5 @@ button.box2:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, 
   .now-cols { grid-template-columns: minmax(0, 1fr); }
   .mon-panel { left: 10px; right: 10px; width: auto; }
 }
+.box2.clickable { cursor: pointer; }
+.box2.clickable:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--st-review) 70%, transparent); }
