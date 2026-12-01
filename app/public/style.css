@@ -225,6 +225,7 @@ button.side-label { width: 100%; border: 0; background: none; text-align: left; 
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--st-todo); opacity: 0.45; }
 .dot.idle { background: var(--st-done); opacity: 1; }
 .dot.working { background: var(--st-doing); opacity: 1; animation: pulse 1.4s ease-in-out infinite; }
+.dot.exited { background: var(--st-blocked); opacity: 1; }
 .dot.needs { background: var(--st-review); opacity: 1; box-shadow: 0 0 0 3px rgba(196, 127, 0, 0.18); }
 @keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(10, 124, 255, 0.16); } }
 

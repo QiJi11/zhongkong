@@ -207,7 +207,7 @@ async function loadTasks() {
 }
 
 const currentProject = () => S.projects.find((p) => p.name === current) || null;
-const PROJECT_STATE = { off: '没在运行', idle: '空闲', working: '干活中', needs: '等你批准' };
+const PROJECT_STATE = { off: '没在运行', idle: '空闲', working: '干活中', needs: '等你处理', exited: 'Claude 已退出' };
 
 // ---------- 左侧栏 ----------
 function renderSide() {
@@ -428,7 +428,7 @@ function closeMenu() {
 
 function projectMenu(p, anchor, ev) {
   const items = [];
-  if (p.state === 'off') {
+  if (p.state === 'off' || p.state === 'exited') {
     items.push({ label: '开始新对话', run: () => startClaude(p, 'new') });
     items.push({ label: '接着上次的对话', run: () => startClaude(p, 'continue') });
   } else items.push({ label: '结束会话', run: () => stopClaude(p) });
@@ -613,7 +613,7 @@ function renderHead() {
   st.hidden = false;
   fill(st, h('span', { class: `dot ${p.state}` }), `${p.type === 'content' ? '内容' : '代码'} · ${PROJECT_STATE[p.state] || p.state}`);
   const acts = [];
-  if (p.state === 'off') acts.push(h('button', { class: 'btn small primary', type: 'button', text: '开始对话', onclick: () => startClaude(p, 'new') }));
+  if (p.state === 'off' || p.state === 'exited') acts.push(h('button', { class: 'btn small primary', type: 'button', text: p.state === 'exited' ? '重新开始对话' : '开始对话', onclick: () => startClaude(p, 'new') }));
   const more = h('button', { class: 'icon-btn', type: 'button', title: '更多', 'aria-label': '项目操作' }, icon('more'));
   more.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -716,8 +716,9 @@ function memberStatus(r, p) {
   }
   if (r.main) {
     if (p.state === 'working') return { cls: 'busy', text: '正在干活' };
-    if (p.state === 'needs') return { cls: 'needs', text: '等你批准' };
+    if (p.state === 'needs') return { cls: 'needs', text: (p.message || '').includes('等你选') ? '在终端里等你选' : '等你批准' };
     if (p.state === 'off') return { cls: '', text: '没启动' };
+    if (p.state === 'exited') return { cls: 'needs', text: '已退出，要重新开始对话' };
   }
   const t = T.project === p.name && T.tasks.find((x) => x.who === r.id && x.status === 'doing');
   if (t && r.engine === 'claude') return { cls: p.state === 'working' ? 'busy' : '', text: `在做：${t.title}` };

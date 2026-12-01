@@ -43,7 +43,7 @@ C.ensureDirs();
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '4';
+export const ZK_VERSION = '5';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 const TMUX = process.env.ZK_TMUX || cfg.tmux || 'tmux';
@@ -104,7 +104,7 @@ function startSession(p, mode) {
   const inner =
     `PATH=${C.shQuote(C.BIN)}:"$PATH"; export PATH; ` +
     parts.map(C.shQuote).join(' ') +
-    '; code=$?; echo; echo "Claude 已退出（退出码 $code）。按回车关闭这个会话。"; read _';
+    '; code=$?; echo; echo "【中控】Claude 已退出（退出码 ${code}）。回到中控点「开始新对话」就能重开。"; read _';
   const r = tmux([
     'new-session',
     '-d',
@@ -119,7 +119,8 @@ function startSession(p, mode) {
     '-e',
     `ZK_PROJECT=${p.name}`,
     '-e',
-    `LANG=${process.env.LANG}`,
+    // 没有 UTF-8 的 LANG 时中文会乱码（比如从程序坞打开软件时就没有）
+    `LANG=${/utf-?8/i.test(process.env.LANG || '') ? process.env.LANG : 'en_US.UTF-8'}`,
     '/bin/sh',
     '-c',
     inner,
@@ -141,7 +142,7 @@ function sendToSession(p, text) {
 // ---------- 终端里的选择菜单 ----------
 // Claude Code 有时停在选择菜单上等人选（第一次进文件夹问要不要信任、权限确认、设置报错……），
 // 对话记录里看不到。读出终端画面，认出菜单，交给网页显示成卡片。
-const MENU_LINE = /^\s*([❯›>]\s*)?(\d{1,2})[.)]\s+(.+?)\s*$/;
+const MARK = /^\s*[❯›]\s+(\S.*?)\s*$/; // 当前选中的那一项前面的箭头
 const BORDER = /^[\s╭╮╰╯─━┌┐└┘═│┃]+$/;
 function paneLines(p) {
   if (!sessionAlive(p.session)) return null;
@@ -151,25 +152,50 @@ function paneLines(p) {
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   return lines;
 }
-export function findMenu(lines) {
+// Claude 已经退出、会话停在「已退出，按回车关闭」那一行
+export function exitedText(lines) {
   if (!lines) return null;
+  const rest = lines.filter((l) => l.trim() && !BORDER.test(l));
+  if (!rest.length || !rest[rest.length - 1].includes('Claude 已退出')) return null;
+  return rest.slice(-6).join('\n');
+}
+// 选择菜单有两种样子：
+//   ❯ 1. Yes                 （带编号）
+//     2. No
+//   ❯ No, exit               （不带编号，靠底下的 Enter to confirm 提示认出来）
+//     Yes, I trust this folder
+export function findMenu(lines) {
+  if (!lines || exitedText(lines)) return null;
   const tail = lines.slice(-40);
-  let end = -1;
-  for (let i = tail.length - 1; i >= 0; i--)
-    if (MENU_LINE.test(tail[i])) {
-      end = i;
+  let mi = -1;
+  for (let i = tail.length - 1; i >= Math.max(0, tail.length - 25); i--)
+    if (MARK.test(tail[i])) {
+      mi = i;
       break;
     }
+  if (mi < 0) return null;
+  const col = tail[mi].indexOf(tail[mi].match(MARK)[1]); // 选项文字从第几列开始
+  const indent = (l) => l.length - l.trimStart().length;
+  const isOpt = (l) => l.trim() && !MARK.test(l) && Math.abs(indent(l) - col) <= 1;
+  let start = mi;
+  let end = mi;
+  while (start > 0 && isOpt(tail[start - 1])) start--;
+  while (end < tail.length - 1 && isOpt(tail[end + 1])) end++;
+  const block = tail.slice(start, end + 1);
+  if (block.length < 2) return null;
+  const after = tail
+    .slice(end + 1)
+    .map((l) => l.trim())
+    .filter((l) => l && !BORDER.test(l));
   // 菜单得在画面最下面（下面最多还有几行提示）
-  if (end < 0 || tail.slice(end + 1).filter((l) => l.trim()).length > 4) return null;
-  let start = end;
-  while (start > 0 && MENU_LINE.test(tail[start - 1])) start--;
-  const options = tail.slice(start, end + 1).map((l) => {
-    const m = l.match(MENU_LINE);
-    return { n: Number(m[2]), label: m[3], selected: !!m[1] };
+  if (after.length > 4) return null;
+  const numbered = block.every((l, i) => new RegExp(`^\\s*(?:[❯›]\\s+)?${i + 1}[.)]\\s`).test(l));
+  if (!numbered && !/enter to (confirm|select)|esc to (cancel|exit)|↑|↓/i.test(after.join(' '))) return null;
+  const options = block.map((l, i) => {
+    const sel = MARK.test(l);
+    const label = (sel ? l.match(MARK)[1] : l.trim()).replace(/^\d{1,2}[.)]\s+/, '');
+    return { n: i + 1, label, selected: sel };
   });
-  // 至少两个选项、编号从 1 连着、有一个是当前选中的，才算菜单（排除 Claude 回复里的普通编号列表）
-  if (options.length < 2 || options.filter((o) => o.selected).length !== 1 || !options.every((o, i) => o.n === i + 1)) return null;
   const q = [];
   for (let i = start - 1; i >= 0 && q.length < 14; i--) {
     const t = tail[i];
@@ -219,6 +245,13 @@ function snapshotState() {
         if (e.event === 'notification') state = e.waitKind === 'permission' ? 'needs' : 'idle';
         else state = STATE_OF_EVENT[e.event] || 'idle';
         if (state === 'needs') message = e.message || '';
+      }
+      // 看一眼终端：Claude 退出了，或者停在选择菜单上
+      const lines = paneLines(p);
+      if (exitedText(lines)) state = 'exited';
+      else if (findMenu(lines)) {
+        state = 'needs';
+        message = 'Claude 在终端里等你选';
       }
     }
     return {
@@ -585,6 +618,8 @@ async function handleApi(req, res, url) {
     if (!p) return send(res, 404, { error: '没有这个项目' });
     const action = parts[3];
     if (method === 'POST' && action === 'start') {
+      // Claude 已经退出、会话只剩「已退出」那一行时，先关掉再重开
+      if (sessionAlive(p.session) && exitedText(paneLines(p))) tmux(['kill-session', '-t', `=${p.session}`]);
       startSession(p, body.mode);
       return send(res, 200, { ok: true });
     }
@@ -597,6 +632,12 @@ async function handleApi(req, res, url) {
     if (method === 'POST' && action === 'send') {
       const text = String(body.text || '');
       if (!text.trim()) return send(res, 400, { error: '消息不能为空' });
+      // 发过去的字和回车会被菜单吃掉（回车可能直接选中默认项），这几种时候先不发
+      const lines = paneLines(p);
+      if (exitedText(lines)) return send(res, 409, { error: 'Claude 已经退出了，先点「开始新对话」' });
+      if (findMenu(lines)) return send(res, 409, { error: 'Claude 在终端里等你选，先在对话里的卡片上选好再发' });
+      const ns = notStartedFor(p);
+      if (ns > 0 && ns < 20000) return send(res, 409, { error: 'Claude 还在启动，等几秒再发' });
       sendToSession(p, text);
       return send(res, 200, { ok: true });
     }
@@ -620,9 +661,10 @@ async function handleApi(req, res, url) {
     if (method === 'GET' && action === 'chat') {
       // 终端画面：有选择菜单就带上；会话开了却迟迟没进入对话，就带上最后几行让用户看到卡在哪
       const lines = paneLines(p);
+      const exited = exitedText(lines);
       const menu = findMenu(lines);
-      const screen = !menu && lines && notStartedFor(p) > 6000 ? lines.filter((l) => l.trim() && !BORDER.test(l)).slice(-12).join('\n') : null;
-      const live = { menu, screen };
+      const screen = !menu && !exited && lines && notStartedFor(p) > 6000 ? lines.filter((l) => l.trim() && !BORDER.test(l)).slice(-12).join('\n') : null;
+      const live = { menu, screen, exited };
       const file = transcriptFor(p, lastTranscripts());
       if (!file || !fs.existsSync(file)) return send(res, 200, { session: null, entries: [], next: 0, ...live });
       const asked = url.searchParams.get('session') || '';

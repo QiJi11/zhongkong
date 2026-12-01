@@ -103,6 +103,7 @@
     }
     c.menu = d.menu || null;
     c.screen = d.screen || null;
+    c.exited = d.exited || null;
     let entries = d.entries || [];
     if (c.count === 0 && (entries.length > MAX_INITIAL || d.truncated)) {
       if (entries.length > MAX_INITIAL) entries = entries.slice(-MAX_INITIAL);
@@ -344,7 +345,22 @@
       );
     }
     const main = mainRole();
-    if (c.menu) kids.push(menuCard(c.menu, main));
+    if (c.exited)
+      kids.push(
+        h(
+          'div',
+          { class: 'perm' },
+          h('div', { class: 'ph' }, icon('term'), `${main?.name || 'Claude'}已经退出了`),
+          h('pre', { text: c.exited }),
+          h(
+            'div',
+            { class: 'acts' },
+            h('button', { class: 'btn small primary', type: 'button', text: '重新开始对话', onclick: () => startClaude(p, 'new') }),
+            h('button', { class: 'btn small', type: 'button', text: '接着上次的对话', onclick: () => startClaude(p, 'continue') }),
+          ),
+        ),
+      );
+    else if (c.menu) kids.push(menuCard(c.menu, main));
     else if (c.screen)
       kids.push(
         h(
@@ -374,7 +390,7 @@
         ),
       );
     }
-    if (p.state === 'needs' && !S.permissions.some((x) => x.project === p.name))
+    if (p.state === 'needs' && !c.menu && !c.screen && !c.exited && !S.permissions.some((x) => x.project === p.name))
       kids.push(h('div', { class: 'perm' }, h('div', { class: 'ph' }, icon('shield'), `${main?.name || 'Claude'}在终端里等你批准`), h('div', { class: 'acts', style: { marginTop: '8px' } }, h('button', { class: 'btn small primary', type: 'button', text: '去终端处理', onclick: () => showView('term') }))));
     if (p.state === 'working') kids.push(h('div', { class: 'thinking' }, avatar(main), `${main?.name || 'Claude'}正在干活`, h('span', { class: 'dots' }, h('span'), h('span'), h('span')), p.since ? h('span', { text: dur(p.since) }) : null));
     if (!c.count && !kids.length) kids.push(welcome(p));
@@ -383,13 +399,14 @@
   }
   // 终端里的选择菜单 → 卡片。常见的几句翻成中文，原文放在下面
   const MENU_Q = [
-    [/trust the files in this folder/i, '第一次在这个文件夹里打开 Claude，要你确认信任这个文件夹（信任后 Claude 才能读写里面的文件）'],
+    [/trust the files in this folder|safety check|accessing workspace/i, '第一次在这个文件夹里打开 Claude，要你确认这是你信任的项目。选「是」以后 Claude 才能在里面读写文件、运行命令；选「否」它会直接退出。'],
     [/do you want to proceed/i, '要继续吗？'],
     [/do you want to (make this edit|create|write)/i, '要让它改这个文件吗？'],
     [/settings? (error|invalid)/i, 'Claude 的设置文件有问题'],
   ];
   const MENU_OPT = [
     [/^yes, proceed$/i, '信任，继续'],
+    [/^yes, i trust this folder$/i, '是，信任这个文件夹'],
     [/^no, exit$/i, '不信任，退出'],
     [/^yes$/i, '是'],
     [/^yes, and don't ask again/i, '是，以后同类不再问'],
@@ -411,8 +428,10 @@
         { class: 'acts' },
         menu.options.map((o) => {
           const label = zh(MENU_OPT, o.label);
+          // 蓝色按钮给「是 / 允许」那一项（菜单默认选中的往往是「否」）
+          const yes = menu.options.find((x) => /^(yes|allow|proceed|continue)/i.test(x.label));
           return h('button', {
-            class: 'btn small' + (o.selected ? ' primary' : ''),
+            class: 'btn small' + (o === yes ? ' primary' : ''),
             type: 'button',
             title: o.label,
             text: label ? `${label}` : o.label,
@@ -437,7 +456,7 @@
   async function resend(pd) {
     const p = currentProject();
     if (!p) return;
-    if (c.menu || c.screen) return toast('Claude 在终端里等你处理，先把上面那张卡片处理掉再发', true);
+    if (c.menu || c.screen || c.exited) return toast('Claude 在终端里等你处理，先把上面那张卡片处理掉再发', true);
     try {
       await api(`/api/projects/${enc(p.name)}/send`, { method: 'POST', body: { text: pd.text } });
       pd.t = Date.now();
@@ -500,7 +519,7 @@
     const text = composer.ta.value;
     if (!p || !text.trim()) return;
     // Claude 停在终端的菜单上时，发过去的字会被菜单吃掉
-    if (c.menu || c.screen) return toast('Claude 在终端里等你处理，先把上面那张卡片处理掉再发', true);
+    if (c.menu || c.screen || c.exited) return toast('Claude 在终端里等你处理，先把上面那张卡片处理掉再发', true);
     try {
       await api(`/api/projects/${enc(p.name)}/send`, { method: 'POST', body: { text } });
       c.pending.push({ text, t: Date.now() });
@@ -623,7 +642,7 @@
   function renderDock() {
     const p = currentProject();
     if (!p) return;
-    const on = p.state !== 'off';
+    const on = p.state !== 'off' && p.state !== 'exited';
     composer.box.hidden = !on;
     composer.hint.hidden = !on;
     composer.off.hidden = on || !c.count;
@@ -634,7 +653,7 @@
     if (!on)
       fill(
         composer.off,
-        h('span', { style: { color: 'var(--ink2)', flex: '1' }, text: '项目经理还没上班。' }),
+        h('span', { style: { color: 'var(--ink2)', flex: '1' }, text: p.state === 'exited' ? '项目经理已经退出了。' : '项目经理还没上班。' }),
         h('button', { class: 'btn', type: 'button', text: '接着上次的对话', onclick: () => startClaude(p, 'continue') }),
         h('button', { class: 'btn primary', type: 'button', text: '开始新对话', onclick: () => startClaude(p, 'new') }),
       );
