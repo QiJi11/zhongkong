@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as C from '../lib/core.mjs';
 import { latestMainAction, projectFeed } from '../lib/feed.mjs';
+import * as history from '../lib/history.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -36,11 +37,10 @@ function roleAvatar(r, lib) {
   return d ? { url: d.url, crop: d.crop, custom: false } : { url: null, crop: null, custom: false };
 }
 
-C.ensureDirs();
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '9';
+export const ZK_VERSION = '10';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -86,7 +86,9 @@ function snapshotState() {
   return {
     now: Date.now(),
     projects,
-    jobs: jobs.map((j) => ({ ...j, task: j.task?.length > 4000 ? j.task.slice(0, 4000) + '…' : j.task })),
+    // 技能证据和调用统计只在历史接口取，避免随状态轮询重复传输。
+    jobs: jobs.map(({ assignedSkills, actualModel, usage, toolCount, errorCount, firstError, skills, context, ...j }) =>
+      ({ ...j, task: j.task?.length > 4000 ? j.task.slice(0, 4000) + '…' : j.task })),
     inbox: C.listInbox(),
     archived: C.listArchived(),
     roles: C.loadRoles().map((r) => {
@@ -306,6 +308,25 @@ async function handleApi(req, res, url) {
   const method = req.method;
   const body = method === 'POST' ? await readBody(req) : {};
 
+  if (method === 'GET' && parts[1] === 'history') {
+    const query = url.searchParams;
+    if (parts.length === 3) {
+      switch (parts[2]) {
+        case 'calls': return send(res, 200, history.callsPage(query));
+        case 'events': return send(res, 200, history.eventPage(query));
+        case 'skills': return send(res, 200, history.skillsPage(query));
+        case 'contexts': return send(res, 200, history.historyContexts());
+        case 'health': return send(res, 200, history.healthChecks({ Claude: claudeUsage()?.updated, Codex: codexUsage()?.updated }));
+      }
+    }
+    if (parts[2] === 'detail' && ((parts[3] === 'job' && parts.length === 5) ||
+      (parts[3] === 'turn' && parts.length === 6 && /^\d+$/.test(parts[5])))) {
+      const detail = history.historyDetail(parts[3], parts[4], parts[5]);
+      return send(res, detail ? 200 : 404, detail || { error: '没有这条调用' });
+    }
+    return send(res, 404, { error: '没有这个接口' });
+  }
+
   if (method === 'GET' && parts[1] === 'state') {
     return send(res, 200, snapshotState());
   }
@@ -429,7 +450,7 @@ async function handleApi(req, res, url) {
   return send(res, 404, { error: '没有这个接口' });
 }
 
-const server = http.createServer(async (req, res) => {
+export const server = http.createServer(async (req, res) => {
   try {
     if (!hostOk(req)) return send(res, 403, '只允许本机访问', 'text/plain; charset=utf-8');
     const url = new URL(req.url, `http://${req.headers.host}`);
@@ -457,13 +478,22 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-C.writeAllProjectSettings();
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') console.error(`端口 ${PORT} 被占用了：可能中控已经在跑，直接打开 http://127.0.0.1:${PORT}`);
   else console.error(e);
   process.exit(1);
 });
-server.listen(PORT, HOST, () => {
-  console.log(`中控已启动：http://127.0.0.1:${PORT}`);
-  console.log('关掉这个窗口会停掉中控网页，但正在跑的 Claude 会话和小 AI 工单不受影响。');
-});
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  C.ensureDirs();
+  C.writeAllProjectSettings();
+  setInterval(() => {
+    try {
+      C.listJobs();
+      history.runMainWatchdog();
+    } catch (e) { console.error('看门狗检查失败', e.message); }
+  }, 60000).unref();
+  server.listen(PORT, HOST, () => {
+    console.log(`中控已启动：http://127.0.0.1:${PORT}`);
+    console.log('关掉这个窗口会停掉中控网页，但正在跑的 Claude 会话和小 AI 工单不受影响。');
+  });
+}
