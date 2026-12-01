@@ -3,26 +3,29 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { eventState, projectEventStates, projectSessionStates } from '../lib/feed.mjs';
-import { fixture } from './fixture.mjs';
+import { watchdogSessions } from '../lib/history.mjs';
+import { api, fixture } from './fixture.mjs';
 
 const rec = (session, event, t, more = {}) => ({ session, project: '甲', event, t, transcript: `/对话/${session}.jsonl`, ...more });
 
-test('项目状态按对话合并：旧对话结束不盖掉还开着的新对话', () => {
+test('项目状态按对话合并：旧对话结束不盖掉还开着的新对话；等批准不改状态，单独列出', () => {
   // 旧对话的 end 比新对话的最后一件事还晚
   const two = projectSessionStates([rec('新', 'stop', 200), rec('旧', 'end', 300)]);
-  assert.deepEqual(two.get('甲'), { state: 'idle', since: 200, message: '', session: '新', transcript: '/对话/新.jsonl' });
-  // 干活中 > 等你批准 > 空闲；since、message、记录文件取决定状态的那个对话
-  const busy = projectSessionStates([rec('等', 'permission', 500, { waitKind: 'permission', message: '要跑 rm' }), rec('干', 'prompt', 100), rec('闲', 'stop', 900)]);
-  assert.deepEqual(busy.get('甲'), { state: 'working', since: 100, message: '', session: '干', transcript: '/对话/干.jsonl' });
-  const wait = projectSessionStates([rec('等', 'notification', 500, { waitKind: 'permission', message: '要跑 rm' }), rec('闲', 'idle', 900, { waitKind: 'input' })]);
-  assert.deepEqual([wait.get('甲').state, wait.get('甲').message, wait.get('甲').since], ['needs', '要跑 rm', 500]);
+  assert.deepEqual(two.get('甲'), { state: 'idle', since: 200, session: '新', transcript: '/对话/新.jsonl', approvals: [] });
+  // 干活中 > 空闲；since、记录文件取决定状态的那个对话；等批准的对话照常算干活中，另外列在 approvals 里
+  const busy = projectSessionStates([rec('等', 'prompt', 400, { approval: { since: 500, message: '要跑 rm' } }), rec('干', 'prompt', 100), rec('闲', 'stop', 900)]);
+  assert.deepEqual(busy.get('甲'), { state: 'working', since: 400, session: '等', transcript: '/对话/等.jsonl',
+    approvals: [{ session: '等', since: 500, message: '要跑 rm' }] });
+  // 等批准之前是空闲的，就还是空闲
+  const idle = projectSessionStates([rec('等', 'stop', 400, { approval: { since: 500, message: '' } })]).get('甲');
+  assert.deepEqual([idle.state, idle.approvals.length], ['idle', 1]);
   // 同一档里取最近的；批准以后的 resume 算干活中
   assert.equal(projectSessionStates([rec('a', 'prompt', 100), rec('b', 'resume', 300)]).get('甲').session, 'b');
   // 全结束了、或者没有项目的，都不在结果里（没在运行）
   assert.equal(projectSessionStates([rec('a', 'end', 100), rec('b', 'end', 50)]).has('甲'), false);
   assert.equal(projectSessionStates([{ ...rec('a', 'prompt', 1), project: null }]).size, 0);
   assert.deepEqual(['prompt', 'resume', 'stop', 'start', 'idle', 'permission', 'end'].map((event) => eventState({ event })),
-    ['working', 'working', 'idle', 'idle', 'idle', 'needs', 'off']);
+    ['working', 'working', 'idle', 'idle', 'idle', 'working', 'off']);
 });
 
 test('钩子给每个对话写最新状态；两个对话时旧的结束不影响新的；没有状态文件时退回按事件算', async (t) => {
@@ -47,29 +50,37 @@ test('钩子给每个对话写最新状态；两个对话时旧的结束不影�
     { event: 'resume', project: '乙', session: 'b', t: 3 }, { event: 'permission', project: '丙', waitKind: 'permission', message: '批准', t: 4 },
     { event: 'start', project: '丁', t: 5 }, { event: 'end', project: '丁', t: 6 }];
   const byEvents = projectEventStates(events);
-  assert.deepEqual(byEvents.get('甲'), { state: 'working', since: 1, message: '', session: 'a', transcript: '/a' });
-  assert.deepEqual([byEvents.get('乙').state, byEvents.get('丙').state, byEvents.get('丙').message, byEvents.has('丁')], ['working', 'needs', '批准', false]);
+  assert.deepEqual(byEvents.get('甲'), { state: 'working', since: 1, session: 'a', transcript: '/a', approvals: [] });
+  assert.deepEqual([byEvents.get('乙').state, byEvents.get('丙').state, byEvents.get('丙').approvals, byEvents.has('丁')],
+    ['working', 'working', [{ session: null, since: 4, message: '批准' }], false]);
+  // 等批准的事件不改状态：之前空闲就还是空闲
+  const waitIdle = projectEventStates([{ event: 'stop', project: '戊', session: 's', t: 1 }, { event: 'permission', project: '戊', session: 's', message: '要批准', t: 2 }]);
+  assert.deepEqual([waitIdle.get('戊').state, waitIdle.get('戊').approvals], ['idle', [{ session: 's', since: 2, message: '要批准' }]]);
 });
 
-test('等批准后用完工具恢复成干活中，并关掉待处理；不在等批准时 tool 钩子什么都不写', async (t) => {
+test('等批准时对话照常算干活中；用完工具后清掉批准并关掉待处理；不在等批准时 tool 钩子什么都不写', async (t) => {
   const { C, H, zk } = await fixture(t);
   const send = (event, session, more = {}) => zk(['hook', event], JSON.stringify({ session_id: session, transcript_path: '/对话/s.jsonl', ...more }));
   send('prompt', 's');
+  const promptAt = C.readSessionState('s').t;
   send('permission', 's', { message: 'Claude 要运行 rm' });
-  assert.equal(C.readSessionState('s').waitKind, 'permission');
-  assert.deepEqual(C.listInbox().map((i) => i.key), ['claude-wait:甲']);
-  assert.equal(projectSessionStates(C.readSessionStates()).get('甲').state, 'needs');
+  const waiting = C.readSessionState('s');
+  assert.deepEqual([waiting.event, waiting.t, waiting.approval.message], ['prompt', promptAt, 'Claude 要运行 rm']);
+  assert.deepEqual(C.listInbox().map((i) => i.key), ['claude-wait:甲:s']);
+  const state = projectSessionStates(C.readSessionStates()).get('甲');
+  assert.deepEqual([state.state, state.approvals], ['working', [{ session: 's', since: waiting.approval.since, message: 'Claude 要运行 rm' }]]);
 
   send('tool', 's', { tool_name: 'Bash', tool_response: { stdout: '好' } });
   const after = C.readSessionState('s');
   assert.equal(after.event, 'resume');
+  assert.equal(after.approval, undefined);
   assert.equal(after.waitKind, undefined);
   assert.equal(after.message, undefined);
   assert.equal(after.transcript, '/对话/s.jsonl');
   assert.deepEqual(C.listInbox(), []);
   const resume = H.historyEvents().filter((e) => e.event === 'resume');
   assert.deepEqual(resume.map(({ t, ...e }) => e), [{ event: 'resume', project: '甲', session: 's' }]);
-  assert.equal(projectSessionStates(C.readSessionStates()).get('甲').state, 'working');
+  assert.deepEqual(projectSessionStates(C.readSessionStates()).get('甲').approvals, []);
 
   // 已经恢复了、或者本来就在干活：tool 钩子不写状态、不记事件
   const file = C.sessionStateFile('s');
@@ -113,4 +124,51 @@ test('技能库从有变成空时告诉主控对话一次', async (t) => {
   fs.mkdirSync(path.join(C.SKILLS, 'a'));
   fs.writeFileSync(path.join(C.SKILLS, 'a', 'SKILL.md'), '---\nname: 技能甲\n---\n');
   assert.match(context(send('prompt', 's')), /技能甲/);
+});
+
+test('批准按对话分开：别的对话的事件不关它，同一个对话的任何后续事件都关它；页面状态带 approvals', async (t) => {
+  const f = await fixture(t);
+  const { C, zk } = f;
+  const send = (event, session, more = {}) => zk(['hook', event], JSON.stringify({ session_id: session, transcript_path: `/对话/${session}.jsonl`, ...more }));
+  send('prompt', 'a');
+  send('permission', 'a', { message: '要改文件' });
+  send('prompt', 'b');
+  // 另一个对话发消息、做完、结束、重开，都不关 a 的批准
+  for (const event of ['stop', 'idle', 'prompt', 'end', 'start']) send(event, 'b');
+  assert.deepEqual(C.listInbox().map((i) => i.key), ['claude-wait:甲:a']);
+  const request = await api(f);
+  const state = await request('/api/state');
+  const p = state.body.projects.find((x) => x.name === '甲');
+  assert.equal(p.state, 'working');
+  assert.equal(p.message, undefined);
+  assert.deepEqual(p.approvals.map((x) => [x.session, x.message]), [['a', '要改文件']]);
+  // 第二次等批准：从第一次开始算，待处理只有一条
+  send('permission', 'a', { message: '还要跑命令' });
+  assert.equal(C.readSessionState('a').approval.since, p.approvals[0].since);
+  assert.deepEqual(C.listInbox().map((i) => [i.key, i.detail]), [['claude-wait:甲:a', '还要跑命令']]);
+  // a 自己的任何后续事件（这里是做完了）把它关掉
+  send('stop', 'a');
+  assert.deepEqual(C.listInbox(), []);
+  assert.equal(C.readSessionState('a').approval, undefined);
+  // 归档项目时关掉这个项目里每个对话的批准，别的项目的不动
+  send('prompt', 'c');
+  send('permission', 'c', { message: '批准' });
+  C.addInbox({ key: 'claude-wait:甲乙:x', project: '甲乙', title: '别的项目' });
+  assert.equal((await request('/api/projects/甲/archive', 'POST')).code, 200);
+  assert.deepEqual(C.listInbox().map((i) => i.key), ['claude-wait:甲乙:x']);
+});
+
+test('等批准的提醒按对话算：别的对话有动静不打断，同一次等批准只提醒一次', () => {
+  const thresholds = { mainSilentMin: 30, permissionRemindMin: 10 };
+  const ev = (session, event, min) => ({ session, event, t: min * 60000, project: '甲', transcript: '/log/' + session });
+  const states = (events, min) => watchdogSessions(events, thresholds, min * 60000, () => 1);
+  const events = [ev('a', 'prompt', 0), ev('a', 'permission', 1), ev('b', 'prompt', 5), ev('b', 'stop', 8)];
+  const a = states(events, 12).find((s) => s.session === 'a');
+  assert.deepEqual([a.waiting, a.waitSince, a.remind], [true, 60000, true]);
+  // 提醒过了就不再提醒，直到这次等批准结束
+  const reminded = [...events, { event: 'watchdog', action: 'remind', session: 'a', t: 12 * 60000 }];
+  assert.equal(states(reminded, 40).find((s) => s.session === 'a').remind, false);
+  // b 在 a 等批准期间干活，30 分钟没动静按 b 自己算
+  const b = states([...events, ev('b', 'prompt', 9)], 40).find((s) => s.session === 'b');
+  assert.deepEqual([b.stalled, b.report], [true, true]);
 });

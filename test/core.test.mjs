@@ -105,3 +105,36 @@ test('挪进 _已删除 的名字带秒和随机串，同名不撞，返回实�
     assert.equal(fs.readFileSync(path.join(r.path, '记号'), 'utf8'), String(i + 1));
   }
 });
+
+test('已有项目的归档和删除按列表里的原名精确匹配，不会因为去掉空格挪错项目', async (t) => {
+  const { C, root } = await fixture(t);
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'linux' }); // 不走访达，只测挪进 General/_已删除
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  for (const name of [' 甲', '乙', ' 乙 ']) fs.mkdirSync(path.join(root, name));
+  for (const bad of ['甲 ', ' 乙', '不存在', '', undefined, '../甲']) {
+    assert.throws(() => C.archiveProject(bad), /没有这个项目/, String(bad));
+    assert.throws(() => C.trashProject(bad), /没有这个项目/, String(bad));
+  }
+  assert.equal(C.archiveProject(' 甲'), path.join(C.ARCHIVE, ' 甲'));
+  assert.ok(fs.existsSync(path.join(root, '甲')) && !fs.existsSync(path.join(root, ' 甲')));
+  const r = C.trashProject(' 乙 ');
+  assert.equal(path.dirname(r.path), path.join(root, '_已删除'));
+  assert.ok(fs.existsSync(path.join(root, '乙')) && !fs.existsSync(path.join(root, ' 乙 ')));
+});
+
+test('技能扫描不顺着库里的符号链接找，同一个真实文件夹只算一次', async (t) => {
+  const { C } = await fixture(t);
+  const skill = (dir, name) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\n---\n`);
+  };
+  skill(path.join(C.SKILLS, '合集乙', 'x'), '乙里的 x');
+  // 合集甲的 skills 是指到库里合集乙的符号链接
+  skill(path.join(C.SKILLS, '合集甲', 'y'), '甲里的 y');
+  fs.symlinkSync(path.join(C.SKILLS, '合集乙'), path.join(C.SKILLS, '合集甲', 'skills'));
+  const lib = C.skillLibrary();
+  assert.deepEqual(lib.skills.map((s) => s.id).sort(), [path.join('合集乙', 'x'), path.join('合集甲', 'y')].sort());
+  assert.deepEqual(lib.missing, []);
+  assert.throws(() => C.trashSkill(path.join('合集甲', 'skills', 'x')), /技能库里没有这个技能/);
+});

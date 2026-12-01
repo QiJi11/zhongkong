@@ -1,6 +1,8 @@
 // 测试共用：把中控的代码复制进一个临时目录（ROOT = 临时目录，ZK_HOME = 临时目录/_zk），不碰真实的 state 和项目
 import fs from 'node:fs';
 import path from 'node:path';
+import { once, EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -39,4 +41,29 @@ export async function until(check, timeout = 5000) {
     if (v || Date.now() > end) return v;
     await new Promise((r) => setTimeout(r, 30));
   }
+}
+
+// 后台接口：把 app/server.mjs 复制进临时环境，用 HTTP 服务自身的 request 入口发请求（不占端口），带上口令
+export async function api(f) {
+  fs.mkdirSync(path.join(f.home, 'app/public'), { recursive: true });
+  fs.copyFileSync(path.join(repo, 'app/server.mjs'), path.join(f.home, 'app/server.mjs'));
+  fs.writeFileSync(path.join(f.home, 'app/public/index.html'), '__ZK_TOKEN__');
+  const { server } = await import(pathToFileURL(path.join(f.home, 'app/server.mjs')));
+  const host = '127.0.0.1:' + (process.env.ZK_PORT || f.C.loadConfig().port);
+  let token;
+  async function request(url, method = 'GET', data) {
+    const req = Readable.from(data ? [Buffer.from(JSON.stringify(data))] : []);
+    Object.assign(req, { url, method, headers: { host, origin: 'http://' + host, 'x-zk-token': token } });
+    const res = new EventEmitter();
+    res.output = '';
+    res.writeHead = (code) => Object.assign(res, { code });
+    res.write = (chunk) => { res.output += chunk; return true; };
+    res.end = (chunk) => { if (chunk) res.output += chunk; res.emit('ready'); };
+    const ready = once(res, 'ready');
+    server.emit('request', req, res);
+    await ready;
+    return { code: res.code, body: res.output.startsWith('{') ? JSON.parse(res.output) : res.output };
+  }
+  token = (await request('/')).body;
+  return request;
 }

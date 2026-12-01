@@ -6,6 +6,7 @@ import {
   parseCodex, parseGemini, parseClaude, skillUses, problemCodes, copyText,
   contextWindow, latestClaudeContext, watchdogSessions,
 } from '../lib/history.mjs';
+import * as C from '../lib/core.mjs';
 import { fixture, lines } from './fixture.mjs';
 const library = ['a', 'b', 'c', 'd'].map((id) => ({ id, name: '技能' + id, file: '/team/skills/' + id + '/SKILL.md' }));
 const scope = { library, root: '/team/skills', assigned: ['a'], asked: ['b','d'], t: 100 };
@@ -68,7 +69,7 @@ test('技能区分点名、分配、未读、未授权、读取报错、内置�
 test('Claude 以真实用户消息切轮，去重用量，关联工具结果、压缩和子任务', () => {
   const usage = { input_tokens: 9, cache_creation_input_tokens: 2, cache_read_input_tokens: 8, output_tokens: 4, output_tokens_details: { thinking_tokens: 3 } };
   const content = [tool('t1', 'Read', { file_path: library[0].file })];
-  const parsed = parseClaude(lines(user(10, '秘密用户原话'), agent('a', content, usage),
+  const parsed = parseClaude(lines(user(10, '<system-reminder>\n提醒正文\n</system-reminder>\n\n  用户原话第一行\n第二行原话'), agent('a', content, usage),
     agent('a', [tool('t2', 'Bash', { command: 'zk role 开发 . -' }), tool('t3', 'Agent', { prompt: '秘密子任务' })], usage),
     user(220, [result('t1', '权限被拒绝', true), result('t2', '已派出：开发\n工单号：cx-1234-111111-1234\n等结果：…')]),
     user(230, '钩子消息', { isMeta: true }), user(240, '摘要', { isCompactSummary: true }),
@@ -76,6 +77,8 @@ test('Claude 以真实用户消息切轮，去重用量，关联工具结果、�
     { type: 'system', subtype: 'compact_boundary', timestamp: 260 }, user(300, [{ type: 'text', text: '第二句秘密' }]),
     agent('b', [{ type: 'text', text: '秘密助手原话' }], usage, { timestamp: 330 })));
   assert.equal(parsed.length, 2);
+  // 历史页保留用户那句话的第一行（去掉系统提醒）
+  assert.deepEqual(parsed.map((r) => r.prompt), ['用户原话第一行', '第二句秘密']);
   assert.deepEqual(parsed[0].usage, { input: 11, cached: 8, output: 4, thinking: 3 });
   assert.equal(parsed[0].used, 19);
   assert.deepEqual(parsed.map((r) => [r.turn,r.started,r.compacted,r.subtasks]), [[1,10,true,1],[2,300,false,0]]);
@@ -84,8 +87,16 @@ test('Claude 以真实用户消息切轮，去重用量，关联工具结果、�
   assert.equal(skillUses(parsed[0].steps, scope)[0].status, 'read-failed');
   const copy = copyText({ ...parsed[0], kind: 'turn', session: 'abc123', durationMs: 260, skills: [] }, parsed[0].steps, null, '/tmp/transcript.jsonl');
   assert.match(copy, /权限被拒绝/);
-  assert.match(copy, /主控会话 abc123 第 1 轮/);
-  assert.doesNotMatch(JSON.stringify(parsed) + copy, /秘密|钩子消息|第二句/);
+  assert.match(copy, /主控会话 abc123 第 1 轮\n用户的话：用户原话第一行/);
+  // 助手正文、子任务的提示词、钩子消息、系统提醒和第二行以后不留
+  assert.doesNotMatch(JSON.stringify(parsed) + copy, /秘密子任务|秘密助手原话|钩子消息|提醒正文|第二行原话/);
+  // 只有图片、没有文字的一轮没有 prompt；计量没记录时是 null，不算成 0
+  const image = parseClaude(lines(user(10, [{ type: 'image', source: {} }]), agent('a', [], null)));
+  assert.deepEqual([image[0].prompt, image[0].usage], [null, null]);
+  // 后台任务完成的通知那一轮没有用户的话；贴进来的内容只去掉标签；200 字封顶
+  assert.deepEqual(parseClaude(lines(user(10, '<task-notification>\n<task-id>x</task-id>\n</task-notification>'),
+    user(20, [{ type: 'text', text: '\n\n<pasted_content id="a1">\n贴进来的第一行\n第二行\n</pasted_content id="a1">\n' }]),
+    user(30, '长'.repeat(300)))).map((r) => r.prompt), [null, '贴进来的第一行', '长'.repeat(200)]);
 });
 
 test('问题代号与阈值按实际值计算，复制最多五条原始错误', () => {
@@ -105,7 +116,7 @@ test('问题代号与阈值按实际值计算，复制最多五条原始错误',
 test('同一次批准只提醒一次，停滞要求钩子和对话记录都沉默', () => {
   const thresholds = { mainSilentMin: 30, permissionRemindMin: 10 };
   const e = (event, t, extra) => ({ event, t, project: '甲', session: 's', transcript: '/log', ...extra });
-  const check = (events, min, changed = 0) => watchdogSessions(events, thresholds, min * 60000, () => changed)[0];
+  const check = (events, min, changed = 1) => watchdogSessions(events, thresholds, min * 60000, () => changed)[0];
   const prompt = e('prompt', 100), permission = e('permission', 200);
   assert.equal(check([prompt], 31, 20 * 60000).stalled, false);
   assert.equal(check([prompt], 31).report, true);
@@ -113,7 +124,40 @@ test('同一次批准只提醒一次，停滞要求钩子和对话记录都沉�
   assert.equal(check([permission,e('permission', 8 * 60000)], 11).remind, true);
   assert.equal(check([permission,e('watchdog', 11 * 60000, { action: 'remind' })], 12).remind, false);
   assert.equal(check([permission,e('stop', 12 * 60000),e('permission', 13 * 60000)], 24).remind, true);
-  assert.equal(check([e('end', 100, { session: undefined })], 31).stalled, false);
+  // 没有会话号、记录文件不在了、超过 7 天的对话都不看
+  assert.equal(check([e('prompt', 100, { session: undefined })], 31), undefined);
+  assert.equal(check([prompt], 31, 0), undefined);
+  assert.equal(check([prompt], 8 * 24 * 60), undefined);
+});
+
+test('主控和工单的静默按单调时钟算：电脑睡眠（墙上时钟往前跳）不算没动静', () => {
+  // 工单的输出计时
+  let mono = 0;
+  const meter = C.silenceMeter(30 * 60000, () => mono);
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 5 * 3600000; // 睡了 5 小时
+    assert.equal(meter.silent(), false);
+    mono = 29 * 60000;
+    assert.equal(meter.silent(), false);
+    meter.touch();
+    mono += 30 * 60000;
+    assert.equal(meter.silent(), true);
+  } finally { Date.now = realNow; }
+  // 后台的主控检查：第一次见到按墙上时钟估，之后只按单调时钟
+  let wall = 100 * 60000, clock = 0;
+  const quiet = C.quietTracker(() => clock, () => wall);
+  assert.equal(quiet('s', 90 * 60000), 10 * 60000);
+  wall += 3 * 3600000; // 睡了 3 小时，单调时钟没走
+  assert.equal(quiet('s', 90 * 60000), 10 * 60000);
+  clock += 25 * 60000;
+  assert.equal(quiet('s', 90 * 60000), 35 * 60000);
+  assert.equal(quiet('s', wall), 0); // 有新动静就从这一刻重新算
+  // 看门狗用传进来的计时：墙上时钟早就超过 30 分钟，单调时钟算才 10 分钟，不算卡住
+  const ev = { event: 'prompt', t: 0, project: '甲', session: 's', transcript: '/log' };
+  const [state] = watchdogSessions([ev], { mainSilentMin: 30, permissionRemindMin: 10 }, 5 * 3600000, () => 1, () => 10 * 60000);
+  assert.deepEqual([state.stalled, state.report], [false, false]);
+  assert.equal(C.monotonicMs() <= performance.now(), true);
 });
 
 test('轮换保留同分钟多个档案和旧版 .old，按毫秒翻页不漏同刻事件', async (t) => {
@@ -137,11 +181,15 @@ test('上下文按状态栏、配置、模型选窗口，两个阈值处理后�
   assert.deepEqual([contextWindow('Opus',null,null), contextWindow('sonnet',null,null),contextWindow('opus',null,800),contextWindow('opus',100,800)],
     [1000000,200000,800,100]);
   const transcript = path.join(root,'transcript.jsonl');
-  C.writeJSON(path.join(C.STATE,'usage-claude.json'),{contexts:{甲:{size:100}}});
+  // 状态栏记下的窗口大小只在会话号对得上时用
+  C.writeJSON(path.join(C.STATE,'usage-claude.json'),{contexts:{甲:{size:100,session:'other-s'}}});
   const input = JSON.stringify({session_id:'test-s', transcript_path: transcript});
   fs.writeFileSync(transcript,lines(agent('a',[],{input_tokens:10,cache_read_input_tokens:60,cache_creation_input_tokens:10}),
     {type:'attachment',padding:'文'.repeat(90000)}));
   assert.deepEqual(latestClaudeContext(transcript,100,null),{used:80,window:100});
+  zk(['hook','stop'],input);
+  assert.deepEqual(C.listInbox(), [], '别的会话的窗口大小不能用：按模型推是 100 万，用量才 80');
+  C.writeJSON(path.join(C.STATE,'usage-claude.json'),{contexts:{甲:{size:100,session:'test-s'}}});
   zk(['hook','stop'],input);
   assert.deepEqual(C.listInbox().map((i) => i.key), ['ctx80:test-s']);
   C.resolveInbox('ctx80:test-s');
@@ -179,6 +227,7 @@ test('看门狗停掉沉默的进程，只自动派一次；续接和重派保�
     }
     assert.ok(entry, '自动重来的工单应当报告');
     assert.deepEqual([C.getJob(id).status,child.status,child.autoRetry,child.taskId],['stopped','stopped',true,taskId]);
+    assert.deepEqual([C.getJob(id).retriedBy,C.getJob(id).retrying],[child.id,undefined]);
     assert.equal(child.resumeSession ?? null, task === '有会话' ? 'fake-session' : null, C.readText(C.jobLog(id)));
     assert.deepEqual(child.askedSkills,['a']);
     assert.deepEqual(child.assignedSkills,['a']);
@@ -232,7 +281,7 @@ test('看门狗跨检查去重、文件恢复活动后关闭待处理，中断�
   fs.writeFileSync(transcript,'');
   fs.utimesSync(transcript, new Date(now-hour), new Date(now-hour));
   C.appendEvent({ event:'prompt', t:now-hour, session:'s', transcript, project:'甲' });
-  C.appendEvent({ event:'permission', t:now-hour, session:'p', project:'乙' });
+  C.appendEvent({ event:'permission', t:now-hour, session:'p', transcript, project:'乙' });
   H.runMainWatchdog(); H.runMainWatchdog();
   assert.equal(C.listInbox().filter((i) => i.key === 'stall:s').length,1);
   assert.deepEqual(H.historyEvents().filter((e) => e.event === 'watchdog').map((e) => e.action).sort(),['remind','report']);
@@ -284,4 +333,45 @@ test('手动续接采用新分配快照，完工保存用量并对 90% 的 Codex
   assert.equal(job.actualModel,null);
   assert.match(job.warnings.join(''),/90%/);
   assert.equal(job.autoRetry,undefined);
+});
+
+test('历史：主控每一轮带用户那句话的第一行，事件和技能在服务端按职位、工具、出问题筛完再分页', async (t) => {
+  const { C, H, root, project } = await fixture(t);
+  const session = 'sess-filter-1';
+  const file = path.join(root, 'claude.jsonl');
+  fs.writeFileSync(file, lines(user(100, '帮我派个活\n第二行'), agent('a', [tool('d', 'Bash', { command: 'zk role 调研员 . -' })], null),
+    user(150, [result('d', '已派出：调研员\n工单号：cx-f1')])));
+  C.appendEvent({ event: 'prompt', t: 100, project: '甲', session, transcript: file });
+  C.appendEvent({ event: 'permission', t: 120, project: '甲', session, message: '批准' });
+  C.appendEvent({ event: 'resume', t: 130, project: '甲', session });
+  C.appendEvent({ event: 'dispatch', t: 140, project: '甲', job: 'cx-f1', kind: 'codex', mode: 'read', role: { id: 'research', name: '调研员' } });
+  C.appendEvent({ event: 'return', t: 160, project: '甲', job: 'cx-f1', kind: 'codex', mode: 'read', status: 'failed', role: { id: 'research', name: '调研员' } });
+  C.appendEvent({ event: 'return', t: 170, project: '甲', job: 'gm-f2', kind: 'gemini', mode: 'copy', status: 'done' });
+  C.appendEvent({ event: 'task', t: 180, project: '甲', taskId: 't1', action: 'update', status: 'blocked', by: 'user' });
+  C.appendEvent({ event: 'watchdog', t: 190, project: '甲', session, action: 'remind' });
+  C.saveJob({ id: 'cx-f1', kind: 'codex', mode: 'read', project: '甲', cwd: project, role: { id: 'research', name: '调研员' }, model: 'm',
+    status: 'failed', started: 140, ended: 160, askedSkills: ['s1'], warnings: [] });
+  const q = (s) => new URLSearchParams(s);
+  const ev = (s) => H.eventPage(q(s)).events.map((e) => e.event + '@' + e.t);
+  // 「主控对话」类型也认 resume
+  assert.deepEqual(ev('type=start,prompt,stop,idle,end'), ['resume@130', 'prompt@100']);
+  assert.deepEqual(ev('role=research'), ['return@160', 'dispatch@140']);
+  assert.deepEqual(ev('engine=gemini'), ['return@170']);
+  assert.deepEqual(ev('role=pm&type=dispatch,return'), ['dispatch@140']);
+  assert.deepEqual(ev('problems=1'), ['watchdog@190', 'task@180', 'return@160']);
+  // 筛完再分页：第一页就有符合的，游标接着往前翻
+  const first = H.eventPage(q('role=research&limit=1'));
+  assert.deepEqual([first.events.map((e) => e.t), first.next], [[160], 160]);
+  assert.deepEqual(H.eventPage(q('role=research&limit=1&before=160')).events.map((e) => e.t), [140]);
+  // 技能：调研员这一单点名了没用，算出问题；按主控筛就没有
+  assert.deepEqual(H.skillsPage(q('role=research&problems=1')).uses.map((u) => [u.callId, u.status]), [['cx-f1', 'asked-unused']]);
+  assert.deepEqual(H.skillsPage(q('engine=claude')).uses, []);
+  assert.deepEqual(H.skillsPage(q('engine=codex')).uses.length, 1);
+  // 主控那一轮：带 prompt；详情里有看了什么（步骤）和派给了谁
+  const turn = H.callsPage(q('limit=10')).items.find((c) => c.kind === 'turn');
+  assert.deepEqual([turn.prompt, turn.usage, turn.context], ['帮我派个活', null, null]);
+  assert.equal(H.callsPage(q('q=派个活')).items[0].id, turn.id);
+  const detail = H.historyDetail('turn', session, 1);
+  assert.deepEqual([detail.call.prompt, detail.steps.length, detail.dispatched.map((c) => c.id)], ['帮我派个活', 1, ['cx-f1']]);
+  assert.match(detail.copyText, /用户的话：帮我派个活/);
 });

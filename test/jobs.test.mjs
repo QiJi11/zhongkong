@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { geminiWrites } from '../lib/zk.mjs';
 import { fixture, lines, until } from './fixture.mjs';
 
@@ -40,18 +41,70 @@ async function geminiFixture(t) {
   return { ...f, dispatch, finished };
 }
 
-test('Gemini 改了和结果不明的报警告和待处理，失败了的只在警告里另起一句', async (t) => {
-  const { C, project, dispatch, finished } = await geminiFixture(t);
-  const id = dispatch('ask', project, '改文件');
+test('Gemini 动了文件先自己核对：没改成的只记一句，改了、核对后确实变了、跑命令的记需要人工干预并报给你', async (t) => {
+  const f = await fixture(t);
+  const { C, H, root, project, config, zk } = f;
+  const dir = path.join(root, '文件');
+  const repo = path.join(root, '仓库');
+  fs.mkdirSync(dir);
+  fs.mkdirSync(repo);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8' });
+  git('init', '-q');
+  for (const n of ['a.md', 'b.md']) fs.writeFileSync(path.join(repo, n), n);
+  git('add', '-A');
+  git('commit', '-qm', '起点');
+  const old = path.join(dir, '旧.md');
+  fs.writeFileSync(old, '旧');
+  const hourAgo = new Date(Date.now() - 3600000);
+  fs.utimesSync(old, hourAgo, hourAgo);
+  for (const n of ['a.md', 'b.md']) fs.utimesSync(path.join(repo, n), hourAgo, hourAgo);
+  const steps = [
+    step(1, 'ERROR', 'write_to_file', { TargetFile: old }), // 派活前就有、没再改过：没改成
+    step(2, 'ACTIVE', 'replace_file_content', { TargetFile: path.join(dir, '没有.md') }), // 文件不在：没改成
+    step(3, 'ERROR', 'replace_file_content', { TargetFile: path.join(dir, '新.md') }), // 派活以后改过：交给人看
+    step(4, 'ACTIVE', 'write_to_file', { TargetFile: path.join(repo, 'a.md') }), // 改过时间但和提交的一样：没改成
+    step(5, 'ERROR', 'write_to_file', { TargetFile: 'b.md' }), // 相对路径，git 里有改动：交给人看
+    step(6, 'ERROR', 'run_command', { CommandLine: 'rm -rf 某处' }), // 命令核对不了：交给人看
+    step(7, 'DONE', 'write_to_file', { TargetFile: path.join(dir, '完成.md') }), // 它自己说改了
+  ];
+  const fake = path.join(f.home, 'fake-gemini');
+  fs.writeFileSync(fake, [
+    '#!/usr/bin/env node',
+    "const fs = require('node:fs');",
+    "const prompt = process.argv[process.argv.indexOf('-p') + 1];",
+    'const out = (o) => console.log(JSON.stringify(o));',
+    "if (prompt.includes('都改')) {",
+    `  fs.writeFileSync(${JSON.stringify(path.join(dir, '新.md'))}, '新');`,
+    `  fs.writeFileSync(${JSON.stringify(path.join(repo, 'a.md'))}, 'a.md');`,
+    `  fs.writeFileSync(${JSON.stringify(path.join(repo, 'b.md'))}, '改了');`,
+    `  for (const row of ${JSON.stringify(steps)}) out(row);`,
+    "} else for (const row of " + JSON.stringify(steps.slice(0, 2)) + ") out(row);",
+    "out({ event: 'result', result: { response: '好了' } });",
+  ].join('\n'), { mode: 0o755 });
+  config({ gemini: { command: fake } });
+  const finished = (id) => until(() => C.getJob(id)?.status !== 'running' && C.getJob(id)?.status);
+  const id = zk(['gemini', 'ask', repo, '都改']).match(/工单号：(\S+)/)[1];
   assert.equal(await finished(id), 'done');
-  const { warnings } = C.getJob(id);
-  assert.deepEqual(warnings, [
-    'Gemini 动了文件（应该只读）。改了：write_to_file：/改了.md；试过改、结果不明：replace_file_content：/不明.md',
-    'Gemini 试过改文件，但没改成（应该只读）：命令：rm -rf /失败',
-  ]);
+  const job = C.getJob(id);
+  assert.deepEqual([job.needsHuman, job.statusNote], [true, '需要人工干预']);
+  const human = [`改了：write_to_file：${path.join(dir, '完成.md')}`, `报错了但文件在派活以后改过：replace_file_content：${path.join(dir, '新.md')}`,
+    '报错了但文件在派活以后改过：write_to_file：b.md', '报错了、没法确认改没改：命令：rm -rf 某处'];
+  const sorted = (list) => [...list].sort();
+  assert.ok(job.warnings[0].startsWith('Gemini 动了文件（应该只读），需要人工干预。'));
+  assert.deepEqual(sorted(job.warnings[0].split('需要人工干预。')[1].split('；')), sorted(human));
+  assert.deepEqual(sorted(job.warnings[1].split('（应该只读）：')[1].split('，')),
+    sorted([`write_to_file：${old}`, `replace_file_content：${path.join(dir, '没有.md')}`, `write_to_file：${path.join(repo, 'a.md')}`]));
   const inbox = C.listInbox();
-  assert.equal(inbox.length, 1);
-  assert.equal(inbox[0].detail, '改了：write_to_file：/改了.md\n结果不明：replace_file_content：/不明.md');
+  assert.deepEqual(inbox.map((i) => [i.key, i.title, i.jobId]), [[`gemini-write:${id}`, 'Gemini 动了文件，需要人工干预', id]]);
+  assert.deepEqual(sorted(inbox[0].detail.split('\n')), sorted(human));
+  assert.ok(H.callsPage(new URLSearchParams('limit=5')).items.find((c) => c.id === id).problems.includes('needs-human'));
+  // 没改成的不报：不记需要人工干预、不放待处理，只在警告里记一句
+  C.resolveInbox(inbox[0].id);
+  const quiet = zk(['gemini', 'ask', repo, '只试试']).match(/工单号：(\S+)/)[1];
+  assert.equal(await finished(quiet), 'done');
+  const q = C.getJob(quiet);
+  assert.deepEqual([q.needsHuman, q.statusNote, q.warnings.length, C.listInbox().length], [undefined, undefined, 1, 0]);
+  assert.ok(!H.callsPage(new URLSearchParams('limit=5')).items.find((c) => c.id === quiet).problems.includes('needs-human'));
 });
 
 test('直接派活落到默认职位，工单、任务图、动态同一个；同一任务的另一单还在跑时不改任务状态', async (t) => {
@@ -67,6 +120,19 @@ test('直接派活落到默认职位，工单、任务图、动态同一个；�
   assert.equal(C.loadTasks('甲').tasks[0].status, 'doing');
   assert.equal(await finished(slow), 'done');
   assert.equal(C.loadTasks('甲').tasks[0].status, 'review');
+});
+
+test('工单结束时任务上没挂着这一单（任务删过又建了同号的）就不改任务状态，记一条警告', async (t) => {
+  const { C, project, dispatch, finished } = await geminiFixture(t);
+  const task = C.addTask('甲', { title: '旧任务' });
+  const id = dispatch('copy', project, '慢慢看', '--task', task.id);
+  assert.deepEqual(C.loadTasks('甲').tasks[0].jobs, [id]);
+  C.clearTasks('甲');
+  const fresh = C.addTask('甲', { title: '同号的新任务' });
+  assert.equal(fresh.id, task.id);
+  assert.equal(await finished(id), 'done');
+  assert.equal(C.loadTasks('甲').tasks[0].status, 'todo');
+  assert.ok(C.getJob(id).warnings.includes(`任务图上的 ${task.id} 没挂着这一单（任务删过或换过），没改它的状态。`));
 });
 
 test('续接的提示词也带技能一节，技能库是空的就不加', async (t) => {
@@ -118,7 +184,10 @@ test('历史接口：调用带任务文字，详情带有没有改动，主控�
     [['cx-0101-000000-0001', 'asked-unused'], ['gm-0101-000000-0002', 'asked-unused']]);
   assert.deepEqual(H.skillsPage(q('project=甲')).uses, []);
   // 看门狗：主控卡住记主控的职位，中断的工单记工单的职位
-  C.appendEvent({ event: 'prompt', t: Date.now() - 3600000, project: '甲', session: 'stuck' });
+  const stuck = path.join(root, 'stuck.jsonl');
+  fs.writeFileSync(stuck, '');
+  fs.utimesSync(stuck, new Date(Date.now() - 3600000), new Date(Date.now() - 3600000));
+  C.appendEvent({ event: 'prompt', t: Date.now() - 3600000, project: '甲', session: 'stuck', transcript: stuck });
   H.runMainWatchdog();
   C.saveJob({ id: 'lost-job', kind: 'codex', mode: 'read', status: 'running', pid: 2147483647, role: { id: 'research', name: '调研员', desc: '' }, started: new Date().toISOString() });
   C.listJobs();

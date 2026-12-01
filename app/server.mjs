@@ -41,7 +41,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '12';
+export const ZK_VERSION = '13';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -50,7 +50,8 @@ if (!/UTF-?8/i.test(process.env.LANG || '')) process.env.LANG = 'en_US.UTF-8';
 // ---------- 状态 ----------
 // 每个项目的对话状态：钩子给每个对话写的最新状态（state/sessions，最近 7 天改过的），按项目合并。
 // 一个状态文件都还没有（刚升级、还没有对话触发过新钩子）时，退回按事件文件里每个项目的最后一件事算。
-// 事件到状态的对应（STATE_OF_EVENT、isSessionEvent，含 resume：批准以后接着干活）在 lib/feed.mjs
+// 事件到状态的对应（STATE_OF_EVENT、isSessionEvent，含 resume：批准以后接着干活）在 lib/feed.mjs。
+// 等批准不改项目状态（之前在干活就还是干活中），还没批准的对话单独列在每个项目的 approvals 里
 function projectStates() {
   const records = C.readSessionStates();
   return records ? projectSessionStates(records) : projectEventStates(C.recentEvents());
@@ -69,7 +70,7 @@ function snapshotState() {
       ...p,
       state,
       since: s?.since ?? null,
-      message: s?.message || '',
+      approvals: s?.approvals || [],
       mainAction: state === 'working' ? mainActionFor(p, s.transcript) : null,
       runningJobs: jobs.filter((j) => j.project === p.name && j.status === 'running').length,
       context: contexts[p.name] || null,
@@ -423,10 +424,10 @@ async function handleApi(req, res, url) {
       return send(res, 200, { events });
     }
     if (method === 'POST' && (action === 'archive' || action === 'delete')) {
-      // 移动成功以后才清「等你批准」：移动失败时项目和对话都还在
+      // 移动成功以后才清「等你批准」（这个项目里每个对话的）：移动失败时项目和对话都还在
       const r = action === 'archive' ? { where: C.archiveProject(p.name) } : C.trashProject(p.name);
       if (action === 'delete') C.clearTasks(p.name);
-      C.resolveInbox(`claude-wait:${p.name}`);
+      C.resolveInbox((i) => String(i.key || '').startsWith(`claude-wait:${p.name}:`));
       return send(res, 200, r);
     }
     if (method === 'GET' && action === 'info') {
@@ -471,7 +472,16 @@ async function handleApi(req, res, url) {
     if (method === 'POST' && action === 'resume') {
       const text = String(body.text || '').trim();
       if (!text) return send(res, 400, { error: '追加内容不能为空' });
-      return send(res, 200, runZk([job.kind, 'resume', job.id, text]));
+      // 同一个会话或工作树上已经有一单在跑（这一单自己、或者自动重来的那一单）：409，带上那一单的号
+      const busy = () => {
+        const cur = C.markLostJob(job.id);
+        return cur?.status === 'running' ? cur : C.busyJob(cur || job);
+      };
+      let b = busy();
+      if (b) return send(res, 409, { error: `${b.id} 还在跑，等它结束`, job: b.id });
+      const r = runZk([job.kind, 'resume', job.id, text]);
+      if (!r.ok && (b = busy())) return send(res, 409, { error: `${b.id} 还在跑，等它结束`, job: b.id });
+      return send(res, 200, r);
     }
   }
 
