@@ -1,0 +1,321 @@
+'use strict';
+// 三个监控视图（现在、任务图、时间轴）共用的东西：
+// 动态（谁什么时候派了什么、交回了什么）、每件任务的进程、实时记录的最后几行、选中的任务在三个视图之间同步。
+const MON = { project: null, events: [], fetched: 0, loading: false, sel: null, tails: new Map(), panel: null };
+
+// ---------- 动态 ----------
+async function loadFeed(force) {
+  const p = currentProject();
+  if (!p) return [];
+  if (MON.project !== p.name) {
+    MON.project = p.name;
+    MON.events = [];
+    MON.fetched = 0;
+    MON.sel = null;
+  }
+  if (MON.loading || (!force && Date.now() - MON.fetched < 2500)) return MON.events;
+  MON.loading = true;
+  try {
+    const d = await api(`/api/projects/${enc(p.name)}/feed?limit=800`);
+    if (MON.project === p.name) {
+      MON.events = d.events || [];
+      MON.fetched = Date.now();
+    }
+  } catch {
+    // 后台旧版本没有这个接口时就当没有动态
+  } finally {
+    MON.loading = false;
+  }
+  return MON.events;
+}
+
+const evTime = (e) => (typeof e.t === 'number' ? e.t : new Date(e.t).getTime());
+const roleRef = (ref) => (ref?.id ? roleById(ref.id) || ref : null);
+const evRole = (e) => roleRef(e.role) || roleForJob(S.jobs.find((j) => j.id === e.job) || { kind: e.kind, mode: e.mode });
+const TASK_ST = { todo: '待做', doing: '进行中', review: '待验收', done: '完成', blocked: '卡住' };
+const KIND_TEXT = { 'codex:write': '写代码', 'codex:review': '审查', 'codex:read': '调研', 'gemini:plan': '出方案', 'gemini:copy': '看文案', 'gemini:ask': '咨询' };
+const jobKindText = (j) => (j.mode === 'review' && j.round ? `第 ${j.round} 轮审查` : KIND_TEXT[`${j.kind}:${j.mode}`] || '干活');
+const byText = (by) => (by === 'user' ? '你' : by === 'zk' || by === 'claude' || !by ? '主控' : whoLabel(by));
+
+// 一条动态 → { who: 职位对象 | 'user' | 'main', to?, text, cls }。不想显示的返回 null
+function eventLine(e) {
+  const main = mainRole();
+  const tid = e.taskId ? `（${e.taskId}）` : '';
+  switch (e.event) {
+    case 'prompt':
+      return { who: 'user', text: '在桌面软件里发了消息' };
+    case 'stop':
+      return { who: main, text: '这一轮做完了' };
+    case 'start':
+      return { who: main, text: '开了一个对话' };
+    case 'end':
+      return { who: main, text: '对话结束了' };
+    case 'permission':
+      return { who: main, text: `等你批准${e.message ? '：' + firstLine(e.message, 60) : ''}`, cls: 'ask' };
+    case 'notification':
+      return e.waitKind === 'permission' ? { who: main, text: `等你批准${e.message ? '：' + firstLine(e.message, 60) : ''}`, cls: 'ask' } : null;
+    case 'dispatch':
+      return { who: main, to: evRole(e), text: `${e.round ? `第 ${e.round} 轮审查` : firstLine(e.text || '', 70)}${tid}` };
+    case 'return': {
+      const r = evRole(e);
+      if (e.status === 'failed' || e.status === 'lost') return { who: r, text: `没做完${tid}`, cls: 'bad' };
+      if (e.status === 'stopped') return { who: r, text: `被停掉了${tid}`, cls: '' };
+      const bits = [];
+      if (e.mustFix != null) bits.push(e.mustFix ? `${e.mustFix} 个必须修` : '没有必须修的');
+      if (e.suggestions) bits.push(`${e.suggestions} 条建议`);
+      if (e.changes) bits.push(`改了 ${e.changes} 个文件`);
+      return { who: r, text: `交回${tid}：${bits.length ? bits.join('，') : firstLine(e.summary || '有结果了', 70)}`, cls: e.mustFix ? 'bad' : 'good' };
+    }
+    case 'adopt':
+      return { who: main, text: `采纳了${evRole(e)?.name || ''}的改动${tid}`, cls: 'good' };
+    case 'discard':
+      return { who: main, text: `没采纳${evRole(e)?.name || ''}的改动${tid}` };
+    case 'task': {
+      const who = e.by === 'user' ? 'user' : main;
+      const title = `${e.taskId}「${firstLine(e.title || '', 30)}」`;
+      if (e.action === 'add') return { who, text: `加了任务 ${title}，交给${whoLabel(e.who)}` };
+      if (e.action === 'remove') return { who, text: `删了任务 ${title}` };
+      if (e.status) return { who, text: `${title} → ${TASK_ST[e.status] || e.status}`, cls: e.status === 'done' ? 'good' : e.status === 'blocked' ? 'bad' : '' };
+      return null;
+    }
+    case 'ask':
+      return { who: main, to: 'user', text: firstLine(e.title || '', 80), cls: 'ask' };
+    case 'answered':
+      return { who: 'user', text: `处理了：${firstLine(e.title || '', 60)}`, cls: 'good' };
+    default:
+      return null;
+  }
+}
+
+// 动态列表（新的在上）。连着几条一样的只留一条
+function feedItems(events, n) {
+  const out = [];
+  for (let i = events.length - 1; i >= 0 && out.length < n; i--) {
+    const e = events[i];
+    const line = eventLine(e);
+    if (!line) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.line.text === line.text && prev.line.who === line.who && Math.abs(evTime(prev.e) - evTime(e)) < 60000) continue;
+    out.push({ e, line });
+  }
+  return out;
+}
+const whoAv = (who, cls = '') => (who === 'user' ? avatar('user', cls) : avatar(who, cls));
+const whoName = (who) => (who === 'user' ? '你' : who?.main ? '主控' : who?.name || '');
+const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+function feedList(items, { empty = '还没有动态。' } = {}) {
+  if (!items.length) return h('div', { class: 'hud-empty', text: empty });
+  return h(
+    'ul',
+    { class: 'feed' },
+    items.map(({ e, line }) =>
+      h(
+        'li',
+        { class: (line.cls || '') + (e.taskId ? ' clickable' : ''), title: new Date(evTime(e)).toLocaleString('zh-CN'), onclick: e.taskId ? () => openProcess(e.taskId) : null },
+        h('span', { class: 'when', text: hhmm(evTime(e)) }),
+        whoAv(line.who),
+        h('span', { class: 'txt' }, h('b', { text: whoName(line.who) }), line.to ? h('span', { class: 'arrow', text: ' → ' }) : null, line.to ? h('b', { text: whoName(line.to) }) : null, '：', line.text),
+      ),
+    ),
+  );
+}
+
+// ---------- 任务和派出去的活 ----------
+function taskJobs(t) {
+  const ids = new Set(t.jobs || []);
+  return S.jobs.filter((j) => j.project === T.project && (j.taskId === t.id || ids.has(j.id))).sort((a, b) => String(a.started).localeCompare(String(b.started)));
+}
+const isClaudeWho = (who) => who !== 'user' && roleForWho(who)?.engine === 'claude';
+// 小时工、秘书也跑在 Claude 上，但不是主控本人：他们手上的活单独算
+const HELPER_ROLES = new Set(['temp', 'secretary']);
+const isHelperWho = (who) => HELPER_ROLES.has(roleForWho(who)?.id);
+const isMainHat = (who) => isClaudeWho(who) && !isHelperWho(who);
+
+// 按依赖排出先后（同一层按编号）
+function taskOrder(tasks) {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const level = new Map();
+  const visit = (t, stack) => {
+    if (level.has(t.id)) return level.get(t.id);
+    if (stack.has(t.id)) return 0;
+    stack.add(t.id);
+    let L = 0;
+    for (const d of t.after || []) if (byId.get(d)) L = Math.max(L, visit(byId.get(d), stack) + 1);
+    stack.delete(t.id);
+    level.set(t.id, L);
+    return L;
+  };
+  tasks.forEach((t) => visit(t, new Set()));
+  return [...tasks].sort((a, b) => level.get(a.id) - level.get(b.id) || parseInt(a.id.slice(1)) - parseInt(b.id.slice(1)));
+}
+// 前置都做完了、自己还没开始的
+const isReady = (t) => t.status === 'todo' && (t.after || []).every((d) => T.tasks.find((x) => x.id === d)?.status === 'done');
+
+// 主控这会儿在干嘛（后台从对话记录里读出的一句话）
+function mainAction(p) {
+  return p?.state === 'working' && p.mainAction?.text ? p.mainAction.text : '';
+}
+
+// ---------- 实时记录的最后几行 ----------
+async function loadTail(jobId) {
+  const c = MON.tails.get(jobId) || { raw: '', next: 0, at: 0 };
+  if (Date.now() - c.at < 2500) return c;
+  c.at = Date.now();
+  MON.tails.set(jobId, c);
+  try {
+    const more = await api(`/api/jobs/${enc(jobId)}/log?from=${c.next}`);
+    c.raw = (c.raw + more.text).slice(-200000);
+    c.next = more.next;
+  } catch {}
+  return c;
+}
+// 把实时记录的最后几行画进 box；读回来后原地更新，不重画整页
+function paintTail(box, c) {
+  const n = Number(box.dataset.n) || 3;
+  const lines = prettyLog(c.raw)
+    .filter(([cls]) => cls === 'say' || cls === 'cmd' || cls === 'file' || cls === 'err')
+    .slice(-n)
+    .map(([cls, text]) => h('div', { class: cls, text: firstLine(text, 140) }));
+  fill(box, lines.length ? lines : [h('div', { class: 'meta', text: '刚开始，还没有记录' })]);
+}
+function tailBox(jobId, n = 3) {
+  const box = h('div', { class: 'logbox', 'data-tail': jobId, 'data-n': String(n) });
+  const cached = MON.tails.get(jobId);
+  if (cached) paintTail(box, cached);
+  else box.append(h('div', { class: 'meta', text: '读取中…' }));
+  loadTail(jobId).then((c) => paintTail(box, c));
+  return box;
+}
+function refreshTails(scope) {
+  scope.querySelectorAll('[data-tail]').forEach((box) => loadTail(box.dataset.tail).then((c) => box.isConnected && paintTail(box, c)));
+}
+
+// ---------- 一件任务的进程 ----------
+function processSteps(t) {
+  const steps = [];
+  const main = mainRole();
+  for (const j of taskJobs(t)) {
+    const r = roleForJob(j);
+    const name = r?.name || '';
+    const start = new Date(j.started).getTime();
+    steps.push({ t: start, cls: 'done', what: `${j.parent ? '接着让' : '派给'}${name}：${jobKindText(j)}` });
+    if (j.status === 'running') {
+      steps.push({ t: start, cls: 'doing', what: `${name}在${jobKindText(j)}`, clock: j.started, job: j, live: true });
+      continue;
+    }
+    const end = j.ended ? new Date(j.ended).getTime() : start;
+    const bits = [];
+    if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 个必须修` : '没有必须修的');
+    if (j.suggestions) bits.push(`${j.suggestions} 条建议`);
+    if (j.changes) bits.push(`改了 ${j.changes.length} 个文件`);
+    const bad = j.status === 'failed' || j.status === 'lost';
+    steps.push({
+      t: end,
+      cls: bad || j.mustFix ? 'warn' : 'done',
+      what: bad ? `${name}没做完` : j.status === 'stopped' ? `${name}被停掉了` : `${name}交回`,
+      span: [start, end],
+      res: bits.length ? bits.join('，') : j.summary ? firstLine(j.summary, 90) : '',
+      bad: bad || !!j.mustFix,
+      job: j,
+    });
+    if (j.outcome) steps.push({ t: end, cls: j.outcome === 'adopted' ? 'done' : '', what: j.outcome === 'adopted' ? `${main?.name || '主控'}采纳了改动` : `${main?.name || '主控'}没采纳这份改动` });
+  }
+  // 任务图上的状态变化（谁标的）
+  for (const e of MON.events) {
+    if (e.event !== 'task' || e.taskId !== t.id || !e.status || e.action === 'add') continue;
+    if (e.by === 'zk') continue; // 派活和交回自动改的状态，上面已经有了
+    steps.push({ t: evTime(e), cls: e.status === 'done' ? 'done' : '', what: `${byText(e.by)}标成「${TASK_ST[e.status] || e.status}」` });
+  }
+  steps.sort((a, b) => a.t - b.t);
+  if (t.status !== 'done') {
+    const wait = (t.after || []).filter((d) => T.tasks.find((x) => x.id === d)?.status !== 'done');
+    if (t.status === 'review') steps.push({ cls: 'next', what: '等验收' });
+    else if (t.status === 'todo') steps.push({ cls: 'next', what: wait.length ? `等 ${wait.join('、')} 做完` : '可以开始了' });
+    else if (t.status === 'doing' && isClaudeWho(t.who)) {
+      const act = isMainHat(t.who) ? mainAction(currentProject()) : '';
+      steps.push({ cls: 'doing', what: `${whoLabel(t.who)}在做`, res: act ? `正在：${act}` : '' });
+    } else if (t.status === 'blocked') steps.push({ cls: 'warn', what: '卡住了', res: t.note || '', bad: true });
+  }
+  return steps;
+}
+
+function processView(t) {
+  const steps = processSteps(t);
+  if (!steps.length) return h('div', { class: 'hud-empty', text: '还没开始。' });
+  return h(
+    'ul',
+    { class: 'proc' },
+    steps.map((s) => {
+      const when = s.span ? `${hhmm(s.span[0])}–${hhmm(s.span[1])} · ${dur(new Date(s.span[0]).toISOString(), new Date(s.span[1]).toISOString())}` : s.t ? hhmm(s.t) : '';
+      const acts = [];
+      if (s.job && !s.live) acts.push(h('button', { class: 'link', type: 'button', text: s.job.changes || s.job.diffFile ? '看改动和结果' : '看结果', onclick: () => openJob(s.job.id) }));
+      if (s.live) acts.push(h('button', { class: 'link', type: 'button', text: '看实时记录', onclick: () => openJob(s.job.id) }));
+      return h(
+        'li',
+        { class: s.cls || '' },
+        h('span', { class: 'mk' }),
+        when || s.clock ? h('span', { class: 'when' }, when, s.clock ? h('span', { 'data-since': s.clock, text: `已经 ${dur(s.clock)}` }) : null) : null,
+        h('span', { class: 'what', text: s.what }),
+        s.res ? h('span', { class: 'res' + (s.bad ? ' bad' : ''), text: s.res }) : null,
+        acts.length ? h('span', { class: 'acts' }, acts) : null,
+        s.live ? tailBox(s.job.id, 3) : null,
+      );
+    }),
+  );
+}
+
+// ---------- 选中同步 + 进程面板（现在、时间轴用；任务图有自己的面板） ----------
+function monSelect(id) {
+  MON.sel = id;
+  for (const v of Object.values(views)) v.selected?.(id);
+}
+
+function openProcess(taskId) {
+  if (view === 'flow') return views.flow?.focus?.(taskId);
+  const t = T.tasks.find((x) => x.id === taskId);
+  if (!t) return;
+  monSelect(taskId);
+  MON.panel = { kind: 'task', id: taskId };
+  renderMonPanel();
+}
+function openFeedPanel() {
+  MON.panel = { kind: 'feed' };
+  renderMonPanel();
+}
+function closeMonPanel() {
+  MON.panel = null;
+  $('monPanel').hidden = true;
+}
+function renderMonPanel() {
+  const panel = $('monPanel');
+  const m = MON.panel;
+  if (!m) return (panel.hidden = true);
+  if (m.kind === 'feed') {
+    fill(
+      panel,
+      h('div', { class: 'mp-head' }, h('h3', { text: '全部动态' }), h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeMonPanel })),
+      feedList(feedItems(MON.events, 200)),
+    );
+    panel.hidden = false;
+    return;
+  }
+  const t = T.tasks.find((x) => x.id === m.id);
+  if (!t) return closeMonPanel();
+  fill(
+    panel,
+    h('div', { class: 'mp-head' }, h('h3', { text: t.title }), h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeMonPanel })),
+    h('div', { class: 'mp-meta' }, whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('span', { class: `st-chip st-${t.status}`, text: TASK_ST[t.status] || t.status }), h('code', { text: t.id }), t.after?.length ? h('span', { text: `前置 ${t.after.join('、')}` }) : null),
+    t.note ? h('div', { class: 'mp-note', text: t.note }) : null,
+    h('div', { class: 'block-title', text: '进程' }),
+    processView(t),
+    h('div', { class: 'mp-acts' }, h('button', { class: 'btn small', type: 'button', text: '在任务图里看', onclick: () => (closeMonPanel(), showView('flow'), views.flow?.focus?.(t.id)) })),
+  );
+  panel.hidden = false;
+}
+
+// 跑着的计时每秒跳一下
+setInterval(() => {
+  document.querySelectorAll('[data-since]').forEach((el) => (el.textContent = `已经 ${dur(el.dataset.since)}`));
+  document.querySelectorAll('[data-clock]').forEach((el) => (el.textContent = dur(el.dataset.clock)));
+}, 1000);

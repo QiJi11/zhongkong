@@ -9,6 +9,9 @@
   const MODE_LABEL = { self: '主控自己做', write: '写代码（在独立的副本里改）', review: '审查（只读）', read: '调研、核查（只读）', plan: '独立出方案（只读）', copy: '文案和交互（只读）', ask: '咨询（只读）' };
   const COLORS = ['#7b8494', '#4f4fc4', '#d6457a', '#2f62d6', '#1f8a64', '#d49a12', '#8a4fd1', '#1e8fa8', '#e0742f', '#c2410c'];
   let sig = '';
+  let tab = 'roles'; // 职位 | 技能库
+  let queue = Promise.resolve(); // 技能库里点开关，一个一个排着存
+  let pending = 0;
 
   function lanyard(color) {
     const NS = 'http://www.w3.org/2000/svg';
@@ -23,6 +26,23 @@
       <rect x="40" y="38" width="16" height="11" rx="3" fill="url(#clip-metal)" stroke="rgba(0,0,0,.18)" stroke-width=".6"/>
       <rect x="45" y="47" width="6" height="9" rx="2" fill="url(#clip-metal)" stroke="rgba(0,0,0,.18)" stroke-width=".6"/>`;
     return svg;
+  }
+
+  // 职位分到的技能：只算技能库里还在的，按技能库的顺序
+  const ownSkills = (r) => {
+    const want = new Set(r.skills || []);
+    return (S.skills || []).filter((s) => want.has(s.id));
+  };
+
+  function skillTags(r) {
+    const own = ownSkills(r);
+    if (!own.length) return null;
+    return h(
+      'div',
+      { class: 'badge-skills', title: '技能：' + own.map((s) => s.name).join('、') },
+      own.slice(0, 3).map((s) => h('span', { class: 'sk-tag', text: s.name })),
+      own.length > 3 ? h('span', { class: 'sk-tag more', text: `+${own.length - 3}` }) : null,
+    );
   }
 
   function badge(r) {
@@ -41,6 +61,7 @@
         h('div', { class: 'slot' }),
         h('div', { class: 'portrait' }, fig, h('span', { class: 'engine-tag', text: r.engineLabel })),
         h('div', { class: 'badge-body' }, h('div', { class: 'bn' }, h('h3', { text: r.name }), ...tags), h('p', { text: r.desc || '（还没写职责）' })),
+        skillTags(r),
         h('div', { class: 'badge-foot' }, h('span', { class: 'edot', style: { '--eng': ENGINE_COLOR[r.engine] } }), h('b', { text: prettyModel(r.model) }), `· ${r.modeLabel || ''}`),
       ),
     );
@@ -49,9 +70,13 @@
   }
 
   function render() {
-    const s = JSON.stringify(S.roles);
-    if (s === sig && $('badgeGrid').childElementCount) return;
+    // 技能库里的开关还在保存时先不重画，免得刚点的开关闪回去；存完会再刷新一次
+    if (tab === 'skills' && pending) return;
+    const box = tab === 'roles' ? $('badgeGrid') : $('skillLib');
+    const s = JSON.stringify([tab, S.roles, S.skills, S.skillsMissing]);
+    if (s === sig && box.childElementCount) return;
     sig = s;
+    if (tab === 'skills') return renderSkills();
     const add = h(
       'div',
       { class: 'badge add' },
@@ -60,6 +85,143 @@
     fill($('badgeGrid'), S.roles.map(badge), add);
   }
   $('newRoleBtn').addEventListener('click', () => edit(null));
+
+  // ---------- 职位 | 技能库 ----------
+  const SUB = {
+    roles: '每个职位背后是一个模型和工具。在对话里输入 @职位名 就能点名派活。',
+    skills: '分给职位的技能，它遇到合适的时候会自己用；没分的，只有你明确要求时才会用。',
+  };
+  function showTab(t) {
+    tab = t;
+    document.querySelectorAll('#rolesTabs button').forEach((b) => {
+      b.classList.toggle('on', b.dataset.tab === t);
+      b.setAttribute('aria-selected', String(b.dataset.tab === t));
+    });
+    $('badgeGrid').hidden = t !== 'roles';
+    $('skillLib').hidden = t !== 'skills';
+    $('newRoleBtn').hidden = t !== 'roles';
+    $('openSkillsBtn').hidden = t !== 'skills';
+    $('rolesSub').textContent = SUB[t];
+    $('rolesSub').title = SUB[t];
+    $('skillLib').closest('.roles-scroll').scrollTop = 0;
+    sig = '';
+    render();
+  }
+  document.querySelectorAll('#rolesTabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  $('rolesSub').title = SUB.roles;
+
+  async function openSkillFolder() {
+    try {
+      await api('/api/skills/open', { method: 'POST' });
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+  $('openSkillsBtn').addEventListener('click', openSkillFolder);
+
+  // ---------- 技能库视图 ----------
+  function renderSkills() {
+    const box = $('skillLib');
+    const lib = S.skills || [];
+    const missing = S.skillsMissing || [];
+    const keep = document.activeElement?.closest?.('#skillLib [data-key]')?.dataset.key;
+    fill(
+      box,
+      missing.length ? h('p', { class: 'warn skill-missing', text: `这些文件夹里没找到 SKILL.md，不会被当成技能：${missing.join('、')}` }) : null,
+      lib.length
+        ? h('div', { class: 'skill-list' }, lib.map(skillItem))
+        : h(
+            'div',
+            { class: 'skill-empty' },
+            h(
+              'div',
+              { class: 'empty-card' },
+              icon('folder', 'i sk-empty-icon'),
+              h('h2', { text: '技能库还是空的' }),
+              h('p', { text: '技能就是一个文件夹，里面有一份 SKILL.md。把这样的文件夹拖进技能库文件夹就能用了；也可以把技能的链接发给主控，让主控帮你装。' }),
+              h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '打开技能库文件夹', onclick: openSkillFolder })),
+            ),
+          ),
+    );
+    if (keep) box.querySelector(`[data-key="${CSS.escape(keep)}"]`)?.focus();
+  }
+
+  function skillItem(s) {
+    const none = h('p', { class: 'sk-none', text: '没分给任何职位：只有你明确要求时才会用' });
+    none.hidden = S.roles.some((r) => (r.skills || []).includes(s.id));
+    const chips = S.roles.map((r) => {
+      const on = (r.skills || []).includes(s.id);
+      const b = h(
+        'button',
+        {
+          type: 'button',
+          class: 'sk-who' + (on ? ' on' : ''),
+          'aria-pressed': String(on),
+          'data-key': `${s.id}::${r.id}`,
+          title: on ? `点一下，「${r.name}」就不用这个技能了` : `点一下，把这个技能分给「${r.name}」`,
+          onclick: () => toggleSkill(s, r, b, none),
+        },
+        avatar(r, '', ''),
+        h('span', { text: r.name }),
+      );
+      return b;
+    });
+    return h(
+      'div',
+      { class: 'skill-item' },
+      h('h3', { text: s.name, title: `技能库里的文件夹：${s.id}` }),
+      h('button', { class: 'btn small danger', type: 'button', text: '移到废纸篓', 'data-key': `${s.id}::trash`, onclick: () => trashSkill(s) }),
+      h('p', { class: 'sk-desc', text: s.description || '（SKILL.md 里没写说明）', title: s.description || null }),
+      h('div', { class: 'sk-who-row' }, h('span', { class: 'lbl', text: '分给' }), h('div', { class: 'sk-chips' }, chips)),
+      none,
+    );
+  }
+
+  // 点一下就存：先改开关的样子，存的时候以后台最新的职位表为准
+  function toggleSkill(s, role, btn, none) {
+    const on = !btn.classList.contains('on');
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.title = on ? `点一下，「${role.name}」就不用这个技能了` : `点一下，把这个技能分给「${role.name}」`;
+    none.hidden = !!btn.parentElement.querySelector('.sk-who.on');
+    pending++;
+    queue = queue.then(async () => {
+      try {
+        const st = await api('/api/state');
+        const lib = new Set((st.skills || []).map((x) => x.id));
+        if (!lib.has(s.id)) throw new Error(`技能库里已经没有「${s.name}」了`);
+        if (!st.roles.some((x) => x.id === role.id)) throw new Error(`职位「${role.name}」已经不在了`);
+        const roles = st.roles.map(clean).map((x) => {
+          if (x.id !== role.id) return x;
+          const { skills, ...rest } = x;
+          const next = (skills || []).filter((id) => lib.has(id) && id !== s.id);
+          if (on) next.push(s.id);
+          return next.length ? { ...rest, skills: next } : rest;
+        });
+        await api('/api/roles', { method: 'POST', body: { roles } });
+        toast(on ? `已把「${s.name}」分给「${role.name}」` : `「${role.name}」不再用「${s.name}」了`);
+      } catch (e) {
+        toast(e.message, true);
+      }
+      if (--pending) return;
+      sig = '';
+      await refresh();
+    });
+  }
+
+  async function trashSkill(s) {
+    const owners = S.roles.filter((r) => (r.skills || []).includes(s.id)).map((r) => `「${r.name}」`);
+    const text = owners.length ? `会从所有职位上去掉这个技能，现在分给了${owners.join('、')}。` : '它现在没分给任何职位。';
+    if (!(await confirmDlg(`把「${s.name}」移到废纸篓？`, text, '移到废纸篓', true))) return;
+    try {
+      const r = await api('/api/skills/trash', { method: 'POST', body: { id: s.id } });
+      toast(`已把「${s.name}」移到${!r.where || r.where === '废纸篓' ? '废纸篓' : ` ${r.where} 文件夹`}`);
+    } catch (e) {
+      toast(e.message, true);
+    }
+    sig = '';
+    refresh();
+  }
 
   // ---------- 编辑 ----------
   const clean = (r) => {
@@ -236,6 +398,21 @@
         ),
       );
     drawColors();
+    const libSkills = S.skills || [];
+    const picked = new Set(r.skills || []);
+    const skillBoxes = libSkills.map((s) => {
+      const cb = h('input', { type: 'checkbox', value: s.id });
+      cb.checked = picked.has(s.id);
+      return h('label', { title: s.description ? `${s.name}：${s.description}` : s.name }, cb, h('b', { text: s.name }), h('span', { text: s.description || '' }));
+    });
+    const skillsBlock = h(
+      'div',
+      { class: 'role-skills' },
+      h('div', { class: 'lbl' }, '技能', libSkills.length ? h('small', { text: '勾上的技能，它遇到合适的时候会自己用' }) : null),
+      libSkills.length
+        ? h('div', { class: 'skill-pick' }, skillBoxes)
+        : h('p', { class: 'role-skills-empty' }, h('span', { text: '技能库还是空的' }), h('button', { class: 'link', type: 'button', text: '打开技能库文件夹', onclick: openSkillFolder })),
+    );
     const err = h('p', { class: 'form-error' });
 
     const save = async () => {
@@ -248,6 +425,9 @@
       else delete r.effort;
       if (r.engine === 'claude' && mainBox.checked) r.main = true;
       else delete r.main;
+      const skills = skillBoxes.map((l) => l.querySelector('input')).filter((c) => c.checked).map((c) => c.value);
+      if (skills.length) r.skills = skills;
+      else delete r.skills;
       if (!r.name) return (err.textContent = '职位要有个名字');
       let list = S.roles.map(clean);
       if (r.main) list = list.map((x) => ({ ...x, main: false }));
@@ -302,6 +482,7 @@
         mainRow,
         note,
       ),
+      skillsBlock,
       err,
       h(
         'div',

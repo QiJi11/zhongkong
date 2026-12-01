@@ -39,7 +39,7 @@ test('主控动作按工具取描述、文件名或模式，命令只取首行�
   for (const name of ['Grep', 'Glob']) assert.equal(describe(name, { pattern: '*.mjs' }), '搜 *.mjs');
   for (const name of ['Agent', 'Task']) assert.equal(describe(name, { description: '核对计数', prompt: '详细要求' }), '派子任务：核对计数');
   for (const name of ['WebSearch', 'WebFetch']) assert.equal(describe(name, { url: '网页地址' }), '查网页');
-  assert.equal(describe('TodoWrite', { todos: ['对话内容'] }), '用 TodoWrite');
+  assert.equal(describe('KillShell', { shell_id: '对话内容' }), '用 KillShell');
 });
 
 test('工具缺字段时仍有简短动作，缺工具名时返回空', () => {
@@ -75,4 +75,13 @@ test('动态包含本项目的会话和编排事件，按时间返回最近的�
   assert.deepEqual(projectFeed(input, '甲', '无效'), events.slice(-300));
   assert.deepEqual(projectFeed(input, '甲', '2000'), events.slice(-1000));
   assert.deepEqual(projectFeed(input, '甲', '0'), []);
+});
+
+test('外接工具和技能说人话，不露出 mcp__ 开头的英文名', () => {
+  assert.equal(describeToolUse({ name: 'mcp__Claude_Browser__browser_batch', input: {} }), '用浏览器查看页面');
+  assert.equal(describeToolUse({ name: 'mcp__computer-use__app_click', input: {} }), '操作电脑上的软件');
+  assert.equal(describeToolUse({ name: 'mcp__ccd_turn__update_plan', input: {} }), '更新计划');
+  assert.equal(describeToolUse({ name: 'mcp__something__else', input: {} }), '用外接工具');
+  assert.equal(describeToolUse({ name: 'Skill', input: { skill: 'pdf' } }), '用技能 pdf');
+  assert.equal(describeToolUse({ name: 'ToolSearch', input: {} }), '找工具');
 });

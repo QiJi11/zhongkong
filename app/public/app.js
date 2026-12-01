@@ -10,7 +10,8 @@ let S = { projects: [], jobs: [], inbox: [], permissions: [], archived: [], role
 let T = { project: null, type: null, tasks: [] }; // 当前项目的任务图
 let current = localStorage.getItem('zk.project') || null;
 let page = 'project'; // project | roles
-let view = localStorage.getItem('zk.view') || 'chat';
+// 项目页的三个视图：现在、任务图、时间轴（以前存的「对话」「终端」已经拆掉了，落回「现在」）
+let view = ['now', 'flow', 'time'].includes(localStorage.getItem('zk.view')) ? localStorage.getItem('zk.view') : 'now';
 let scope = 'project';
 let openJobId = null;
 let jobLogOffset = 0;
@@ -384,6 +385,7 @@ function selectProject(name) {
   localStorage.setItem('zk.project', name);
   if (changed) {
     closeJob();
+    closeMonPanel();
     for (const v of Object.values(views)) v.reset?.();
   }
   showPage('project');
@@ -428,10 +430,6 @@ function closeMenu() {
 
 function projectMenu(p, anchor, ev) {
   const items = [];
-  if (p.state === 'off' || p.state === 'exited') {
-    items.push({ label: '开始新对话', run: () => startClaude(p, 'new') });
-    items.push({ label: '接着上次的对话', run: () => startClaude(p, 'continue') });
-  } else items.push({ label: '结束会话', run: () => stopClaude(p) });
   items.push({ label: '在访达中打开', run: () => api(`/api/projects/${enc(p.name)}/open`, { method: 'POST' }) });
   items.push('-');
   items.push({
@@ -439,7 +437,7 @@ function projectMenu(p, anchor, ev) {
     run: async () => {
       const ok = await confirmDlg(
         `归档「${p.name}」？`,
-        `项目文件夹会挪到 General/_归档 里，不删任何东西。${p.state !== 'off' ? '正在运行的 Claude 会话会先结束。' : ''}之后在侧栏「归档」里能恢复。`,
+        '项目文件夹会挪到 General/_归档 里，不删任何东西。之后在侧栏「归档」里能恢复。',
         '归档',
       );
       if (!ok) return;
@@ -568,26 +566,10 @@ $('settingsBtn').addEventListener('click', () => {
 });
 
 // ---------- 主卡片头部 ----------
-async function startClaude(p, mode) {
-  try {
-    await api(`/api/projects/${enc(p.name)}/start`, { method: 'POST', body: { mode } });
-    toast(mode === 'new' ? '已开始新对话' : '已接上次的对话');
-    setTimeout(refresh, 500);
-  } catch (e) {
-    toast(e.message, true);
-  }
-}
-async function stopClaude(p) {
-  if (!(await confirmDlg(`结束「${p.name}」里的 Claude 会话？`, '正在进行的对话会中断。之后可以「接着上次的对话」。派出去的活不受影响。', '结束会话'))) return;
-  await api(`/api/projects/${enc(p.name)}/stop`, { method: 'POST' });
-  views.term?.disconnect?.();
-  refresh();
-}
-
 function renderHead() {
   const p = currentProject();
   $('projectEmpty').hidden = !!p || page !== 'project';
-  for (const id of ['view-chat', 'view-flow', 'view-term']) if (!p) $(id).hidden = true;
+  for (const id of ['view-now', 'view-flow', 'view-time']) if (!p) $(id).hidden = true;
   $('tabs').hidden = !p;
   if (!p) {
     $('projTitle').textContent = '中控';
@@ -613,7 +595,6 @@ function renderHead() {
   st.hidden = false;
   fill(st, h('span', { class: `dot ${p.state}` }), `${p.type === 'content' ? '内容' : '代码'} · ${PROJECT_STATE[p.state] || p.state}`);
   const acts = [];
-  if (p.state === 'off' || p.state === 'exited') acts.push(h('button', { class: 'btn small primary', type: 'button', text: p.state === 'exited' ? '重新开始对话' : '开始对话', onclick: () => startClaude(p, 'new') }));
   const more = h('button', { class: 'icon-btn', type: 'button', title: '更多', 'aria-label': '项目操作' }, icon('more'));
   more.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -629,7 +610,8 @@ function showView(v) {
   localStorage.setItem('zk.view', v);
   const p = currentProject();
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
-  for (const k of ['chat', 'flow', 'term']) $('view-' + k).hidden = !p || k !== v;
+  for (const k of ['now', 'flow', 'time']) $('view-' + k).hidden = !p || k !== v;
+  if (v === 'flow') closeMonPanel();
   for (const [k, obj] of Object.entries(views)) {
     if (k === v) obj.show?.();
     else obj.hide?.();
@@ -716,9 +698,8 @@ function memberStatus(r, p) {
   }
   if (r.main) {
     if (p.state === 'working') return { cls: 'busy', text: '正在干活' };
-    if (p.state === 'needs') return { cls: 'needs', text: (p.message || '').includes('等你选') ? '在终端里等你选' : '等你批准' };
+    if (p.state === 'needs') return { cls: 'needs', text: '等你批准' };
     if (p.state === 'off') return { cls: '', text: '没启动' };
-    if (p.state === 'exited') return { cls: 'needs', text: '已退出，要重新开始对话' };
   }
   const t = T.project === p.name && T.tasks.find((x) => x.who === r.id && x.status === 'doing');
   if (t && r.engine === 'claude') return { cls: p.state === 'working' ? 'busy' : '', text: `在做：${t.title}` };
@@ -809,7 +790,6 @@ async function renderEnvCtx() {
     row('shield', '要批准的操作会问你'),
   );
   const c = p.context;
-  $('compactBtn').hidden = !(c && p.state !== 'off');
   if (!c || c.used == null) {
     fill($('ctx'), h('div', { class: 'hud-empty', text: p.state === 'off' ? '对话没在运行。' : '发第一条消息后显示。' }));
     return;
@@ -822,18 +802,6 @@ async function renderEnvCtx() {
     h('div', { class: 'ctx-line' }, h('span', {}, '已使用 ', h('b', { text: used + '%' })), h('span', { text: c.tokens && c.size ? `${fmt(c.tokens)} / ${fmt(c.size)}` : '' })),
   );
 }
-$('compactBtn').addEventListener('click', async () => {
-  const p = currentProject();
-  if (!p) return;
-  if (!(await confirmDlg('压缩上下文？', 'Claude 会把前面的对话总结成一段，腾出空间。细节可能丢一些。', '压缩'))) return;
-  try {
-    await api(`/api/projects/${enc(p.name)}/send`, { method: 'POST', body: { text: '/compact' } });
-    toast('已让 Claude 压缩');
-  } catch (e) {
-    toast(e.message, true);
-  }
-});
-
 function renderHud() {
   renderEngines();
   renderTeam();

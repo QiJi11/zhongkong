@@ -1,0 +1,266 @@
+'use strict';
+// 「现在」：先回答现在怎么样了——主控在干嘛、派出去的活到哪了、什么在等你；全部任务压成一条进度线。
+(() => {
+  const root = $('nowBody');
+  let visible = false;
+
+  function sentence(p, running, waitCount) {
+    const main = mainRole();
+    const parts = [];
+    const doingMine = T.tasks.filter((t) => t.status === 'doing' && isMainHat(t.who));
+    if (p.state === 'working') {
+      parts.push('主控在');
+      parts.push(doingMine.length ? h('span', { class: 'hi', text: `做「${firstLine(doingMine[0].title, 24)}」` }) : h('span', { class: 'hi', text: '干活' }));
+      const act = mainAction(p);
+      if (act) parts.push(`，正在${firstLine(act, 30)}`);
+    } else if (p.state === 'needs') parts.push(h('span', { class: 'wt', text: '主控在桌面软件里等你批准' }));
+    else if (p.state === 'idle') parts.push(`${main?.name || '主控'}这会儿空着`);
+    else parts.push('主控没在对话里');
+    if (running.length) {
+      parts.push('；');
+      running.slice(0, 2).forEach((j, i) => {
+        if (i) parts.push('，');
+        parts.push(`${roleForJob(j)?.name || ''}在`, h('span', { class: 'hi', text: jobKindText(j) }), j.taskId ? `（${j.taskId}）` : '');
+      });
+      if (running.length > 2) parts.push(`，还有 ${running.length - 2} 个活在外面`);
+    }
+    parts.push('。');
+    const out = [h('div', { class: 'say' }, ...parts)];
+    if (waitCount) out.push(h('div', { class: 'say-sub wt', text: `有 ${waitCount} 件事等你。` }));
+    return out;
+  }
+
+  function route(tasks) {
+    if (!tasks.length) return h('div', { class: 'route-empty', text: '任务图还是空的：主控开工后会在这里排任务。' });
+    const order = taskOrder(tasks);
+    const pos = (i) => (order.length === 1 ? 50 : (i / (order.length - 1)) * 100);
+    let lastDone = -1;
+    order.forEach((t, i) => t.status === 'done' && (lastDone = i));
+    const stops = order.map((t, i) =>
+      h(
+        'button',
+        { class: `stop ${t.status}${MON.sel === t.id ? ' sel' : ''}`, type: 'button', style: { left: pos(i) + '%' }, title: `${t.id} ${t.title} · ${whoLabel(t.who)} · ${TASK_ST[t.status]}`, onclick: () => openProcess(t.id) },
+        h('i'),
+        h('span', { text: t.id }),
+      ),
+    );
+    const caps = order
+      .map((t, i) => ({ t, i }))
+      .filter(({ t }) => t.status === 'doing' || t.status === 'blocked')
+      .slice(0, 4)
+      .map(({ t, i }) => {
+        const job = taskJobs(t).find((j) => j.status === 'running');
+        const who = job ? roleForJob(job)?.name : isMainHat(t.who) ? '主控' : whoLabel(t.who);
+        return h('span', { class: 'cap' + (t.status === 'blocked' ? ' bad' : ''), style: { left: pos(i) + '%' }, text: `${t.id} ${t.status === 'blocked' ? '卡住了' : who + '在做'}` });
+      });
+    return h(
+      'div',
+      { class: 'route' },
+      h('div', { class: 'rail' }, h('span', { class: 'fill', style: { width: (lastDone < 0 ? 0 : pos(lastDone)) + '%' } }), ...stops, ...caps),
+      h('div', { class: 'ends' }, h('span', { text: firstLine(order[0].title, 16) }), h('span', { text: firstLine(order[order.length - 1].title, 16) })),
+    );
+  }
+
+  function mainBox(p) {
+    const main = mainRole();
+    const doingMine = T.tasks.filter((t) => t.status === 'doing' && isMainHat(t.who));
+    const act = mainAction(p);
+    const stText = { working: '干活中', needs: '等你批准', idle: '空着', off: '没在对话里', exited: '没在对话里' }[p.state] || p.state;
+    const mine = feedItems(
+      MON.events.filter((e) => ['dispatch', 'adopt', 'discard', 'ask'].includes(e.event) || (e.event === 'task' && e.by !== 'user' && e.by !== 'zk')),
+      5,
+    );
+    return h(
+      'div',
+      { class: 'box2' + (p.state === 'working' ? ' live' : p.state === 'needs' ? ' ask' : '') },
+      h('div', { class: 'who' }, avatar(main), h('div', {}, h('b', { text: main?.name || '主控' }), h('small', { text: `主控 · ${prettyModel(main?.model || '')}` })), h('span', { class: `pill2 ${p.state}`, text: stText })),
+      ...doingMine.slice(0, 3).map((t) => h('button', { class: 'ttl', type: 'button', onclick: () => openProcess(t.id) }, h('span', { class: 'id', text: t.id }), t.title)),
+      act ? h('div', { class: 'act' }, h('span', { class: 'spin' }), h('span', { text: act })) : null,
+      p.state === 'needs' && p.message ? h('div', { class: 'meta', text: firstLine(p.message, 120) }) : null,
+      mine.length
+        ? h(
+            'ul',
+            { class: 'recent' },
+            mine.map(({ e, line }) => h('li', {}, h('span', { class: 'when', text: hhmm(evTime(e)) }), h('span', { text: (line.to ? `→ ${whoName(line.to)}：` : '') + line.text }))),
+          )
+        : null,
+    );
+  }
+
+  function jobCard(j) {
+    const r = roleForJob(j);
+    const t = j.taskId ? T.tasks.find((x) => x.id === j.taskId) : null;
+    return h(
+      'div',
+      { class: 'box2 live' },
+      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: jobKindText(j) })), h('span', { class: 'tm', 'data-clock': j.started, text: dur(j.started) })),
+      h('div', { class: 'ttl static' }, t ? h('span', { class: 'id', text: t.id }) : null, t ? t.title : firstLine(j.task, 80)),
+      tailBox(j.id, 3),
+      h(
+        'div',
+        { class: 'acts' },
+        h('button', { class: 'btn small', type: 'button', text: '看实时记录', onclick: () => openJob(j.id) }),
+        t ? h('button', { class: 'btn small', type: 'button', text: '看这件事的进程', onclick: () => openProcess(t.id) }) : null,
+      ),
+    );
+  }
+
+  // 小时工、秘书手上的活：没有工单，按任务图上记在他们名下、正在做的算
+  function helperCard(t) {
+    const r = roleForWho(t.who);
+    return h(
+      'button',
+      { class: 'box2 live', type: 'button', onclick: () => openProcess(t.id) },
+      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: `在做 · ${ago(t.updated)}开始` })), h('span', { class: 'pill2 working', text: '进行中' })),
+      h('div', { class: 'ttl static' }, h('span', { class: 'id', text: t.id }), t.title),
+    );
+  }
+
+  function doneCard(j) {
+    const r = roleForJob(j);
+    const bits = [];
+    if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 个必须修` : '没有必须修的');
+    if (j.suggestions) bits.push(`${j.suggestions} 条建议`);
+    if (j.changes) bits.push(`改了 ${j.changes.length} 个文件`);
+    const st =
+      j.outcome === 'adopted'
+        ? ['done', '已采纳']
+        : j.outcome === 'discarded'
+          ? ['', '没采纳']
+          : j.status === 'failed' || j.status === 'lost'
+            ? ['bad', '没做完']
+            : j.status === 'stopped'
+              ? ['', '被停掉了']
+              : j.kind === 'codex' && j.mode === 'write'
+                ? ['wait', '等主控验收']
+                : ['done', '交回了'];
+    return h(
+      'button',
+      { class: 'box2 mini', type: 'button', onclick: () => (j.taskId ? openProcess(j.taskId) : openJob(j.id)) },
+      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: `${jobKindText(j)}${j.taskId ? ' · ' + j.taskId : ''} · ${ago(j.ended || j.started)}交回` })), h('span', { class: `pill2 ${st[0]}`, text: st[1] })),
+      bits.length || j.summary ? h('div', { class: 'meta', text: bits.length ? bits.join('，') : firstLine(j.summary, 90) }) : null,
+    );
+  }
+
+  function waitCol(p) {
+    const items = [];
+    if (p.state === 'needs') items.push(h('div', { class: 'box2 ask' }, h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: '主控等你批准' }), h('small', { text: '在桌面软件里点' }))), p.message ? h('div', { class: 'meta', text: firstLine(p.message, 120) }) : null));
+    for (const it of S.inbox.filter((i) => i.project === p.name)) {
+      items.push(
+        h(
+          'div',
+          { class: 'box2 ask' },
+          h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: it.source === 'zk' ? '中控提醒你' : '主控问你' }), h('small', { text: ago(it.created) }))),
+          h('div', { class: 'ttl static', text: it.title }),
+          it.detail ? h('div', { class: 'meta', text: firstLine(it.detail, 160) }) : null,
+          h(
+            'div',
+            { class: 'acts' },
+            h('button', {
+              class: 'btn small',
+              type: 'button',
+              text: '已处理',
+              onclick: async () => {
+                await api(`/api/inbox/${enc(it.id)}/resolve`, { method: 'POST' });
+                refresh();
+              },
+            }),
+          ),
+        ),
+      );
+    }
+    for (const t of T.tasks.filter((t) => t.who === 'user' && (t.status === 'doing' || isReady(t))))
+      items.push(h('button', { class: 'box2 mini ask', type: 'button', onclick: () => openProcess(t.id) }, h('div', { class: 'who' }, avatar('user'), h('div', {}, h('b', { text: t.title }), h('small', { text: `${t.id} · 任务图里交给你的` })))));
+    return items;
+  }
+
+  function nextList() {
+    const order = taskOrder(T.tasks).filter((t) => t.status === 'todo' && t.who !== 'user');
+    const list = [...order.filter(isReady), ...order.filter((t) => !isReady(t))].slice(0, 4);
+    if (!list.length) return null;
+    return h(
+      'ul',
+      { class: 'next' },
+      list.map((t) => {
+        const wait = (t.after || []).filter((d) => T.tasks.find((x) => x.id === d)?.status !== 'done');
+        return h('li', { onclick: () => openProcess(t.id) }, whoAvatar(t.who), h('span', { class: 'id', text: t.id }), h('span', { class: 'nt', text: t.title }), h('small', { text: wait.length ? `等 ${wait.join('、')}` : '可以开始了' }));
+      }),
+    );
+  }
+
+  function render() {
+    const p = currentProject();
+    if (!p) return root.replaceChildren();
+    const jobs = S.jobs.filter((j) => j.project === p.name);
+    const running = jobs.filter((j) => j.status === 'running');
+    const helpers = T.tasks.filter((t) => t.status === 'doing' && isHelperWho(t.who));
+    const recent = jobs.filter((j) => j.status !== 'running' && Date.now() - new Date(j.ended || j.started).getTime() < 6 * 3600 * 1000).slice(0, 4);
+    const waits = waitCol(p);
+    const done = T.tasks.filter((t) => t.status === 'done').length;
+    const next = nextList();
+    fill(
+      root,
+      h('div', { class: 'now-banner' }, h('div', { class: 'now-say' }, sentence(p, running, waits.length)), T.tasks.length ? h('div', { class: 'frac' }, h('b', { text: `${done} / ${T.tasks.length}` }), h('small', { text: '任务做完' })) : null),
+      route(T.tasks),
+      h(
+        'div',
+        { class: 'now-cols' },
+        h('section', {}, h('div', { class: 'col-h' }, h('span', { text: '主控' })), mainBox(p)),
+        h(
+          'section',
+          {},
+          h('div', { class: 'col-h' }, h('span', { text: '派出去的活' }), h('span', { text: running.length + helpers.length ? `${running.length + helpers.length} 个在干` : '' })),
+          ...running.map(jobCard),
+          ...helpers.map(helperCard),
+          ...recent.map(doneCard),
+          running.length || helpers.length || recent.length ? null : h('div', { class: 'hud-empty', text: '现在没有派出去的活。' }),
+        ),
+        h(
+          'section',
+          {},
+          h('div', { class: 'col-h' }, h('span', { text: '等你' }), h('span', { text: waits.length ? `${waits.length} 件` : '' })),
+          ...(waits.length ? waits : [h('div', { class: 'hud-empty', text: '没有等你的事。' })]),
+          next ? h('div', { class: 'col-h', style: { marginTop: '14px' } }, h('span', { text: '接下来' })) : null,
+          next,
+        ),
+      ),
+      h(
+        'section',
+        { class: 'now-feed' },
+        h('div', { class: 'col-h' }, h('span', { text: '动态' }), h('button', { class: 'link', type: 'button', text: '全部动态', onclick: openFeedPanel })),
+        feedList(feedItems(MON.events, 10)),
+      ),
+    );
+  }
+
+  let sig = '';
+  async function update(force) {
+    if (!visible) return;
+    await loadFeed();
+    const p = currentProject();
+    const s = JSON.stringify([p?.name, p?.state, p?.message, p?.mainAction?.text, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix]), S.inbox.map((i) => i.id), MON.events.length, MON.sel, S.roles.map((r) => r.id + r.avatarUrl)]);
+    if (s !== sig || force) {
+      sig = s;
+      render();
+    } else refreshTails(root);
+    if (MON.panel) renderMonPanel();
+  }
+
+  views.now = {
+    show() {
+      visible = true;
+      sig = '';
+      update();
+    },
+    hide() {
+      visible = false;
+    },
+    reset() {
+      sig = '';
+    },
+    update,
+    selected() {
+      if (visible) render();
+    },
+  };
+})();

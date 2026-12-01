@@ -7,8 +7,8 @@
   <meta name="color-scheme" content="light dark" />
   <title>中控</title>
   <link rel="icon" href="/icon.svg" />
-  <link rel="stylesheet" href="/vendor/xterm.css" />
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/monitor.css" />
 </head>
 <body>
   <div class="app">
@@ -50,18 +50,15 @@
             <span class="pill" id="projState"></span>
           </div>
           <div class="seg" role="tablist" id="tabs">
-            <button role="tab" type="button" data-view="chat" class="on">对话</button>
+            <button role="tab" type="button" data-view="now" class="on">现在</button>
             <button role="tab" type="button" data-view="flow">任务图</button>
-            <button role="tab" type="button" data-view="term">终端</button>
+            <button role="tab" type="button" data-view="time">时间轴</button>
           </div>
           <div class="head-acts" id="headActs"></div>
         </header>
 
-        <div class="view" id="view-chat">
-          <div class="chat-scroll" id="chatScroll">
-            <div class="chat-col" id="chatCol"></div>
-          </div>
-          <div class="chat-dock" id="chatDock"></div>
+        <div class="view" id="view-now">
+          <div class="view-scroll" id="nowBody"></div>
         </div>
 
         <div class="view" id="view-flow" hidden>
@@ -77,20 +74,25 @@
           <div class="flow-empty" id="flowEmpty" hidden></div>
         </div>
 
-        <div class="view view-term" id="view-term" hidden>
-          <div id="term"></div>
-          <div class="term-note" id="termNote" hidden></div>
+        <div class="view" id="view-time" hidden>
+          <div class="view-scroll" id="timeBody"></div>
         </div>
+
+        <aside class="mon-panel glass" id="monPanel" hidden></aside>
 
         <div class="card-empty" id="projectEmpty" hidden></div>
       </section>
 
       <section class="card roles-page" id="rolesView" hidden>
         <header class="card-head">
-          <div class="head-title"><h1>职位</h1><span class="sub">每个职位背后是一个模型和工具。在对话里输入 @职位名 就能点名派活。</span></div>
-          <div class="head-acts"><button class="btn primary" id="newRoleBtn" type="button">新建职位</button></div>
+          <div class="head-title"><h1>职位</h1><span class="sub" id="rolesSub">每个职位背后是一个模型和工具。在对话里输入 @职位名 就能点名派活。</span></div>
+          <div class="seg" role="tablist" id="rolesTabs">
+            <button role="tab" type="button" data-tab="roles" class="on" aria-selected="true">职位</button>
+            <button role="tab" type="button" data-tab="skills" aria-selected="false">技能库</button>
+          </div>
+          <div class="head-acts"><button class="btn primary" id="newRoleBtn" type="button">新建职位</button><button class="btn primary" id="openSkillsBtn" type="button" hidden>打开技能库文件夹</button></div>
         </header>
-        <div class="roles-scroll"><div class="badge-grid" id="badgeGrid"></div></div>
+        <div class="roles-scroll"><div class="badge-grid" id="badgeGrid"></div><div class="skill-lib" id="skillLib" hidden></div></div>
       </section>
     </main>
 
@@ -117,7 +119,7 @@
           <dl class="env" id="env"></dl>
         </section>
         <section class="hud-sec" id="ctxSec">
-          <div class="hud-title"><span>上下文</span><button class="link" id="compactBtn" type="button" hidden>压缩</button></div>
+          <div class="hud-title"><span>上下文</span></div>
           <div id="ctx"></div>
         </section>
       </div>
@@ -189,13 +191,11 @@
     <symbol id="i-chip" viewBox="0 0 20 20"><rect x="5.5" y="5.5" width="9" height="9" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3v2.5M12 3v2.5M8 14.5V17M12 14.5V17M3 8h2.5M3 12h2.5M14.5 8H17M14.5 12H17" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
   </svg>
 
-  <script src="/vendor/marked.umd.js"></script>
-  <script src="/vendor/xterm.js"></script>
-  <script src="/vendor/addon-fit.js"></script>
   <script src="/app.js"></script>
-  <script src="/chat.js"></script>
+  <script src="/monitor.js"></script>
+  <script src="/now.js"></script>
   <script src="/flow.js"></script>
+  <script src="/time.js"></script>
   <script src="/roles.js"></script>
-  <script src="/term.js"></script>
 </body>
 </html>

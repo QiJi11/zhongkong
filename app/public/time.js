@@ -1,0 +1,244 @@
+'use strict';
+// 「时间轴」：按真实时间摆开，每个人一行：谁什么时候干了多久、谁在等谁。点一段看这件事的经过。
+(() => {
+  const root = $('timeBody');
+  const RANGES = { hour: { label: '最近 1 小时', ms: 3600e3 }, today: { label: '今天', ms: null } };
+  let range = localStorage.getItem('zk.timeRange') || 'hour';
+  let visible = false;
+  let sel = null;
+  const ROW_H = 46;
+  const LABEL_W = 132;
+
+  function windowOf() {
+    const now = Date.now();
+    if (range === 'today') {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      return [Math.min(d.getTime(), now - 3600e3), now + 5 * 60e3];
+    }
+    return [now - RANGES.hour.ms, now + 5 * 60e3];
+  }
+
+  // 主控那一行：从钩子事件里拼出「在干活」「等你」的时间段
+  function mainSpans(events, from, now) {
+    const spans = [];
+    let cur = null; // { kind, from }
+    const close = (t) => {
+      if (cur && t > cur.from) spans.push({ ...cur, to: t });
+      cur = null;
+    };
+    for (const e of events) {
+      const t = evTime(e);
+      const ev = e.event === 'notification' ? (e.waitKind === 'permission' ? 'permission' : 'idle') : e.event;
+      if (ev === 'prompt') {
+        if (!cur || cur.kind !== 'work') {
+          close(t);
+          cur = { kind: 'work', from: t };
+        }
+      } else if (ev === 'permission') {
+        close(t);
+        cur = { kind: 'wait', from: t };
+      } else if (ev === 'stop' || ev === 'end' || ev === 'idle') close(t);
+    }
+    if (cur) spans.push({ ...cur, to: now, open: true });
+    return spans.filter((s) => s.to > from);
+  }
+
+  // 「你」那一行：主控问你的事，从问到处理完
+  function askSpans(events, now) {
+    const open = new Map();
+    const spans = [];
+    for (const e of events) {
+      if (e.event === 'ask') open.set(e.inbox, { from: evTime(e), title: e.title });
+      else if (e.event === 'answered' && open.has(e.inbox)) {
+        spans.push({ ...open.get(e.inbox), to: evTime(e) });
+        open.delete(e.inbox);
+      }
+    }
+    for (const s of open.values()) spans.push({ ...s, to: now, open: true });
+    return spans;
+  }
+
+  function render() {
+    const p = currentProject();
+    if (!p) return root.replaceChildren();
+    const [from, to] = windowOf();
+    const now = Date.now();
+    const events = MON.events;
+    const jobs = S.jobs.filter((j) => j.project === p.name && new Date(j.ended || now).getTime() >= from && new Date(j.started).getTime() <= to);
+    const main = mainRole();
+    // 行：你、主控，再加这段时间里干过活的职位（按职位表顺序）
+    const rows = [{ key: 'user', label: '你', sub: '拍板、回复', av: avatar('user') }, { key: 'main', label: '主控', sub: main?.name || '', av: avatar(main) }];
+    for (const r of S.roles) if (jobs.some((j) => roleForJob(j)?.id === r.id)) rows.push({ key: r.id, label: r.name, sub: ENGINE_NAME[r.engine], av: avatar(r) });
+    const rowIdx = new Map(rows.map((r, i) => [r.key, i]));
+    const track = h('div', { class: 'tl-track' });
+    const wrap = h('div', { class: 'tl' });
+    const bars = [];
+    const marks = [];
+
+    for (const s of mainSpans(events, from, now)) bars.push({ row: 'main', from: s.from, to: s.to, cls: s.kind === 'wait' ? 'waitbar' : 'mainbar' + (s.open ? ' running' : ''), label: s.kind === 'wait' ? '等你批准' : '干活', tint: s.kind === 'wait' ? 'var(--st-review)' : 'var(--claude)' });
+    for (const s of askSpans(events, now)) bars.push({ row: 'user', from: s.from, to: s.to, cls: 'waitbar' + (s.open ? ' open' : ''), label: `${s.open ? '等你：' : ''}${firstLine(s.title || '', 30)}`, tint: 'var(--st-review)' });
+    for (const e of events) if (e.event === 'prompt' && evTime(e) >= from) marks.push({ row: 'user', at: evTime(e), title: `${hhmm(evTime(e))} 你发了消息` });
+    for (const j of jobs) {
+      const r = roleForJob(j);
+      const end = j.status === 'running' ? now : new Date(j.ended || j.started).getTime();
+      const bits = [];
+      if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 个必须修` : '没有必须修的');
+      if (j.changes) bits.push(`改了 ${j.changes.length} 个文件`);
+      bars.push({
+        row: r?.id,
+        from: new Date(j.started).getTime(),
+        to: end,
+        cls: j.status === 'running' ? 'running' : j.status === 'failed' || j.status === 'lost' ? 'bad' : '',
+        label: `${j.taskId ? j.taskId + ' ' : ''}${jobKindText(j)}${bits.length ? ' · ' + bits.join('，') : ''}`,
+        tint: ENGINE_COLOR[r?.engine] || 'var(--ink3)',
+        task: j.taskId,
+        job: j,
+      });
+    }
+    const span = to - from;
+    const x = (t) => `${((Math.max(from, Math.min(to, t)) - from) / span) * 100}%`;
+    const w = (a, b) => `max(6px, calc(${((Math.min(to, b) - Math.max(from, a)) / span) * 100}% - 2px))`;
+
+    // 刻度
+    const stepMin = span <= 2 * 3600e3 ? 10 : span <= 6 * 3600e3 ? 30 : 60;
+    const ticks = [];
+    const first = new Date(from);
+    first.setSeconds(0, 0);
+    first.setMinutes(Math.ceil(first.getMinutes() / stepMin) * stepMin);
+    for (let t = first.getTime(); t <= to; t += stepMin * 60e3) ticks.push(t);
+
+    const axis = h('div', { class: 'tl-axis' }, ticks.map((t) => h('span', { style: { left: x(t) }, text: hhmm(t) })), h('span', { class: 'nowtag', style: { left: x(now) }, text: `现在 ${hhmm(now)}` }));
+    const grid = ticks.map((t) => h('span', { class: 'tl-grid', style: { left: x(t) } }));
+    const rowEls = rows.map((r) =>
+      h(
+        'div',
+        { class: 'tl-row', style: { height: ROW_H + 'px' } },
+        h('div', { class: 'tl-lab', style: { width: LABEL_W + 'px' } }, r.av, h('div', {}, h('b', { text: r.label }), h('small', { text: r.sub }))),
+        h(
+          'div',
+          { class: 'tl-lane' },
+          bars
+            .filter((b) => b.row === r.key)
+            .map((b) =>
+              h(
+                'div',
+                {
+                  class: `tl-bar ${b.cls}${sel && b.task && b.task !== sel ? ' dim' : ''}${sel && b.task === sel ? ' hl' : ''}`,
+                  style: { left: x(b.from), width: w(b.from, b.to), '--tint': b.tint },
+                  title: `${b.label}\n${hhmm(b.from)}–${hhmm(b.to)}（${dur(new Date(b.from).toISOString(), new Date(b.to).toISOString())}）`,
+                  onclick: () => (b.task ? choose(b.task) : b.job ? openJob(b.job.id) : null),
+                },
+                h('span', { text: b.label }),
+              ),
+            ),
+          marks.filter((m) => m.row === r.key).map((m) => h('span', { class: 'tl-mark', style: { left: x(m.at) }, title: m.title })),
+        ),
+      ),
+    );
+    // 派出去（实线）和交回（虚线）：主控那一行和干活的那一行之间连一条竖线
+    const links = [];
+    const mi = rowIdx.get('main');
+    for (const j of jobs) {
+      const ri = rowIdx.get(roleForJob(j)?.id);
+      if (ri == null) continue;
+      const hot = sel && j.taskId === sel;
+      const top = (a, b) => Math.min(a, b) * ROW_H + ROW_H / 2;
+      const height = Math.abs(ri - mi) * ROW_H;
+      const st = new Date(j.started).getTime();
+      if (st >= from) links.push(h('span', { class: 'tl-link' + (hot ? ' hl' : ''), style: { left: x(st), top: top(ri, mi) + 'px', height: height + 'px' } }));
+      if (j.status !== 'running' && j.ended) links.push(h('span', { class: 'tl-link back' + (hot ? ' hl' : ''), style: { left: x(new Date(j.ended).getTime()), top: top(ri, mi) + 'px', height: height + 'px' } }));
+    }
+    wrap.append(axis, h('div', { class: 'tl-body' }, h('div', { class: 'tl-grids', style: { left: LABEL_W + 'px' } }, grid, h('span', { class: 'tl-now', style: { left: x(now) } }), h('div', { class: 'tl-links' }, links)), rowEls));
+    track.append(wrap);
+
+    fill(
+      root,
+      h(
+        'div',
+        { class: 'tl-bar-top' },
+        h('div', { class: 'seg tiny' }, Object.entries(RANGES).map(([k, v]) => h('button', { type: 'button', class: k === range ? 'on' : '', text: v.label, onclick: () => ((range = k), localStorage.setItem('zk.timeRange', k), render()) }))),
+        h('span', { class: 'tl-hint', text: '点一段看这件事的经过。' }),
+      ),
+      jobs.length || events.some((e) => evTime(e) >= from) ? track : h('div', { class: 'hud-empty tl-empty', text: range === 'hour' ? '最近 1 小时没有动静。切到「今天」看看。' : '今天还没有动静。' }),
+      detail(),
+    );
+  }
+
+  function choose(id) {
+    sel = id;
+    monSelect(id);
+    render();
+  }
+
+  // 下面：选中的那件事的经过和用时
+  function detail() {
+    const t = sel && T.tasks.find((x) => x.id === sel);
+    if (!t) return h('div', { class: 'tl-detail' }, h('div', { class: 'box2' }, h('div', { class: 'col-h' }, h('span', { text: '今天的动态' }), h('button', { class: 'link', type: 'button', text: '全部动态', onclick: openFeedPanel })), feedList(feedItems(MON.events, 8))));
+    const jobs = taskJobs(t);
+    const byRole = new Map();
+    for (const j of jobs) {
+      const r = roleForJob(j);
+      const ms = (j.status === 'running' ? Date.now() : new Date(j.ended || j.started).getTime()) - new Date(j.started).getTime();
+      byRole.set(r?.id, { r, ms: (byRole.get(r?.id)?.ms || 0) + ms });
+    }
+    const total = [...byRole.values()].reduce((a, b) => a + b.ms, 0);
+    const first = jobs[0] ? new Date(jobs[0].started).getTime() : null;
+    return h(
+      'div',
+      { class: 'tl-detail' },
+      h(
+        'div',
+        { class: 'box2' },
+        h('div', { class: 'mp-head' }, h('h3', {}, h('span', { class: 'id', text: t.id + ' ' }), t.title), h('button', { class: 'btn small', type: 'button', text: '取消选中', onclick: () => choose(null) })),
+        h('div', { class: 'mp-meta' }, whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('span', { class: `st-chip st-${t.status}`, text: TASK_ST[t.status] }), first ? h('span', { text: t.status === 'done' ? `从派出到做完 ${dur(new Date(first).toISOString(), t.updated)}` : `从派出到现在 ${dur(new Date(first).toISOString())}` }) : null),
+        total
+          ? h(
+              'div',
+              {},
+              h('div', { class: 'split' }, [...byRole.values()].map((v) => h('i', { style: { flex: String(v.ms), background: ENGINE_COLOR[v.r?.engine] || 'var(--ink3)' }, title: v.r?.name || '' }))),
+              h('div', { class: 'legend2' }, [...byRole.values()].map((v) => h('span', {}, h('i', { style: { background: ENGINE_COLOR[v.r?.engine] || 'var(--ink3)' } }), `${v.r?.name || ''} ${dur(new Date(0).toISOString(), new Date(v.ms).toISOString())}`))),
+            )
+          : null,
+        h('div', { class: 'block-title', style: { marginTop: '10px' }, text: '进程' }),
+        processView(t),
+      ),
+      h('div', { class: 'box2' }, h('div', { class: 'col-h' }, h('span', { text: '这件事的动态' })), feedList(feedItems(MON.events.filter((e) => e.taskId === t.id), 12), { empty: '这件事还没有动态。' })),
+    );
+  }
+
+  let sig = '';
+  let lastPaint = 0;
+  async function update() {
+    if (!visible) return;
+    await loadFeed();
+    const p = currentProject();
+    const s = JSON.stringify([p?.name, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.ended, j.mustFix]), MON.events.length, sel, range]);
+    // 跑着的条要跟着时间变长：没变化时也每 15 秒重画一次
+    if (s !== sig || Date.now() - lastPaint > 15000) {
+      sig = s;
+      lastPaint = Date.now();
+      render();
+    }
+  }
+
+  views.time = {
+    show() {
+      visible = true;
+      sel = MON.sel || sel;
+      sig = '';
+      update();
+    },
+    hide() {
+      visible = false;
+    },
+    reset() {
+      sel = null;
+      sig = '';
+    },
+    update,
+    selected(id) {
+      sel = id;
+    },
+  };
+})();

@@ -711,6 +711,7 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
   outline: none;
 }
 .field input:focus, .field textarea:focus, .field select:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.field input[type="checkbox"], .field input[type="radio"] { width: auto; padding: 0; box-shadow: none; }
 .field textarea { min-height: 72px; resize: vertical; line-height: 1.5; }
 .who-pick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
 .who-pick button {
@@ -1020,3 +1021,73 @@ dialog::backdrop { background: rgba(20, 22, 40, 0.22); backdrop-filter: blur(3px
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- 技能库（职位页） ---------- */
+/* 工牌上的技能小标签：职责下面、模型栏上面，没有技能就不出现 */
+.badge-skills { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 14px 12px; margin-top: -3px; }
+.sk-tag {
+  max-width: 100%;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 19px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: color-mix(in srgb, var(--tint) 62%, var(--ink));
+  background: color-mix(in srgb, var(--tint) 12%, var(--card));
+}
+.sk-tag.more { flex: none; color: var(--ink3); background: var(--sunk); }
+
+/* 编辑职位弹窗里的「技能」 */
+.role-skills { grid-column: 1 / -1; margin-top: 4px; }
+.role-skills > .lbl { display: flex; align-items: baseline; gap: 8px; margin-bottom: 5px; font-size: 12px; font-weight: 500; color: var(--ink2); }
+.role-skills > .lbl small { font-size: 11.5px; font-weight: 400; color: var(--ink3); }
+.skill-pick { display: flex; flex-direction: column; gap: 1px; max-height: 196px; overflow-y: auto; padding: 4px; border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line2); }
+.skill-pick label { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 8px; border-radius: 7px; font-size: 12.5px; cursor: pointer; }
+.skill-pick label:hover { background: var(--hover); }
+.skill-pick label:has(input:checked) { background: var(--accent-soft); }
+.skill-pick input { flex: none; margin: 0; accent-color: var(--accent); }
+.skill-pick b { flex: none; max-width: 40%; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.skill-pick span { flex: 1; min-width: 0; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.role-skills-empty { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--sunk); font-size: 12.5px; color: var(--ink2); }
+
+/* 「技能库」视图 */
+.skill-lib { max-width: 980px; }
+.skill-missing { margin: 0 0 14px; }
+.skill-list { display: flex; flex-direction: column; gap: 12px; }
+.skill-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 14px 16px 14px 18px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--line), 0 6px 18px rgba(28, 34, 80, 0.06);
+}
+.skill-item h3 { margin: 0; min-width: 0; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.skill-item .sk-desc { grid-column: 1 / -1; margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--ink2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sk-who-row { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; }
+.sk-who-row > .lbl { flex: none; line-height: 26px; font-size: 12px; color: var(--ink3); }
+.sk-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.sk-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 10px 1px 1px;
+  border: 1px dashed var(--line2);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ink3);
+  white-space: nowrap;
+}
+.sk-who .av { width: 22px; height: 22px; opacity: 0.45; filter: grayscale(1); }
+.sk-who:hover { background: var(--hover); color: var(--ink2); }
+.sk-who.on { border: 1px solid var(--accent); background: var(--accent-soft); color: var(--ink); font-weight: 550; }
+.sk-who.on .av { opacity: 1; filter: none; }
+.skill-item .sk-none { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--ink3); }
+.skill-empty { display: grid; place-items: center; padding: 56px 20px; }
+.skill-empty .sk-empty-icon { width: 40px; height: 40px; color: var(--ink3); }
+.skill-empty .empty-card h2 { margin-top: 10px; }

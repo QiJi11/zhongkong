@@ -7,6 +7,7 @@
   const ROW_GAP = 12;
   const LANE_PAD = 14;
   const X0 = 186;
+  const EXTRA = 26; // 卡片上多一行（派出去的活、主控正在做的那一步）的高度
   const ST = { todo: '待做', doing: '进行中', review: '待验收', done: '完成', blocked: '卡住' };
   const ST_ICON = {
     todo: '<circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/>',
@@ -15,7 +16,7 @@
     done: '<circle cx="6" cy="6" r="5" fill="currentColor"/><path d="m3.6 6.1 1.7 1.7 3.2-3.4" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
     blocked: '<circle cx="6" cy="6" r="5" fill="currentColor"/><path d="M6 3.4v3.2M6 8.4v.2" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>',
   };
-  const f = { tx: 24, ty: 16, k: 1, sel: null, fitted: false, visible: false, project: null, sig: '', L: null, drag: null, pan: null };
+  const f = { tx: 24, ty: 16, k: 1, sel: null, fitted: false, visible: false, project: null, sig: '', L: null, drag: null, pan: null, hideDone: localStorage.getItem('zk.flowHideDone') === '1' };
 
   const canvas = $('flowCanvas');
   const world = $('flowWorld');
@@ -32,7 +33,38 @@
   }
   const laneOf = (t) => (t.who === 'user' ? 'user' : roleForWho(t.who)?.id || t.who);
 
-  function layout(tasks) {
+  // 卡片上的实时信息：派出去的活（最近 3 个）、主控正在做的那一步（只放在主控最近在做的那张卡上）
+  function liveTaskId(tasks) {
+    if (!mainAction(currentProject())) return null;
+    const mine = tasks.filter((t) => t.status === 'doing' && isMainHat(t.who));
+    mine.sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+    return mine[0]?.id || null;
+  }
+  function extrasOf(t, liveId) {
+    const chips = t.status === 'done' ? [] : taskJobs(t).slice(-3);
+    return { chips, live: t.id === liveId ? mainAction(currentProject()) : '' };
+  }
+  const heightOf = (x) => NODE_H + (x.chips.length ? EXTRA : 0) + (x.live ? EXTRA : 0);
+  function jobChip(j) {
+    const r = roleForJob(j);
+    let cls = '';
+    let text = jobKindText(j);
+    if (j.status === 'running') {
+      cls = 'running';
+      return h('span', { class: 'jobchip running', title: `${r?.name || ''}在${text}` }, avatar(r), h('span', { class: 'spin' }), h('span', { 'data-clock': j.started, text: dur(j.started) }));
+    }
+    if (j.mustFix) {
+      cls = 'bad';
+      text += ` · ${j.mustFix} 个必须修`;
+    } else if (j.outcome === 'adopted' || j.mustFix === 0) cls = 'ok';
+    else if (j.status === 'failed' || j.status === 'lost') {
+      cls = 'bad';
+      text += ' · 没做完';
+    }
+    return h('span', { class: `jobchip ${cls}`, title: `${r?.name || ''} · ${text}` }, avatar(r), text);
+  }
+
+  function layout(tasks, extras) {
     const byId = new Map(tasks.map((t) => [t.id, t]));
     const level = new Map();
     const visit = (t, stack) => {
@@ -53,21 +85,24 @@
     if (tasks.some((t) => t.who === 'user')) keys.push('user');
     for (const r of S.roles) if (tasks.some((t) => laneOf(t) === r.id)) keys.push(r.id);
     for (const t of tasks) if (!keys.includes(laneOf(t))) keys.push(laneOf(t));
-    const slots = new Map();
-    const rows = new Map(keys.map((k) => [k, 1]));
     const sorted = [...tasks].sort((a, b) => level.get(a.id) - level.get(b.id) || parseInt(a.id.slice(1)) - parseInt(b.id.slice(1)));
-    const idx = new Map();
+    const stack = new Map(); // 泳道|列 → 已经排到的高度
+    const need = new Map(keys.map((k) => [k, 0]));
+    const off = new Map();
+    const hgtOf = new Map();
     for (const t of sorted) {
       const key = laneOf(t) + '|' + level.get(t.id);
-      const n = slots.get(key) || 0;
-      slots.set(key, n + 1);
-      idx.set(t.id, n);
-      rows.set(laneOf(t), Math.max(rows.get(laneOf(t)), n + 1));
+      const y0 = stack.get(key) || 0;
+      const ht = heightOf(extras.get(t.id));
+      off.set(t.id, y0);
+      hgtOf.set(t.id, ht);
+      stack.set(key, y0 + ht + ROW_GAP);
+      need.set(laneOf(t), Math.max(need.get(laneOf(t)), y0 + ht));
     }
     const lanes = [];
     let y = 0;
     for (const k of keys) {
-      const hgt = Math.max(100, rows.get(k) * (NODE_H + ROW_GAP) - ROW_GAP + LANE_PAD * 2);
+      const hgt = Math.max(100, need.get(k) + LANE_PAD * 2);
       lanes.push({ key: k, top: y, height: hgt });
       y += hgt;
     }
@@ -77,7 +112,7 @@
     for (const t of tasks) {
       const L = level.get(t.id);
       maxL = Math.max(maxL, L);
-      pos.set(t.id, { x: X0 + L * COL_W, y: laneTop.get(laneOf(t)) + LANE_PAD + idx.get(t.id) * (NODE_H + ROW_GAP) });
+      pos.set(t.id, { x: X0 + L * COL_W, y: laneTop.get(laneOf(t)) + LANE_PAD + off.get(t.id), h: hgtOf.get(t.id) });
     }
     return { lanes, pos, width: X0 + (maxL + 1) * COL_W, height: y, byId };
   }
@@ -88,11 +123,13 @@
   }
 
   function render() {
-    const tasks = T.tasks;
+    const all = T.tasks;
+    const tasks = f.hideDone ? all.filter((t) => t.status !== 'done') : all;
     const p = currentProject();
-    $('flowEmpty').hidden = !!tasks.length;
-    renderBar(p, tasks);
-    if (!tasks.length) {
+    $('flowEmpty').hidden = !!all.length;
+    renderBar(p, all);
+    renderTicker();
+    if (!all.length) {
       lanesEl.replaceChildren();
       nodesEl.replaceChildren();
       edgesEl.replaceChildren();
@@ -105,18 +142,15 @@
           { class: 'empty-card' },
           h('div', { class: 'empty-faces' }, S.roles.slice(0, 5).map((r) => avatar(r))),
           h('h2', { text: '任务图还是空的' }),
-          h('p', { text: '可以先套一份标准流程：每一步写好了交给哪个职位、要等哪些步骤做完。项目经理开工后也会自己往这里加任务、更新进度。' }),
-          h(
-            'div',
-            { class: 'acts' },
-            h('button', { class: 'btn primary', type: 'button', text: p?.type === 'content' ? '套用内容项目流程' : '套用代码项目流程', onclick: applyTemplate }),
-            h('button', { class: 'btn', type: 'button', text: '加一个任务', onclick: addTask }),
-          ),
+          h('p', { text: '把想法告诉主控，主控会在这里排出每一步：做什么、交给谁、要等哪几步。' }),
+          h('div', { class: 'acts' }, h('button', { class: 'btn', type: 'button', text: '自己加一个任务', onclick: addTask })),
         ),
       );
       return;
     }
-    const L = (f.L = layout(tasks));
+    const liveId = liveTaskId(tasks);
+    const extras = new Map(tasks.map((t) => [t.id, extrasOf(t, liveId)]));
+    const L = (f.L = layout(tasks, extras));
     // 泳道
     fill(
       lanesEl,
@@ -145,9 +179,9 @@
         const b = L.pos.get(t.id);
         if (!a || !b) continue;
         const x1 = a.x + NODE_W;
-        const y1 = a.y + NODE_H / 2;
+        const y1 = a.y + a.h / 2;
         const x2 = b.x - 4;
-        const y2 = b.y + NODE_H / 2;
+        const y2 = b.y + b.h / 2;
         const dx = Math.max(40, (x2 - x1) / 2);
         const path = document.createElementNS(NS, 'path');
         path.setAttribute('d', `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`);
@@ -166,6 +200,7 @@
       nodesEl,
       tasks.map((t) => {
         const ps = L.pos.get(t.id);
+        const ex = extras.get(t.id);
         const blockedBy = (t.after || []).filter((d) => L.byId.get(d) && L.byId.get(d).status !== 'done');
         const node = h(
           'div',
@@ -178,6 +213,8 @@
           },
           h('div', { class: 'nt', text: t.title }),
           h('div', { class: 'nm' }, whoAvatar(t.who), stChip(t.status), t.status === 'todo' && blockedBy.length ? h('span', { text: `等 ${blockedBy.join('、')}` }) : null, h('span', { class: 'id', text: t.id })),
+          ex.chips.length ? h('div', { class: 'jobs' }, ex.chips.map(jobChip)) : null,
+          ex.live ? h('div', { class: 'live' }, h('span', { class: 'spin' }), h('span', { text: ex.live })) : null,
         );
         node.addEventListener('pointerdown', (e) => nodeDown(e, t, node));
         node.addEventListener('keydown', (e) => {
@@ -202,7 +239,20 @@
     fill(
       $('flowBar'),
       h('button', { class: 'btn small', type: 'button', text: '加任务', onclick: addTask }),
-      tasks.length ? null : h('button', { class: 'btn small', type: 'button', text: '套用标准流程', onclick: applyTemplate }),
+      count.done
+        ? h('button', {
+            class: 'btn small' + (f.hideDone ? ' on' : ''),
+            type: 'button',
+            text: f.hideDone ? `显示已完成的 ${count.done} 项` : '收起已完成',
+            onclick: () => {
+              f.hideDone = !f.hideDone;
+              localStorage.setItem('zk.flowHideDone', f.hideDone ? '1' : '0');
+              f.fitted = false;
+              f.sig = '';
+              update();
+            },
+          })
+        : null,
       h(
         'div',
         { class: 'flow-zoom' },
@@ -331,6 +381,10 @@
   // ---------- 编辑面板 ----------
   function select(id) {
     f.sel = id;
+    if (id) {
+      MON.sel = id;
+      closeMonPanel();
+    }
     nodesEl.querySelectorAll('.node').forEach((n) => n.classList.toggle('sel', n.dataset.id === id));
     renderPanel(true);
     render();
@@ -400,31 +454,16 @@
           })
         : h('span', { class: 'hud-empty', text: '没有别的任务' }),
     );
-    // 一个任务可能派过好几次活（续接、审查第二轮），都列出来，新的在上
-    const jobs = (t.jobs || []).map((id) => S.jobs.find((j) => j.id === id) || { id }).reverse();
     fill(
       panel,
       h('h3', {}, `任务 ${t.id}`, h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: () => select(null) })),
+      h('div', { class: 'proc-wrap' }, h('div', { class: 'block-title', text: '进程' }), processView(t)),
+      h('div', { class: 'edit-fold', text: '改这个任务' }),
       h('label', { class: 'field' }, h('span', { text: '做什么' }), title),
       h('div', { class: 'field' }, h('span', { text: '交给' }), whoBox),
       h('div', { class: 'field' }, h('span', { text: '状态' }), stBox),
       h('div', { class: 'field' }, h('span', { text: '要等这些做完' }), deps),
       h('label', { class: 'field' }, h('span', { text: '备注' }), note),
-      jobs.length
-        ? h(
-            'div',
-            { class: 'field' },
-            h('span', { text: '派出去的活' }),
-            ...jobs.map((job) =>
-              h('button', {
-                class: 'btn small',
-                type: 'button',
-                text: job.kind ? `看${roleForJob(job)?.name || ''}${job.round ? `第 ${job.round} 轮` : ''}的进展` : `工单 ${job.id}`,
-                onclick: () => openJob(job.id),
-              }),
-            ),
-          )
-        : null,
       t.updatedBy ? h('div', { class: 'kv', style: { marginBottom: '10px' } }, `最后由${t.updatedBy === 'user' ? '你' : whoLabel(t.updatedBy)}更新 · ${ago(t.updated)}`) : null,
       h(
         'div',
@@ -490,19 +529,25 @@
       toast(e.message, true);
     }
   }
-  async function applyTemplate() {
-    try {
-      await api(`/api/projects/${enc(T.project || current)}/tasks-template`, { method: 'POST' });
-      f.fitted = false;
-      await reload();
-      toast('已套用标准流程');
-    } catch (e) {
-      toast(e.message, true);
-    }
+  // 底部一行动态：最新的一条，点「全部动态」看全部
+  const ticker = h('div', { class: 'flow-ticker glass' });
+  $('view-flow').append(ticker);
+  function renderTicker() {
+    const [it] = feedItems(MON.events, 1);
+    ticker.hidden = !it && !T.tasks.length;
+    fill(
+      ticker,
+      h('span', { class: 'lbl', text: '动态' }),
+      it
+        ? h('span', { class: 'ev', title: it.line.text }, h('span', { class: 'when', text: hhmm(evTime(it.e)) }), whoAv(it.line.who), `${whoName(it.line.who)}${it.line.to ? ' → ' + whoName(it.line.to) : ''}：${it.line.text}`)
+        : h('span', { class: 'ev', text: '还没有动态' }),
+      h('button', { class: 'link', type: 'button', text: '全部动态', onclick: () => (select(null), openFeedPanel()) }),
+    );
   }
 
-  function update() {
+  async function update() {
     if (!f.visible) return;
+    await loadFeed();
     if (f.project !== T.project) {
       f.project = T.project;
       f.sel = null;
@@ -510,11 +555,13 @@
       panel.hidden = true;
     }
     if (f.drag) return;
-    const sig = JSON.stringify([T.tasks, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.color])]);
+    const p = currentProject();
+    const sig = JSON.stringify([T.tasks, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.status, j.outcome, j.mustFix]), mainAction(p), MON.events.length, f.hideDone]);
     if (sig === f.sig) return;
     f.sig = sig;
     render();
     if (f.sel && !panel.contains(document.activeElement)) renderPanel(true);
+    if (MON.panel) renderMonPanel();
   }
 
   views.flow = {
@@ -534,6 +581,27 @@
       panel.hidden = true;
     },
     update,
+    // 从「现在」「时间轴」或动态里点过来：选中这个任务，挪到看得见的地方
+    focus(id) {
+      if (!T.tasks.some((t) => t.id === id)) return;
+      if (f.hideDone && T.tasks.find((t) => t.id === id)?.status === 'done') {
+        f.hideDone = false;
+        f.sig = '';
+        update();
+      }
+      select(id);
+      const ps = f.L?.pos.get(id);
+      if (!ps) return;
+      const r = canvas.getBoundingClientRect();
+      f.tx = Math.min(12, (r.width - 330) / 2 - (ps.x + NODE_W / 2) * f.k);
+      f.ty = r.height / 2 - (ps.y + ps.h / 2) * f.k;
+      applyView();
+    },
+    selected(id) {
+      if (f.visible || f.sel === id) return;
+      f.sel = id;
+      f.sig = '';
+    },
   };
   new ResizeObserver(() => {
     if (f.visible && f.L && f.k) applyView();
