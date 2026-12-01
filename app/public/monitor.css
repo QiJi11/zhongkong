@@ -144,6 +144,11 @@ button.box2:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, 
 .flow-panel .proc-wrap { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .flow-panel .edit-fold { font-size: 12px; font-weight: 600; color: var(--ink3); margin: 2px 0 10px; }
 
+/* 任务图左边的职位名片：单独一层浮在任务卡上面，后面垫一条实底，任务卡往左拖时从底下滑过 */
+.flow-labels { position: absolute; left: 0; top: 0; width: 168px; transform-origin: 0 0; z-index: 3; pointer-events: none; }
+.flow-labels::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 168px; background: linear-gradient(90deg, var(--card) 0, var(--card) 156px, transparent 168px); }
+.flow-labels .lane-label { top: auto; transform: translateY(-50%); background: var(--card); box-shadow: 0 0 0 1px var(--line2), 0 4px 14px rgba(0, 0, 0, 0.14); backdrop-filter: none; -webkit-backdrop-filter: none; }
+
 /* ---------- 时间轴 ---------- */
 .tl-bar-top { display: flex; align-items: center; gap: 12px; }
 .tl-hint { font-size: 12.5px; color: var(--ink3); }

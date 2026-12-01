@@ -24,6 +24,9 @@
   const edgesEl = $('flowEdges');
   const nodesEl = $('flowNodes');
   const panel = $('flowPanel');
+  // 职位名片单独一层，浮在任务卡上面：任务往左拖时从名片底下滑过，名片始终看得清
+  const labelsEl = h('div', { class: 'flow-labels' });
+  canvas.append(labelsEl);
 
   function stChip(s) {
     const chip = h('span', { class: `st-chip st-${s}` });
@@ -120,6 +123,7 @@
   function applyView() {
     world.style.transform = `translate(${f.tx}px, ${f.ty}px) scale(${f.k})`;
     lanesEl.style.transform = `translate(0px, ${f.ty}px) scale(${f.k})`;
+    labelsEl.style.transform = `translate(0px, ${f.ty}px) scale(${f.k})`;
   }
 
   function render() {
@@ -131,6 +135,7 @@
     renderTicker();
     if (!all.length) {
       lanesEl.replaceChildren();
+      labelsEl.replaceChildren();
       nodesEl.replaceChildren();
       edgesEl.replaceChildren();
       panel.hidden = true;
@@ -151,18 +156,22 @@
     const liveId = liveTaskId(tasks);
     const extras = new Map(tasks.map((t) => [t.id, extrasOf(t, liveId)]));
     const L = (f.L = layout(tasks, extras));
-    // 泳道
+    // 泳道（底色）和职位名片（单独一层）
     fill(
       lanesEl,
+      L.lanes.map((l) => h('div', { class: 'lane', 'data-lane': l.key, style: { top: l.top + 'px', height: l.height + 'px', width: '8000px' } })),
+    );
+    labelsEl.style.height = L.height + 'px';
+    fill(
+      labelsEl,
       L.lanes.map((l) => {
         const r = l.key === 'user' ? null : roleById(l.key);
-        const label = h(
+        return h(
           'div',
-          { class: 'lane-label' },
+          { class: 'lane-label', style: { top: l.top + l.height / 2 + 'px' } },
           l.key === 'user' ? avatar('user') : avatar(r),
           h('div', {}, h('b', { text: l.key === 'user' ? '你' : r?.name || '原职位已删除' }), h('small', { text: l.key === 'user' ? '拍板、验收' : r ? `${prettyModel(r.model)}` : '记得把任务改派给别人' })),
         );
-        return h('div', { class: 'lane', 'data-lane': l.key, style: { top: l.top + 'px', height: l.height + 'px', width: '8000px' } }, label);
       }),
     );
     // 连线
