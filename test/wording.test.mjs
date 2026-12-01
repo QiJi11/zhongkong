@@ -1,0 +1,48 @@
+// 页面用词守卫：界面上不许再出现用户定过要换掉的旧说法。
+// 只查页面文件（app/public 的 js 和 html），注释不算。后台 lib/ 里给命令行和主控看的输出也用「工单」，分不开，所以不查。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'app', 'public');
+
+// 旧说法 → 该怎么写
+const BANNED = [
+  [/工单|这一单/, '写「外派任务」（指那一项时写「这项外派任务」）'],
+  [/卡住了/, '任务状态写「已卡住」'],
+  [/看门狗/, '界面上叫「进度监控」'],
+  [/交回/, '写「提交」或「返回结果」'],
+  [/挪到/, '写「移至」或「移到」'],
+  [/没归属项目|没归到项目/, '写「未归属项目」'],
+  [/(?<!Claude )桌面软件/, '写「Claude 桌面软件」'],
+  [/Claude Code/, '界面上统一写「Claude」'],
+];
+
+// 已有的违规（欠账）：只许减少，新代码一处也不许有。改掉以后把这里的数字一起调小
+const DEBT = {};
+
+// 去掉注释：/* */ 块、<!-- -->、以及行首或空白后面的 // 注释（网址里的 :// 不算）
+function stripComments(text) {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .split('\n')
+    .map((line) => line.replace(/(^|[^:\S])\s*\/\/.*$/, '$1'))
+    .join('\n');
+}
+
+test('页面上没有用户定过要换掉的旧说法', () => {
+  const problems = [];
+  for (const file of fs.readdirSync(PUBLIC).filter((f) => /\.(js|html)$/.test(f)).sort()) {
+    const lines = stripComments(fs.readFileSync(path.join(PUBLIC, file), 'utf8')).split('\n');
+    const hits = [];
+    lines.forEach((line, i) => {
+      for (const [re, fix] of BANNED) if (re.test(line)) hits.push(`  ${file}:${i + 1}「${line.match(re)[0]}」→ ${fix}`);
+    });
+    const allowed = DEBT[file] || 0;
+    if (hits.length > allowed) problems.push(`${file} 有 ${hits.length} 处旧说法（欠账 ${allowed} 处）：\n${hits.join('\n')}`);
+  }
+  assert.equal(problems.length, 0, '页面里出现了要换掉的旧说法：\n' + problems.join('\n'));
+});

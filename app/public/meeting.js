@@ -16,9 +16,9 @@
   ];
   // 开会弹窗里的头像：内容与设计代表在内容项目由主编出任，其余由前端设计师出任（和后台一致）
   const seatRoleId = (seat, type) => ({ content: type === 'content' ? 'editor' : 'designer', backend: 'backend', ideas: 'ideas', gate: 'reviewer', pm: 'pm' })[seat];
-  // 默认 5 席已经代表了的职位不再单独列；小时工、秘书不参会
-  const COVERED = new Set(['designer', 'editor', 'backend', 'ideas', 'reviewer', 'checker', 'pm']);
-  const NO_JOIN = new Set(['temp', 'secretary']);
+  // 默认 5 席已经代表了的职位不再单独列；小时工、秘书不参会（名单在 app.js，职位页也用）
+  const COVERED = MEETING_COVERED;
+  const NO_JOIN = MEETING_NO_JOIN;
   const IMP = {
     key: { text: '重要', tip: '这位代表认为这句话会直接影响方向、结果或风险，建议优先看' },
     suggest: { text: '建议', tip: '提出具体做法或改进方案，供你参考' },

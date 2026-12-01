@@ -8,14 +8,15 @@
     const main = mainRole();
     const parts = [];
     const doingMine = T.tasks.filter((t) => t.status === 'doing' && isMainHat(t.who));
-    if (p.state === 'working') {
+    const asks = p.approvals || [];
+    if (asks.length) parts.push(h('span', { class: 'wt', text: `主控在 Claude 桌面软件里等你批准${asks.length > 1 ? `（${asks.length} 处）` : ''}` }));
+    else if (p.state === 'working') {
       parts.push('主控在');
       parts.push(doingMine.length ? h('span', { class: 'hi', text: `做「${firstLine(doingMine[0].title, 24)}」` }) : h('span', { class: 'hi', text: '工作' }));
       const act = mainAction(p);
       if (act) parts.push(`，正在${firstLine(act, 30)}`);
-    } else if (p.state === 'needs') parts.push(h('span', { class: 'wt', text: '主控在桌面软件里等你批准' }));
-    else if (p.state === 'idle') parts.push('主控这会儿空闲');
-    else parts.push('主控没在对话里');
+    } else if (p.state === 'idle') parts.push('主控当前空闲');
+    else parts.push('主控当前未运行');
     if (running.length) {
       parts.push('；');
       running.slice(0, 2).forEach((j, i) => {
@@ -27,6 +28,7 @@
     parts.push('。');
     const out = [h('div', { class: 'say' }, ...parts)];
     if (waitCount) out.push(h('div', { class: 'say-sub wt', text: `有 ${waitCount} 件事待你处理。` }));
+    if (p.state === 'off') out.push(h('div', { class: 'say-sub', text: '下一步：在 Claude 桌面软件中打开本项目文件夹并开始对话，主控就会自动接入。' }));
     return out;
   }
 
@@ -51,7 +53,7 @@
       .map(({ t, i }) => {
         const job = taskJobs(t).find((j) => j.status === 'running');
         const who = t.status === 'blocked' ? '' : job ? roleForJob(job)?.name || '' : isMainHat(t.who) ? '主控' : whoLabel(t.who);
-        return { id: t.id, pos: pos(i), what: t.status === 'blocked' ? '卡住了' : `${who}在做`, bad: t.status === 'blocked' };
+        return { id: t.id, pos: pos(i), what: t.status === 'blocked' ? '已卡住' : `${who}在做`, bad: t.status === 'blocked' };
       });
     const groups = [];
     for (const c of live) {
@@ -84,19 +86,18 @@
     const main = mainRole();
     const doingMine = T.tasks.filter((t) => t.status === 'doing' && isMainHat(t.who));
     const act = mainAction(p);
-    const stText = { working: '工作中', needs: '等你批准', idle: '空闲', off: '未运行' }[p.state] || p.state;
+    const asks = p.approvals || [];
+    const stText = asks.length ? '待批准' : { working: '工作中', idle: '空闲', off: '未运行' }[p.state] || p.state;
     const mine = feedItems(
       MON.events.filter((e) => ['dispatch', 'adopt', 'discard', 'ask'].includes(e.event) || (e.event === 'task' && e.by !== 'user' && e.by !== 'zk')),
       5,
     );
     return h(
       'div',
-      { class: 'box2' + (p.state === 'working' ? ' live' : p.state === 'needs' ? ' ask' : '') },
-      h('div', { class: 'who' }, avatar(main), h('div', {}, h('b', { text: main?.name || '主控' }), h('small', { text: `主控 · ${prettyModel(main?.model || '')}` })), h('span', { class: `pill2 ${p.state}`, text: stText })),
+      { class: 'box2' + (asks.length ? ' ask' : p.state === 'working' ? ' live' : '') },
+      h('div', { class: 'who' }, avatar(main), h('div', {}, h('b', { text: main?.name || '主控' }), h('small', { text: `主控 · ${prettyModel(main?.model || '')}` })), h('span', { class: `pill2 ${asks.length ? 'needs' : p.state}`, text: stText })),
       ...doingMine.slice(0, 3).map((t) => h('button', { class: 'ttl', type: 'button', onclick: () => openProcess(t.id) }, h('span', { class: 'id', text: t.id }), t.title)),
       act ? h('div', { class: 'act' }, h('span', { class: 'spin' }), h('span', { text: act })) : null,
-      p.state === 'needs' && p.message ? h('div', { class: 'meta', text: firstLine(p.message, 120) }) : null,
-      p.state === 'off' ? h('div', { class: 'meta', text: '在 Claude 桌面软件里新建对话、选这个项目的文件夹，主控就会接上。' }) : null,
       mine.length
         ? h(
             'ul',
@@ -131,7 +132,7 @@
     return h(
       'button',
       { class: 'box2 live', type: 'button', onclick: () => openProcess(t.id) },
-      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: `在做 · ${ago(t.updated)}开始` })), h('span', { class: 'pill2 working', text: '进行中' })),
+      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: `${ago(t.updated)}更新` })), h('span', { class: 'pill2 working', text: '进行中' })),
       h('div', { class: 'ttl static' }, h('span', { class: 'id', text: t.id }), t.title),
     );
   }
@@ -147,8 +148,12 @@
         ? ['done', '已采纳']
         : j.outcome === 'discarded'
           ? ['', '已放弃']
-          : j.status === 'failed' || j.status === 'lost'
+          : j.needsHuman
+            ? ['bad', '需要人工干预']
+            : j.status === 'failed'
             ? ['bad', '已失败']
+            : j.status === 'lost'
+            ? ['bad', '已中断']
             : j.status === 'stopped'
               ? ['', '已停止']
               : j.kind === 'codex' && j.mode === 'write'
@@ -157,15 +162,17 @@
     return h(
       'button',
       { class: 'box2 mini', type: 'button', onclick: () => (j.taskId ? openProcess(j.taskId) : openJob(j.id)) },
-      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: `${jobKindText(j)}${j.taskId ? ' · ' + j.taskId : ''} · ${ago(j.ended || j.started)}提交` })), h('span', { class: `pill2 ${st[0]}`, text: st[1] })),
+      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: `${jobKindText(j)}${j.taskId ? ' · ' + j.taskId : ''} · ${ago(j.ended || j.started)}${j.status === 'done' ? '提交' : '结束'}` })), h('span', { class: `pill2 ${st[0]}`, text: st[1] })),
       bits.length || j.summary ? h('div', { class: 'meta', text: bits.length ? bits.join('，') : firstLine(j.summary, 90) }) : null,
     );
   }
 
   function waitCol(p) {
     const items = [];
-    if (p.state === 'needs') items.push(h('div', { class: 'box2 ask' }, h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: '主控等你批准' }), h('small', { text: '在桌面软件里点' }))), p.message ? h('div', { class: 'meta', text: firstLine(p.message, 120) }) : null));
-    for (const it of S.inbox.filter((i) => i.project === p.name)) {
+    for (const a of p.approvals || [])
+      items.push(h('div', { class: 'box2 ask' }, h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: '主控等你批准' }), h('small', { text: `在 Claude 桌面软件里批准 · ${ago(a.since)}` }))), a.message ? h('div', { class: 'meta', text: firstLine(a.message, 120) }) : null));
+    // 「Claude 等你批准」的待处理和上面的待批准是同一件事，不重复列
+    for (const it of S.inbox.filter((i) => i.project === p.name && !String(i.key || '').startsWith('claude-wait:'))) {
       items.push(
         h(
           'div',
@@ -191,7 +198,7 @@
       );
     }
     for (const t of T.tasks.filter((t) => t.who === 'user' && (t.status === 'doing' || isReady(t))))
-      items.push(h('button', { class: 'box2 mini ask', type: 'button', onclick: () => openProcess(t.id) }, h('div', { class: 'who' }, avatar('user'), h('div', {}, h('b', { text: t.title }), h('small', { text: `${t.id} · 任务图里交给你的` })))));
+      items.push(h('button', { class: 'box2 mini ask', type: 'button', onclick: () => openProcess(t.id) }, h('div', { class: 'who' }, avatar('user'), h('div', {}, h('b', { text: t.title }), h('small', { text: `${t.id} · 需要你完成` })))));
     return items;
   }
 
@@ -259,7 +266,7 @@
     if (!visible) return;
     await loadFeed();
     const p = currentProject();
-    const s = JSON.stringify([p?.name, p?.state, p?.message, p?.mainAction?.text, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix]), S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.sel, S.roles.map((r) => r.id + r.avatarUrl)]);
+    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix]), S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.sel, S.roles.map((r) => r.id + r.avatarUrl)]);
     if (s !== sig || force) {
       sig = s;
       render();

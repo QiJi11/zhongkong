@@ -87,7 +87,7 @@ test('Claude 以真实用户消息切轮，去重用量，关联工具结果、�
   assert.equal(skillUses(parsed[0].steps, scope)[0].status, 'read-failed');
   const copy = copyText({ ...parsed[0], kind: 'turn', session: 'abc123', durationMs: 260, skills: [] }, parsed[0].steps, null, '/tmp/transcript.jsonl');
   assert.match(copy, /权限被拒绝/);
-  assert.match(copy, /主控会话 abc123 第 1 轮\n用户的话：用户原话第一行/);
+  assert.match(copy, /主控对话 abc123 第 1 轮\n用户的话：用户原话第一行/);
   // 助手正文、子任务的提示词、钩子消息、系统提醒和第二行以后不留
   assert.doesNotMatch(JSON.stringify(parsed) + copy, /秘密子任务|秘密助手原话|钩子消息|提醒正文|第二行原话/);
   // 只有图片、没有文字的一轮没有 prompt；计量没记录时是 null，不算成 0
@@ -374,4 +374,33 @@ test('历史：主控每一轮带用户那句话的第一行，事件和技能�
   const detail = H.historyDetail('turn', session, 1);
   assert.deepEqual([detail.call.prompt, detail.steps.length, detail.dispatched.map((c) => c.id)], ['帮我派个活', 1, ['cx-f1']]);
   assert.match(detail.copyText, /用户的话：帮我派个活/);
+});
+
+test('历史：需要人工干预的交回算出问题并标出来；技能卡只列分配了它的职位；没用过的工具没有额度记录不算异常', async (t) => {
+  const { C, H, home, project } = await fixture(t);
+  const q = (s) => new URLSearchParams(s);
+  C.appendEvent({ event: 'return', t: 100, project: '甲', job: 'gm-h1', kind: 'gemini', mode: 'copy', status: 'done' });
+  C.appendEvent({ event: 'return', t: 110, project: '甲', job: 'gm-h2', kind: 'gemini', mode: 'copy', status: 'done' });
+  const job = { kind: 'gemini', mode: 'copy', project: '甲', cwd: project, role: { id: 'copywriter', name: '文案' }, model: 'm',
+    status: 'done', started: 90, ended: 100, summary: '改好了', warnings: [] };
+  C.saveJob({ ...job, id: 'gm-h1', needsHuman: true, statusNote: '需要人工干预' });
+  C.saveJob({ ...job, id: 'gm-h2', started: 105, ended: 110 });
+  assert.deepEqual(H.eventPage(q('problems=1')).events.map((e) => [e.job, e.needsHuman]), [['gm-h1', true]]);
+  assert.equal(H.eventPage(q('')).events.find((e) => e.job === 'gm-h2').needsHuman, undefined);
+  assert.deepEqual(H.callsPage(q('problems=1')).items.map((c) => [c.id, c.needsHuman]), [['gm-h1', true]]);
+  // 额度：Codex 没派过活、没有记录只是提示；派过活还没有记录才算要留意
+  const quota = () => H.healthChecks({ Claude: Date.now(), Codex: undefined }).checks.find((c) => c.key === 'quota');
+  assert.deepEqual([quota().ok, /Codex 尚未使用过，使用一次后自动更新/.test(quota().detail)], [true, true]);
+  // 调研员没分配技能 a，用了也不算进「分配给」
+  fs.mkdirSync(path.join(home, 'skills', 'a'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'skills', 'a', 'SKILL.md'), '技能甲');
+  const roles = C.loadRoles();
+  roles.find((r) => r.id === 'copywriter').skills = ['a'];
+  C.writeJSON(C.ROLES_FILE, roles);
+  C.saveJob({ ...job, id: 'cx-h3', kind: 'codex', mode: 'read', role: { id: 'research', name: '调研员' }, askedSkills: ['a'], started: 120, ended: 130 });
+  const card = H.skillsPage(q('')).skills.find((s) => s.id === 'a');
+  assert.deepEqual([card.roles, card.counts.askedUnused], [['copywriter'], 1]);
+  assert.deepEqual([quota().ok, /Codex 没有记录/.test(quota().detail)], [false, true]);
+  const titles = H.healthChecks({}).checks.map((c) => c.title).join('、');
+  assert.doesNotMatch(titles, /工单|工作树|钩子|看门狗/);
 });

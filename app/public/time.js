@@ -19,8 +19,9 @@
     return [now - RANGES.hour.ms, now + 5 * 60e3];
   }
 
-  // 主控那一行：从钩子事件里拼出「工作中」「等你批准」的时间段（你发消息、批准后接着做，都算开始工作）
-  function mainSpans(events, from, now) {
+  // 主控那一行：从钩子事件里拼出「工作中」「等你批准」的时间段（你发消息、批准后接着做，都算开始工作）。
+  // 每个对话分开算（一个对话结束不截断另一个对话的时间段），再把同类的时间段合并成一行
+  function sessionSpans(events, now) {
     const spans = [];
     let cur = null; // { kind, from }
     const close = (t) => {
@@ -41,7 +42,29 @@
       } else if (ev === 'stop' || ev === 'end' || ev === 'idle') close(t);
     }
     if (cur) spans.push({ ...cur, to: now, open: true });
-    return spans.filter((s) => s.to > from);
+    return spans;
+  }
+  const HOOK_EVENTS = new Set(['prompt', 'resume', 'permission', 'notification', 'stop', 'end', 'idle']);
+  function mainSpans(events, from, now) {
+    const bySession = new Map();
+    for (const e of events) {
+      if (!HOOK_EVENTS.has(e.event)) continue;
+      const key = e.session || '';
+      if (!bySession.has(key)) bySession.set(key, []);
+      bySession.get(key).push(e);
+    }
+    const out = [];
+    for (const kind of ['work', 'wait']) {
+      const list = [...bySession.values()].flatMap((evs) => sessionSpans(evs, now)).filter((s) => s.kind === kind).sort((a, b) => a.from - b.from);
+      for (const s of list) {
+        const last = out.length && out[out.length - 1].kind === kind ? out[out.length - 1] : null;
+        if (last && s.from <= last.to) {
+          last.to = Math.max(last.to, s.to);
+          last.open = last.open || s.open;
+        } else out.push({ ...s });
+      }
+    }
+    return out.filter((s) => s.to > from);
   }
 
   // 小时工、秘书没有工单：按任务图上任务在他们名下「进行中」的那段时间画
@@ -109,7 +132,7 @@
         row: r?.id,
         from: new Date(j.started).getTime(),
         to: end,
-        cls: j.status === 'running' ? 'running' : j.status === 'failed' || j.status === 'lost' ? 'bad' : '',
+        cls: j.status === 'running' ? 'running' : j.needsHuman || j.status === 'failed' || j.status === 'lost' ? 'bad' : '',
         label: `${j.taskId ? j.taskId + ' ' : ''}${jobKindText(j)}${bits.length ? ' · ' + bits.join('，') : ''}`,
         tint: ENGINE_COLOR[r?.engine] || 'var(--ink3)',
         task: j.taskId,
@@ -177,12 +200,22 @@
       h(
         'div',
         { class: 'tl-bar-top' },
-        h('div', { class: 'seg tiny' }, Object.entries(RANGES).map(([k, v]) => h('button', { type: 'button', class: k === range ? 'on' : '', text: v.label, onclick: () => ((range = k), localStorage.setItem('zk.timeRange', k), render()) }))),
-        h('span', { class: 'tl-hint', text: '点任意一段，看这件事的经过。' }),
+        h('div', { class: 'seg tiny' }, Object.entries(RANGES).map(([k, v]) => h('button', { type: 'button', class: k === range ? 'on' : '', text: v.label, onclick: () => setRange(k) }))),
+        h('span', { class: 'tl-hint', text: '点击任意一段，查看该任务的进程。' }),
       ),
-      jobs.length || events.some((e) => evTime(e) >= from) ? track : h('div', { class: 'hud-empty tl-empty', text: range === 'hour' ? '最近 1 小时没有动静。切到「今天」看看。' : '今天还没有动静。' }),
+      jobs.length || events.some((e) => evTime(e) >= from)
+        ? track
+        : range === 'hour'
+          ? h('div', { class: 'hud-empty tl-empty' }, '最近 1 小时暂无动态，可切换到', h('button', { class: 'link', type: 'button', text: '「今天」', onclick: () => setRange('today') }), '查看。')
+          : h('div', { class: 'hud-empty tl-empty', text: '今天暂无动态。' }),
       detail(),
     );
+  }
+
+  function setRange(k) {
+    range = k;
+    localStorage.setItem('zk.timeRange', k);
+    render();
   }
 
   function choose(id) {
@@ -194,7 +227,7 @@
   // 下面：选中的那件事的经过和用时
   function detail() {
     const t = sel && T.tasks.find((x) => x.id === sel);
-    if (!t) return h('div', { class: 'tl-detail' }, h('div', { class: 'box2' }, h('div', { class: 'col-h' }, h('span', { text: '今天的动态' }), h('button', { class: 'link', type: 'button', text: '全部动态', onclick: openFeedPanel })), feedList(feedItems(MON.events, 8))));
+    if (!t) return h('div', { class: 'tl-detail' }, h('div', { class: 'box2' }, h('div', { class: 'col-h' }, h('span', { text: '最近动态' }), h('button', { class: 'link', type: 'button', text: '全部动态', onclick: openFeedPanel })), feedList(feedItems(MON.events, 8))));
     const jobs = taskJobs(t);
     const byRole = new Map();
     for (const j of jobs) {
@@ -211,7 +244,7 @@
         'div',
         { class: 'box2' },
         h('div', { class: 'mp-head' }, h('h3', {}, h('span', { class: 'id', text: t.id + ' ' }), t.title), h('button', { class: 'btn small', type: 'button', text: '取消选中', onclick: () => choose(null) })),
-        h('div', { class: 'mp-meta' }, whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('span', { class: `st-chip st-${t.status}`, text: TASK_ST[t.status] }), first ? h('span', { text: t.status === 'done' ? `从派出到做完 ${dur(new Date(first).toISOString(), t.updated)}` : `从派出到现在 ${dur(new Date(first).toISOString())}` }) : null),
+        h('div', { class: 'mp-meta' }, whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('span', { class: `st-chip st-${t.status}`, text: TASK_ST[t.status] }), first ? h('span', { text: t.status === 'done' ? `从派发到完成 ${dur(new Date(first).toISOString(), t.updated)}` : `从派发至今 ${dur(new Date(first).toISOString())}` }) : null),
         total
           ? h(
               'div',
@@ -223,7 +256,7 @@
         h('div', { class: 'block-title', style: { marginTop: '10px' }, text: '进程' }),
         processView(t),
       ),
-      h('div', { class: 'box2' }, h('div', { class: 'col-h' }, h('span', { text: '这件事的动态' })), feedList(feedItems(MON.events.filter((e) => e.taskId === t.id), 12), { empty: '这件事还没有动态。' })),
+      h('div', { class: 'box2' }, h('div', { class: 'col-h' }, h('span', { text: '该任务的动态' })), feedList(feedItems(MON.events.filter((e) => e.taskId === t.id), 12), { empty: '该任务暂无动态。' })),
     );
   }
 

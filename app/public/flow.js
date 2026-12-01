@@ -8,7 +8,7 @@
   const LANE_PAD = 14;
   const X0 = 186;
   const EXTRA = 26; // 卡片上多一行（派出去的活、主控正在做的那一步）的高度
-  const ST = { todo: '待开始', doing: '进行中', review: '待验收', done: '已完成', blocked: '卡住了' };
+  const ST = TASK_ST; // 和其他视图同一套说法（monitor.js）
   const ST_ICON = {
     todo: '<circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/>',
     doing: '<circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="6 3"/>',
@@ -60,9 +60,9 @@
       cls = 'bad';
       text += ` · ${j.mustFix} 项必改`;
     } else if (j.outcome === 'adopted' || j.mustFix === 0) cls = 'ok';
-    else if (j.status === 'failed' || j.status === 'lost') {
+    else if (j.needsHuman || j.status === 'failed' || j.status === 'lost') {
       cls = 'bad';
-      text += ' · 已失败';
+      text += j.needsHuman ? ' · 需要人工干预' : j.status === 'lost' ? ' · 已中断' : ' · 已失败';
     }
     return h('span', { class: `jobchip ${cls}`, title: `${r?.name || ''} · ${text}` }, avatar(r), text);
   }
@@ -409,7 +409,7 @@
     panel.dataset.id = t.id;
     const st = { who: t.who, status: t.status, after: new Set(t.after || []) };
     const title = h('input', { value: t.title, maxlength: '120' });
-    const note = h('textarea', { placeholder: '要注意什么、交回来什么样算完成' });
+    const note = h('textarea', { placeholder: '要注意什么、做到什么程度算完成' });
     note.value = t.note || '';
     const whoBox = h('div', { class: 'who-pick' });
     const drawWho = () =>
@@ -467,7 +467,7 @@
       panel,
       h('h3', {}, `任务 ${t.id}`, h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: () => select(null) })),
       h('div', { class: 'proc-wrap' }, h('div', { class: 'block-title', text: '进程' }), processView(t)),
-      h('div', { class: 'edit-fold', text: '改这个任务' }),
+      h('div', { class: 'edit-fold', text: '编辑任务' }),
       h('label', { class: 'field' }, h('span', { text: '任务名称' }), title),
       h('div', { class: 'field' }, h('span', { text: '负责人' }), whoBox),
       h('div', { class: 'field' }, h('span', { text: '状态' }), stBox),
@@ -549,7 +549,7 @@
       h('span', { class: 'lbl', text: '动态' }),
       it
         ? h('span', { class: 'ev', title: it.line.text }, h('span', { class: 'when', text: hhmm(evTime(it.e)) }), whoAv(it.line.who), `${whoName(it.line.who)}${it.line.to ? ' → ' + whoName(it.line.to) : ''}：${it.line.text}`)
-        : h('span', { class: 'ev', text: '还没有动态' }),
+        : h('span', { class: 'ev', text: '暂无动态' }),
       h('button', { class: 'link', type: 'button', text: '全部动态', onclick: () => (select(null), openFeedPanel()) }),
     );
   }

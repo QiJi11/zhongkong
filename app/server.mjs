@@ -41,7 +41,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '13';
+export const ZK_VERSION = '14';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -125,7 +125,7 @@ function runZk(args) {
 }
 
 function jobDiff(job) {
-  if (job.mode === 'review' && job.diffFile) return C.readText(job.diffFile, '（diff 文件不见了）');
+  if (job.mode === 'review' && job.diffFile) return C.readText(job.diffFile, '（找不到改动记录文件）');
   if (job.worktree && fs.existsSync(job.worktree)) {
     const tracked = C.git(job.worktree, ['diff', 'HEAD']).out;
     const untracked = C.git(job.worktree, ['ls-files', '--others', '--exclude-standard']).out.split('\n').filter(Boolean);
@@ -133,7 +133,7 @@ function jobDiff(job) {
     for (const f of untracked.slice(0, 50)) extra += '\n' + C.git(job.worktree, ['diff', '--no-index', '--', '/dev/null', f]).out;
     return (tracked + extra).trim() || '（没有改动）';
   }
-  if (job.outcome === 'adopted') return '（已经采纳合并了，去项目的 git 记录里看）';
+  if (job.outcome === 'adopted') return '（该改动已采纳并合并，可在项目版本记录中查看）';
   return '（没有可看的改动）';
 }
 
@@ -459,7 +459,7 @@ async function handleApi(req, res, url) {
 
   if (parts[1] === 'jobs' && parts[2]) {
     const job = C.getJob(parts[2]);
-    if (!job) return send(res, 404, { error: '没有这个工单' });
+    if (!job) return send(res, 404, { error: '没有这项外派任务' });
     const action = parts[3];
     if (method === 'GET' && !action)
       return send(res, 200, { job, result: C.readText(C.jobResult(job.id)), hasDiff: !!(job.worktree || job.diffFile) });
@@ -545,6 +545,6 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, shutdown);
   server.listen(PORT, HOST, () => {
     console.log(`中控已启动：http://127.0.0.1:${PORT}`);
-    console.log('关掉这个窗口会停掉中控网页，但正在跑的 Claude 会话和小 AI 工单不受影响。');
+    console.log('关掉这个窗口会停掉中控网页，但正在进行的 Claude 对话和外派任务不受影响。');
   });
 }

@@ -31,8 +31,9 @@ async function loadFeed(force) {
 
 const evTime = (e) => (typeof e.t === 'number' ? e.t : new Date(e.t).getTime());
 const roleRef = (ref) => (ref?.id ? roleById(ref.id) || ref : null);
-const evRole = (e) => roleRef(e.role) || roleForJob(S.jobs.find((j) => j.id === e.job) || { kind: e.kind, mode: e.mode });
-const TASK_ST = { todo: '待开始', doing: '进行中', review: '待验收', done: '已完成', blocked: '卡住了' };
+const jobById = (id) => (id ? S.jobs.find((j) => j.id === id) : null) || null;
+const evRole = (e) => roleRef(e.role) || roleForJob(jobById(e.job) || { kind: e.kind, mode: e.mode });
+const TASK_ST = { todo: '待开始', doing: '进行中', review: '待验收', done: '已完成', blocked: '已卡住' };
 const KIND_TEXT = { 'codex:write': '写代码', 'codex:review': '审查', 'codex:read': '调研', 'gemini:plan': '出方案', 'gemini:copy': '看文案', 'gemini:ask': '咨询' };
 const jobKindText = (j) => (j.mode === 'review' && j.round ? `第 ${j.round} 轮审查` : KIND_TEXT[`${j.kind}:${j.mode}`] || '处理任务');
 const byText = (by) => (by === 'user' ? '你' : by === 'zk' || by === 'claude' || !by ? '主控' : whoLabel(by));
@@ -43,11 +44,11 @@ function eventLine(e) {
   const tid = e.taskId ? `（${e.taskId}）` : '';
   switch (e.event) {
     case 'prompt':
-      return { who: 'user', text: '在桌面软件里发了消息' };
+      return { who: 'user', text: '在 Claude 桌面软件里发了消息' };
     case 'stop':
-      return { who: main, text: '这一轮做完了' };
+      return { who: main, text: '已完成本轮处理' };
     case 'start':
-      return { who: main, text: '开了一个对话' };
+      return { who: main, text: '开始了新对话' };
     case 'end':
       return { who: main, text: '对话结束了' };
     case 'resume':
@@ -61,13 +62,16 @@ function eventLine(e) {
       return { who: main, to: evRole(e), text: `${e.round ? `第 ${e.round} 轮审查` : firstLine(e.text || '', 70)}${tid}` };
     case 'return': {
       const r = evRole(e);
-      if (e.status === 'failed' || e.status === 'lost') return { who: r, text: `失败了${tid}`, cls: 'bad' };
+      if (jobById(e.job)?.needsHuman) return { who: r, text: `需要人工干预${tid}`, cls: 'bad' };
+      if (e.status === 'failed') return { who: r, text: `已失败${tid}`, cls: 'bad' };
+      if (e.status === 'lost') return { who: r, text: `已中断${tid}`, cls: 'bad' };
       if (e.status === 'stopped') return { who: r, text: `已停止${tid}`, cls: '' };
       const bits = [];
       if (e.mustFix != null) bits.push(e.mustFix ? `${e.mustFix} 项必改` : '没有必改项');
       if (e.suggestions) bits.push(`${e.suggestions} 条建议`);
       if (e.changes) bits.push(`改了 ${e.changes} 个文件`);
-      return { who: r, text: `提交了结果${tid}：${bits.length ? bits.join('，') : firstLine(e.summary || '有结果了', 70)}`, cls: e.mustFix ? 'bad' : 'good' };
+      const res = bits.length ? bits.join('，') : firstLine(e.summary || '', 70);
+      return { who: r, text: `提交了结果${tid}${res ? '：' + res : ''}`, cls: e.mustFix ? 'bad' : 'good' };
     }
     case 'adopt':
       return { who: main, text: `采纳了${evRole(e)?.name || ''}的改动${tid}`, cls: 'good' };
@@ -76,8 +80,8 @@ function eventLine(e) {
     case 'task': {
       const who = e.by === 'user' ? 'user' : main;
       const title = `${e.taskId}「${firstLine(e.title || '', 30)}」`;
-      if (e.action === 'add') return { who, text: `加了任务 ${title}，交给${whoLabel(e.who)}` };
-      if (e.action === 'remove') return { who, text: `删了任务 ${title}` };
+      if (e.action === 'add') return { who, text: `新建了任务 ${title}，交给${whoLabel(e.who)}` };
+      if (e.action === 'remove') return { who, text: `删除了任务 ${title}` };
       if (e.status) return { who, text: `${title} → ${TASK_ST[e.status] || e.status}`, cls: e.status === 'done' ? 'good' : e.status === 'blocked' ? 'bad' : '' };
       return null;
     }
@@ -86,12 +90,12 @@ function eventLine(e) {
     case 'answered':
       return { who: 'user', text: `处理了：${firstLine(e.title || '', 60)}`, cls: 'good' };
     case 'watchdog': {
-      // 外派任务的看门狗事件带着那一单的职位；主控对话、进程退出的没有，算在「看门狗」名下
-      const who = roleRef(e.role) || { name: '看门狗' };
+      // 进度监控（代码里叫 watchdog）：外派任务的事件带着那一项的职位；主控对话、进程退出的没有，算在「进度监控」名下
+      const who = roleRef(e.role) || { name: '进度监控' };
       const why = e.reason ? firstLine(e.reason, 90) : '';
-      if (e.action === 'retry') return { who, text: `自动重来了一次${why ? `（${why}）` : ''}`, cls: 'bad' };
-      if (e.action === 'report') return { who, text: `报告给你了${why ? '：' + why : ''}`, cls: 'bad' };
-      if (e.action === 'remind') return { who, text: `提醒你了${why ? '：' + why : ''}`, cls: 'ask' };
+      if (e.action === 'retry') return { who, text: `超时后自动重试了一次${why ? `（${why}）` : ''}`, cls: 'bad' };
+      if (e.action === 'report') return { who, text: `检测到异常并已报告给你${why ? '：' + why : ''}`, cls: 'bad' };
+      if (e.action === 'remind') return { who, text: '长时间等待批准，已再次提醒你', cls: 'ask' };
       return null;
     }
     default:
@@ -221,11 +225,11 @@ function processSteps(t) {
     if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 项必改` : '没有必改项');
     if (j.suggestions) bits.push(`${j.suggestions} 条建议`);
     if (j.changes) bits.push(`改了 ${j.changes.length} 个文件`);
-    const bad = j.status === 'failed' || j.status === 'lost';
+    const bad = j.status === 'failed' || j.status === 'lost' || !!j.needsHuman;
     steps.push({
       t: end,
       cls: bad || j.mustFix ? 'warn' : 'done',
-      what: bad ? `${name}失败了` : j.status === 'stopped' ? `${name}已停止` : `${name}提交了结果`,
+      what: j.needsHuman ? `${name}的外派任务需要人工干预` : j.status === 'failed' ? `${name}的外派任务已失败` : j.status === 'lost' ? `${name}的外派任务已中断` : j.status === 'stopped' ? `${name}已停止` : `${name}提交了结果`,
       span: [start, end],
       res: bits.length ? bits.join('，') : j.summary ? firstLine(j.summary, 90) : '',
       bad: bad || !!j.mustFix,
@@ -240,7 +244,7 @@ function processSteps(t) {
   for (const e of MON.events) {
     if (e.event !== 'task' || e.taskId !== t.id || !e.status || e.action === 'add') continue;
     if (e.by === 'zk') continue; // 派活和交回自动改的状态，上面已经有了
-    steps.push({ t: evTime(e), cls: e.status === 'done' ? 'done' : '', what: `${byText(e.by)}标成「${TASK_ST[e.status] || e.status}」` });
+    steps.push({ t: evTime(e), cls: e.status === 'done' ? 'done' : '', what: `${byText(e.by)}将状态改为「${TASK_ST[e.status] || e.status}」` });
   }
   // 采纳、放弃的事件可能已经不在动态里（t 为空）：留在它那一单后面，不参与排序
   steps.forEach((s, i) => (s.i = i));
@@ -252,7 +256,7 @@ function processSteps(t) {
     else if (t.status === 'doing' && isClaudeWho(t.who)) {
       const act = isMainHat(t.who) ? mainAction(currentProject()) : '';
       steps.push({ cls: 'doing', what: `${whoLabel(t.who)}在做`, res: act ? `正在：${act}` : '' });
-    } else if (t.status === 'blocked') steps.push({ cls: 'warn', what: '卡住了', res: t.note || '', bad: true });
+    } else if (t.status === 'blocked') steps.push({ cls: 'warn', what: '已卡住', res: t.note || '', bad: true });
   }
   return steps;
 }
@@ -322,7 +326,7 @@ function renderMonPanel() {
   fill(
     panel,
     h('div', { class: 'mp-head' }, h('h3', { text: t.title }), h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeMonPanel })),
-    h('div', { class: 'mp-meta' }, whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('span', { class: `st-chip st-${t.status}`, text: TASK_ST[t.status] || t.status }), h('code', { text: t.id }), t.after?.length ? h('span', { text: `前置 ${t.after.join('、')}` }) : null),
+    h('div', { class: 'mp-meta' }, whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('span', { class: `st-chip st-${t.status}`, text: TASK_ST[t.status] || t.status }), h('code', { text: t.id }), t.after?.length ? h('span', { text: `等待 ${t.after.join('、')}` }) : null),
     t.note ? h('div', { class: 'mp-note', text: t.note }) : null,
     h('div', { class: 'block-title', text: '进程' }),
     processView(t),

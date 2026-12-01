@@ -132,7 +132,7 @@ test('工单结束时任务上没挂着这一单（任务删过又建了同号�
   assert.equal(fresh.id, task.id);
   assert.equal(await finished(id), 'done');
   assert.equal(C.loadTasks('甲').tasks[0].status, 'todo');
-  assert.ok(C.getJob(id).warnings.includes(`任务图上的 ${task.id} 没挂着这一单（任务删过或换过），没改它的状态。`));
+  assert.ok(C.getJob(id).warnings.includes(`任务图上的 ${task.id} 没挂着这项外派任务（任务删过或换过），没改它的状态。`));
 });
 
 test('续接的提示词也带技能一节，技能库是空的就不加', async (t) => {

@@ -17,23 +17,24 @@
   ];
   const EVENT_TYPES = [
     ['', '全部类型'],
-    ['dispatch,return', '派出和提交结果'],
+    ['dispatch,return', '派发与提交'],
     ['adopt,discard', '采纳和放弃'],
     ['task', '任务图'],
-    ['ask,answered,permission', '待你处理的'],
+    ['ask,answered,permission', '待处理与批准'],
     ['start,prompt,stop,idle,end', '主控对话'],
-    ['watchdog', '看门狗'],
+    ['watchdog', '进度监控'],
   ];
   const SEARCH_HINT = {
-    calls: '搜任务、编号、报错、技能、文件名',
+    calls: '搜任务、原话、编号、报错、技能、文件名',
     skills: '搜技能、依据、编号',
     events: '搜事件',
   };
   // 问题代号 → [说法, 红 bad / 黄 warn]
   const PROBLEM = {
-    failed: ['失败', 'bad'],
-    lost: ['中断', 'bad'],
-    exit: ['退出码不是 0', 'bad'],
+    failed: ['已失败', 'bad'],
+    lost: ['已中断', 'bad'],
+    'needs-human': ['需要人工干预', 'bad'],
+    exit: ['运行异常退出', 'bad'],
     'tool-error': ['有步骤出错', 'bad'],
     'skill-failed': ['技能读取出错', 'bad'],
     'gemini-wrote': ['Gemini 动了文件', 'bad'],
@@ -41,23 +42,26 @@
     empty: ['没有提交内容', 'warn'],
     warning: ['有警告', 'warn'],
     mustfix: ['审查有必改项', 'warn'],
-    'skill-unused': ['点名的技能没用', 'warn'],
-    'skill-unauthorized': ['没授权就用了技能', 'warn'],
+    'skill-unused': ['指定技能未用', 'warn'],
+    'skill-unauthorized': ['使用了未分配技能', 'warn'],
     compacted: ['上下文被压缩过', 'warn'],
-    'ctx-high': ['上下文用了 80% 以上', 'warn'],
-    'no-project': ['没归到项目', 'warn'],
+    'ctx-high': ['上下文已用 80% 以上', 'warn'],
+    'no-project': ['未归属项目', 'warn'],
     'long-running': ['超过 30 分钟还没完成', 'warn'],
   };
   const SKILL_ST = {
-    'used-assigned': ['分给它的，用了', 'ok'],
-    'used-asked': ['点名了，用了', 'ok'],
-    'asked-unused': ['点名了，但没用', 'warn'],
-    'read-failed': ['读了，但出错了', 'bad'],
-    unauthorized: ['没分给它，却用了', 'warn'],
-    builtin: ['工具自带的', 'plain'],
-    'old-record': ['老记录，没法判断', 'plain'],
+    'used-assigned': ['已使用（已分配）', 'ok'],
+    'used-asked': ['已使用（已指定）', 'ok'],
+    'asked-unused': ['指定但未使用', 'warn'],
+    'read-failed': ['读取失败', 'bad'],
+    unauthorized: ['未分配却使用', 'warn'],
+    builtin: ['工具自带', 'plain'],
+    'old-record': ['早期记录（无法判断）', 'plain'],
   };
-  const WATCHDOG = { retry: '自动重来了一次', report: '报告给你了', remind: '提醒你了' };
+  // 进度监控（后台的看门狗）记下的三种动作
+  const WATCHDOG = { retry: '超时后，进度监控自动重试了一次', report: '进度监控检测到异常，已报告给你', remind: '长时间等待批准，进度监控已再次提醒你' };
+  // 外派任务的文件权限（派 Codex 时的沙箱）
+  const SANDBOX = { 'read-only': '仅查看（只读）', 'workspace-write': '可修改当前目录文件', 'danger-full-access': '完全访问权限' };
 
   const st = {
     view: 'calls',
@@ -99,12 +103,17 @@
     return `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
   }
   const durText = (c) => (c.ended ? msText(c.durationMs) : `已耗时 ${msText(Date.now() - c.started)}`);
-  const tok = (n) => (n == null ? '没记录' : n >= 10000 ? (n / 10000).toFixed(n >= 1000000 ? 0 : 1) + ' 万' : n.toLocaleString('zh-CN'));
+  const tok = (n) => (n == null ? '—' : n >= 10000 ? (n / 10000).toFixed(n >= 1000000 ? 0 : 1) + ' 万' : n.toLocaleString('zh-CN'));
   const pctOf = (x) => (x && x.window ? Math.round((x.used / x.window) * 100) : null);
   const ctxColor = (p) => (p >= 90 ? 'var(--q-hot)' : p >= 80 ? 'var(--q-warn)' : 'var(--q-ok)');
   const ctxWord = (p) => (p >= 90 ? '快满了' : p >= 80 ? '偏高' : '');
   const skillName = (id) => (S.skills || []).find((s) => s.id === id)?.name || id;
   const roleOf = (ref) => roleById(typeof ref === 'string' ? ref : ref?.id);
+  // 文字里的主目录写成 ~（读过项目信息才知道主目录，不知道就原样）
+  function homeShort(text) {
+    const home = infoCache.get('__home');
+    return home && text ? String(text).split(home + '/').join('~/') : text || '';
+  }
   function qs(obj) {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(obj)) if (v !== '' && v != null && v !== false) p.set(k, String(v));
@@ -131,7 +140,7 @@
     const ok = document.execCommand('copy');
     ta.remove();
     if (ok) toast(okMsg);
-    else toast('没复制成功：这个窗口不让网页写剪贴板', true);
+    else toast('复制失败，当前窗口不允许写入剪贴板', true);
   }
   function clickable(el, run) {
     el.setAttribute('tabindex', '0');
@@ -157,13 +166,24 @@
   // 行的颜色等级（类名带 s- 前缀，免得和全局的 .warn 撞上）
   const sevOf = (codes) => ((codes || []).some((p) => PROBLEM[p]?.[1] === 'bad') ? 's-bad' : (codes || []).length ? 's-warn' : '');
   function problemText(code, c) {
-    if (code === 'exit' && c.exitCode != null) return `退出码 ${c.exitCode}`;
+    if (code === 'exit' && c.exitCode != null) return `异常退出（代码 ${c.exitCode}）`;
     if (code === 'mustfix' && c.mustFix) return `${c.mustFix} 项必改`;
     if (code === 'tool-error' && c.errorCount) return `${c.errorCount} 步出错`;
-    if (code === 'ctx-high' && pctOf(c.context) != null) return `上下文用了 ${pctOf(c.context)}%`;
+    if (code === 'ctx-high' && pctOf(c.context) != null) return `上下文已用 ${pctOf(c.context)}%`;
     return PROBLEM[code]?.[0] || code;
   }
-  const ptags = (c) => (c.problems || []).map((p) => h('span', { class: `ptag s-${PROBLEM[p]?.[1] || 'warn'}`, text: problemText(p, c) }));
+  // 状态旁边写的：状态；需要人工干预的，状态处没写（比如已采纳）就再跟一个
+  function statusTexts(c) {
+    const s = callStatus(c);
+    const human = PROBLEM['needs-human'][0];
+    return c.needsHuman && s.text !== human ? [s, { cls: 'needs-human', text: human }] : [s];
+  }
+  const statusEls = (c) => statusTexts(c).map((s) => h('span', { class: `js ${s.cls}`, text: s.text }));
+  // 问题标签不重复状态旁已经写了的（已失败、已中断、已停止、需要人工干预）
+  function ptags(c) {
+    const shown = statusTexts(c).map((s) => s.text);
+    return (c.problems || []).filter((p) => !shown.includes(problemText(p, c))).map((p) => h('span', { class: `ptag s-${PROBLEM[p]?.[1] || 'warn'}`, text: problemText(p, c) }));
+  }
   const refOf = (c) => ({ kind: c.kind, id: c.id, session: c.session, turn: c.turn });
   const turnRef = (session, turn) => ({ kind: 'turn', id: `cl-${String(session).slice(0, 8)}-${turn}`, session, turn });
   // 找已经读到的调用（列表里的、抽屉里这一轮派出去的）
@@ -184,7 +204,7 @@
   function modelEl(c) {
     const want = prettyModel(c.model);
     if (c.kind === 'job' && c.actualModel && c.actualModel !== c.model)
-      return h('span', { class: 'hc-model model-diff', title: `派出时要的是 ${want}，实际跑的是 ${prettyModel(c.actualModel)}` }, `实际 ${prettyModel(c.actualModel)}`, h('small', { text: `要的是 ${want}` }));
+      return h('span', { class: 'hc-model model-diff', title: `派出时指定 ${want}，实际运行的是 ${prettyModel(c.actualModel)}` }, `实际 ${prettyModel(c.actualModel)}`, h('small', { text: `指定 ${want}` }));
     return h('span', { class: 'hc-model', text: want });
   }
   function doWhat(c) {
@@ -206,10 +226,12 @@
     return null;
   }
 
+  // 外派任务写的是派给它的任务；主控那一轮写的是你那句话的第一行（没有文字的那一轮是 null）
+  const askOf = (c) => (c.kind === 'turn' ? c.prompt : c.task);
   function callRow(c) {
-    const s = callStatus(c);
     const res = resultLine(c);
-    const meta = [c.project || '没归属项目', c.taskId, doWhat(c)].filter(Boolean).join(' · ');
+    const ask = askOf(c);
+    const meta = [c.project || '未归属项目', c.taskId, doWhat(c)].filter(Boolean).join(' · ');
     const tags = ptags(c);
     const li = h(
       'li',
@@ -220,11 +242,11 @@
         'div',
         { class: 'hc-main' },
         h('div', { class: 'hc-l1' }, h('b', { text: callName(c) }), h('span', { class: 'hc-meta', text: meta })),
-        c.task ? h('div', { class: 'hc-task', text: firstLine(c.task, 120) }) : null,
+        ask ? h('div', { class: 'hc-task', text: firstLine(ask, 120) }) : null,
         res ? h('div', { class: 'hc-res' + (res.err ? ' err' : ''), text: res.text }) : null,
         tags.length ? h('div', { class: 'hc-tags' }, tags) : null,
       ),
-      h('div', { class: 'hc-side' }, h('span', { class: `js ${s.cls}`, text: s.text }), h('span', { class: 'hc-dur', text: durText(c) }), modelEl(c)),
+      h('div', { class: 'hc-side' }, statusEls(c), h('span', { class: 'hc-dur', text: durText(c) }), modelEl(c)),
     );
     return clickable(li, () => openCall(refOf(c)));
   }
@@ -244,8 +266,8 @@
   function moreBtn(view) {
     const d = st.data[view];
     if (!d?.items?.length) return null;
-    if (!d.next) return h('div', { class: 'hs-end', text: '没有更早的了' });
-    return h('div', { class: 'hs-end' }, h('button', { class: 'btn small', type: 'button', text: d.loadingMore ? '读取中…' : '再看更早的', disabled: !!d.loadingMore, onclick: () => load(view, true) }));
+    if (!d.next) return h('div', { class: 'hs-end', text: '已显示全部记录' });
+    return h('div', { class: 'hs-end' }, h('button', { class: 'btn small', type: 'button', text: d.loadingMore ? '读取中…' : '加载更早记录', disabled: !!d.loadingMore, onclick: () => load(view, true) }));
   }
   function stateBox(view, what) {
     const d = st.data[view];
@@ -283,7 +305,7 @@
       parts.push(more ? `已列出 ${n} 次调用，还有更早的` : `共 ${n} 次调用`);
       parts.push(`${bad} 次出问题`);
     }
-    parts.push(`技能用了 ${used} 次（点名了没用的 ${unused} 次）`);
+    parts.push(`技能用了 ${used} 次（指定未用 ${unused} 次）`);
     return { text: parts.join(' · '), problems: st.f.problems ? n : bad, more };
   }
 
@@ -291,15 +313,13 @@
   const skillKey = (s) => s.id || `builtin:${s.name}`;
   const useRole = (u) => (String(u.callId || '').startsWith('cl-') ? mainRole() : roleOf(u.role));
   const isBadUse = (u) => ['warn', 'bad'].includes(SKILL_ST[u.status]?.[1]);
+  // 职位、工具、仅看异常由后台筛好；这里只按点中的技能卡和搜索再筛
   function filteredUses() {
     const d = st.data.skills;
     const f = st.f;
     const q = f.q.trim().toLowerCase();
     return (d?.uses || []).filter((u) => {
       const r = useRole(u);
-      if (f.role && r?.id !== f.role) return false;
-      if (f.engine && r?.engine !== f.engine) return false;
-      if (f.problems && !isBadUse(u)) return false;
       if (f.skill && skillKey(u) !== f.skill) return false;
       if (q && ![u.name, u.evidence, u.callId, u.project, r?.name].some((x) => String(x || '').toLowerCase().includes(q))) return false;
       return true;
@@ -324,9 +344,9 @@
         'div',
         { class: 'skc-who' },
         roles.length ? h('span', { class: 'faces' }, roles.slice(0, 4).map((r) => avatar(r))) : null,
-        h('span', { text: roles.length ? `分给了${roles.map((r) => r.name).join('、')}` : s.source === 'builtin' ? '工具自带，不用分' : '没分给谁' }),
+        h('span', { text: s.source === 'builtin' ? '工具自带，无需分配' : roles.length ? `分配给${roles.map((r) => r.name).join('、')}` : '暂未分配给职位' }),
       ),
-      h('div', { class: 'skc-n' }, stat('用了', c.used, 'ok'), stat('点名没用', c.askedUnused, 'warn'), stat('读取出错', c.failed, 'bad'), stat('没授权用了', c.unauthorized, 'warn')),
+      h('div', { class: 'skc-n' }, stat('用了', c.used, 'ok'), stat('指定未用', c.askedUnused, 'warn'), stat('读取出错', c.failed, 'bad'), stat('未分配使用', c.unauthorized, 'warn')),
       s.lastUsed ? h('div', { class: 'skc-last', text: `最近一次：${whenText(s.lastUsed)}` }) : null,
     );
   }
@@ -347,10 +367,10 @@
           { class: 'su-who' },
           avatar(r),
           h('span', { text: isTurn ? '主控' : r?.name || '' }),
-          h('span', { class: 'hc-meta', text: u.project || '没归属项目' }),
-          u.callId ? h('button', { class: 'link mono', type: 'button', text: u.callId, title: '在调用记录里打开这一单', onclick: () => gotoCall(u.callId) }) : null,
+          h('span', { class: 'hc-meta', text: u.project || '未归属项目' }),
+          u.callId ? h('button', { class: 'link mono', type: 'button', text: u.callId, title: '在调用记录里打开这条记录', onclick: () => gotoCall(u.callId) }) : null,
         ),
-        u.evidence ? h('div', { class: 'su-ev', text: `依据：${u.evidence}` }) : null,
+        u.evidence ? h('div', { class: 'su-ev', text: `依据：${homeShort(u.evidence)}` }) : null,
       ),
       h('div', { class: 'hc-side' }, h('span', { class: `ptag s-${stCls}`, text: stText })),
     );
@@ -371,8 +391,8 @@
         ? h(
             'div',
             { class: 'hs-sub' },
-            h('span', { text: picked ? `「${picked.name}」的每次使用` : '每次使用' }),
-            picked ? h('button', { class: 'link', type: 'button', text: '看全部技能', onclick: () => setF({ skill: null }) }) : null,
+            h('span', { text: picked ? `「${picked.name}」的使用明细` : '使用明细' }),
+            picked ? h('button', { class: 'link', type: 'button', text: '看全部技能', onclick: () => setF({ skill: null }) }) : h('span', { class: 'hint', text: '点技能卡只看该技能' }),
           )
         : null,
       cards.length ? (uses.length ? dayList([...uses].sort((a, b) => (b.t || 0) - (a.t || 0)), (u) => u.t || 0, useRow) : h('div', { class: 'hs-empty', text: '没有符合筛选的记录。' })) : null,
@@ -384,7 +404,7 @@
     const n = (k) => uses.filter((u) => u.status === k).length;
     const unused = n('asked-unused');
     const bad = uses.filter(isBadUse).length;
-    return { text: `技能用了 ${uses.length - unused} 次 · 点名了没用 ${unused} 次 · 读取出错 ${n('read-failed')} 次 · 没授权用了 ${n('unauthorized')} 次`, problems: bad, more: false };
+    return { text: `技能用了 ${uses.length - unused} 次 · 指定未用 ${unused} 次 · 读取出错 ${n('read-failed')} 次 · 未分配使用 ${n('unauthorized')} 次`, problems: bad, more: false };
   }
 
   // ---------- 事件 ----------
@@ -393,28 +413,21 @@
       // 卡住的是派出去的活就挂在那个职位名下，是主控就挂在主控名下
       const known = e.job && findCall(e.job);
       const who = !e.job ? mainRole() : (known ? callRole(known) : evRole(e)) || { name: '外派任务' };
-      return { who, text: `看门狗${WATCHDOG[e.action] || '记了一笔'}${e.reason ? `（${firstLine(e.reason, 90)}）` : ''}`, cls: e.action === 'remind' ? 'ask' : 'bad' };
+      return { who, text: `${WATCHDOG[e.action] || '进度监控记了一条'}${e.reason ? `（${firstLine(e.reason, 90)}）` : ''}`, cls: e.action === 'remind' ? 'ask' : 'bad' };
     }
     const l = eventLine(e);
+    // 交回的那一单需要人工干预（后台按外派任务补的 needsHuman）：动态那边没写出来的（那一单不在最近的外派记录里）补上
+    const human = PROBLEM['needs-human'][0];
+    if (l && e.needsHuman && !l.text.includes(human)) return { ...l, text: `${l.text}（${human}）`, cls: 'bad' };
     if (l) return l;
-    if (e.event === 'idle') return { who: mainRole(), text: '停下来等你发消息' };
+    if (e.event === 'idle') return { who: mainRole(), text: '已暂停，等待你的消息' };
     if (e.event === 'notification') return { who: mainRole(), text: e.message ? firstLine(e.message, 80) : '发了一条提醒' };
-    return { who: mainRole(), text: `记了一条「${e.event}」` };
+    return { who: mainRole(), text: `系统记录（${e.event}）` };
   }
+  // 和后台「仅看异常」的判断一致（history.mjs 的 eventBad）
   const isBadEvent = (e, l) => l.cls === 'bad' || e.event === 'watchdog';
-  function filteredEvents() {
-    const f = st.f;
-    return (st.data.events?.items || [])
-      .map((e) => ({ e, l: evLine(e) }))
-      .filter(({ e, l }) => {
-        // 主控派给某个职位的那一条，也算那个职位的
-        const ppl = [l.who, l.to].filter((x) => x && x !== 'user');
-        if (f.role && !ppl.some((x) => x.id === f.role)) return false;
-        if (f.engine && !ppl.some((x) => x.engine === f.engine)) return false;
-        if (f.problems && !isBadEvent(e, l)) return false;
-        return true;
-      });
-  }
+  // 职位、工具、类型、搜索、仅看异常都由后台筛完再分页
+  const eventItems = () => (st.data.events?.items || []).map((e) => ({ e, l: evLine(e) }));
   function eventRow({ e, l }) {
     const t = evTime(e);
     const li = h(
@@ -427,22 +440,25 @@
     );
     if (!e.job) return li;
     li.classList.add('clickable');
-    li.title += ' · 点开看这一单';
+    li.title += ' · 点开看这项外派任务';
     return clickable(li, () => openCall({ kind: 'job', id: e.job }));
   }
   function eventsView() {
     const box = stateBox('events', '事件');
     if (box) return box;
-    const list = filteredEvents();
-    if (!list.length) return h('div', { class: 'hs-empty', text: st.data.events.items.length ? '没有符合筛选的事件。' : '这段时间没有事件。' });
+    const list = eventItems();
+    const f = st.f;
+    const narrowed = f.role || f.engine || f.problems || f.types || f.q.trim();
+    if (!list.length) return h('div', { class: 'hs-empty', text: narrowed ? '没有符合筛选的事件。' : '这段时间没有事件。' });
     return [dayList(list, ({ e }) => evTime(e), eventRow), moreBtn('events')];
   }
   function eventsSummary() {
     const d = st.data.events;
     if (!d?.items) return null;
-    const list = filteredEvents();
+    const list = eventItems();
     const bad = list.filter(({ e, l }) => isBadEvent(e, l)).length;
     const n = list.length;
+    if (st.f.problems) return { text: d.next ? `已列出 ${n} 条出问题的事件，还有更早的` : `${n} 条出问题的事件`, problems: n, more: !!d.next };
     return { text: d.next ? `已列出 ${n} 条事件，还有更早的 · ${bad} 条出问题` : `共 ${n} 条事件 · ${bad} 条出问题`, problems: bad, more: !!d.next };
   }
 
@@ -462,14 +478,18 @@
           'div',
           {},
           h('b', { text: x.kind === 'session' ? '主控对话' : `${r?.name || ''}的外派任务` }),
-          h('small', { text: [x.project || '没归属项目', x.kind === 'job' ? x.id : null, x.t ? `${ago(x.t)}的数据` : null].filter(Boolean).join(' · ') }),
+          h('small', { text: [x.project || '未归属项目', x.kind === 'job' ? x.id : null, x.t ? `${ago(x.t)}的数据` : null].filter(Boolean).join(' · ') }),
         ),
       ),
       h(
         'div',
         { class: 'cx-bar' },
-        h('div', { class: 'meter', role: 'img', 'aria-label': `用了 ${p}%` }, h('i', { style: { width: Math.min(100, p) + '%', background: ctxColor(p) } })),
-        h('div', { class: 'cx-num' }, h('span', {}, '用了 ', h('b', { text: `${p}%` }), word ? h('span', { class: 'cx-word', text: ` · ${word}` }) : null), h('span', { text: `${tok(x.used)} / ${tok(x.window)}` })),
+        p == null
+          ? h('div', { class: 'hd-none', text: '暂无上下文记录' })
+          : [
+              h('div', { class: 'meter', role: 'img', 'aria-label': `已用 ${p}%` }, h('i', { style: { width: Math.min(100, p) + '%', background: ctxColor(p) } })),
+              h('div', { class: 'cx-num' }, h('span', {}, '已用 ', h('b', { text: `${p}%` }), word ? h('span', { class: 'cx-word', text: ` · ${word}` }) : null), h('span', { text: `${tok(x.used)} / ${tok(x.window)}` })),
+            ],
       ),
     );
     if (x.kind !== 'job') return li;
@@ -479,31 +499,36 @@
   function contextsView() {
     const box = stateBox('contexts', '上下文');
     if (box) return box;
-    const items = [...st.data.contexts.items].sort((a, b) => (pctOf(b) ?? b.pct) - (pctOf(a) ?? a.pct));
+    // 没记录的排在最后
+    const items = [...st.data.contexts.items].sort((a, b) => (pctOf(b) ?? -1) - (pctOf(a) ?? -1));
     if (!items.length) return h('div', { class: 'hs-empty', text: '现在没有开着的对话，也没有进行中的外派任务。' });
     return h('ul', { class: 'hs-list cx-list' }, items.map(ctxRow));
   }
   function contextsSummary() {
     const items = st.data.contexts?.items;
     if (!items) return null;
-    const hi = items.filter((x) => (pctOf(x) ?? x.pct) >= 80).length;
-    return { text: `${items.length} 个对话和进行中的外派任务 · ${hi} 个用了 80% 以上`, problems: hi, more: false };
+    const hi = items.filter((x) => pctOf(x) >= 80).length;
+    // 后台列的是每个项目最近的一个主控对话（不管还开没开着）和进行中的外派任务
+    return { text: `各项目最近的对话和进行中的外派任务，共 ${items.length} 个 · ${hi} 个用量偏高（≥ 80%）`, problems: hi, more: false };
   }
 
   // ---------- 读接口 ----------
+  // 筛选条件都传给后台（后台筛完再分页）；技能记录的搜索和点中的技能卡在页面上筛
   function keyOf(view) {
     const f = st.f;
-    if (view === 'calls') return JSON.stringify([f.project, f.role, f.engine, f.range, f.q.trim(), f.problems]);
-    if (view === 'skills') return JSON.stringify([f.project, f.range]);
-    if (view === 'events') return JSON.stringify([f.project, f.range, f.q.trim(), f.types]);
+    const common = [f.project, f.role, f.engine, f.range, f.problems];
+    if (view === 'calls') return JSON.stringify([...common, f.q.trim()]);
+    if (view === 'skills') return JSON.stringify(common);
+    if (view === 'events') return JSON.stringify([...common, f.q.trim(), f.types]);
     return 'contexts';
   }
   function urlFor(view, before) {
     const f = st.f;
     const q = f.q.trim();
-    if (view === 'calls') return '/api/history/calls' + qs({ project: f.project, role: f.role, engine: f.engine, since: since(), problems: f.problems ? 1 : '', q, limit: 100, before });
-    if (view === 'skills') return '/api/history/skills' + qs({ project: f.project, since: since() });
-    if (view === 'events') return '/api/history/events' + qs({ project: f.project, type: f.types, since: since(), q, limit: 200, before });
+    const common = { project: f.project, role: f.role, engine: f.engine, since: since(), problems: f.problems ? 1 : '' };
+    if (view === 'calls') return '/api/history/calls' + qs({ ...common, q, limit: 100, before });
+    if (view === 'skills') return '/api/history/skills' + qs(common);
+    if (view === 'events') return '/api/history/events' + qs({ ...common, type: f.types, q, limit: 200, before });
     return '/api/history/contexts';
   }
   async function load(view, more = false) {
@@ -578,7 +603,7 @@
       },
     });
     ui.probN = h('span', { class: 'n', hidden: true });
-    ui.prob = h('button', { type: 'button', class: 'hs-prob', 'aria-pressed': 'false', onclick: () => setF({ problems: !st.f.problems }) }, h('span', { class: 'sw', 'aria-hidden': 'true' }), h('span', { text: '只看出问题的' }), ui.probN);
+    ui.prob = h('button', { type: 'button', class: 'hs-prob', 'aria-pressed': 'false', onclick: () => setF({ problems: !st.f.problems }) }, h('span', { class: 'sw', 'aria-hidden': 'true' }), h('span', { text: '仅看异常' }), ui.probN);
     const pick = (s) => h('label', { class: 'hs-pick' }, s);
     ui.typePick = pick(ui.type);
     fill(
@@ -601,7 +626,7 @@
     const f = st.f;
     const names = S.projects.map((p) => p.name);
     if (f.project && f.project !== '__none__' && !names.includes(f.project)) names.push(f.project);
-    fill(ui.project, h('option', { value: '', text: '全部项目' }), names.map((n) => h('option', { value: n, text: n })), h('option', { value: '__none__', text: '没归属项目的' }));
+    fill(ui.project, h('option', { value: '', text: '全部项目' }), names.map((n) => h('option', { value: n, text: n })), h('option', { value: '__none__', text: '未归属项目' }));
     fill(ui.role, h('option', { value: '', text: '全部职位' }), S.roles.map((r) => h('option', { value: r.id, text: r.main ? `${r.name}（主控）` : r.name })));
   }
   function syncFilters() {
@@ -701,7 +726,7 @@
       { class: 'hd-skills' },
       list.map((u) => {
         const [t, cls] = SKILL_ST[u.status] || [u.status, 'plain'];
-        return h('li', {}, h('b', { text: u.name }), h('span', { class: `ptag s-${cls}`, text: t }), u.evidence ? h('small', { text: u.evidence }) : null);
+        return h('li', {}, h('b', { text: u.name }), h('span', { class: `ptag s-${cls}`, text: t }), u.evidence ? h('small', { text: homeShort(u.evidence) }) : null);
       }),
     );
   }
@@ -723,17 +748,14 @@
     const c = d.call;
     const rows = [];
     if (c.kind === 'turn') {
-      for (const j of d.dispatched || []) {
-        const s = callStatus(j);
-        rows.push(linkRow('派出', refOf(j), h('span', { class: `js ${s.cls}`, text: s.text })));
-      }
+      for (const j of d.dispatched || []) rows.push(linkRow('派出', refOf(j), statusEls(j)));
       return section('这一轮派出的外派任务', rows.length ? h('div', { class: 'hd-links' }, rows) : h('div', { class: 'hd-none', text: '这一轮没有派出外派任务。' }));
     }
     const ch = d.chain || {};
-    if (ch.dispatchedBy) rows.push(linkRow('派出它的', turnRef(ch.dispatchedBy.session, ch.dispatchedBy.turn)));
-    if (ch.parent) rows.push(linkRow('接着的', refOfId(ch.parent)));
-    for (const id of ch.children || []) rows.push(linkRow('续接出来', refOfId(id)));
-    for (const id of (ch.sameTask || []).filter((x) => x !== c.id && x !== ch.parent && !(ch.children || []).includes(x))) rows.push(linkRow('同一个任务', refOfId(id)));
+    if (ch.dispatchedBy) rows.push(linkRow('派发来源', turnRef(ch.dispatchedBy.session, ch.dispatchedBy.turn)));
+    if (ch.parent) rows.push(linkRow('上一轮', refOfId(ch.parent)));
+    for (const id of ch.children || []) rows.push(linkRow('后续补充', refOfId(id)));
+    for (const id of (ch.sameTask || []).filter((x) => x !== c.id && x !== ch.parent && !(ch.children || []).includes(x))) rows.push(linkRow('同一任务', refOfId(id)));
     return section('关联', rows.length ? h('div', { class: 'hd-links' }, rows) : h('div', { class: 'hd-none', text: '没有关联的外派任务。' }));
   }
   function stepsBlock(steps, dr) {
@@ -749,15 +771,17 @@
     });
     cb.checked = dr.onlyErr;
     const row = (s) => {
-      const line = [h('span', { class: 't', text: s.t ? clockSec(s.t) : '' }), h('span', { class: 'x' }, s.tool ? h('code', { text: s.tool }) : null, h('span', { text: s.text || '' })), h('span', { class: s.ok ? 'ok' : 'no', text: s.ok ? '成功' : '出错' })];
-      if (s.ok) return h('li', {}, line);
-      return h('li', { class: 'bad' }, h('details', { open: true }, h('summary', {}, line), h('pre', { class: 'hd-err', text: s.error || '（没有记下报错原文）' })));
+      // 工具的英文名只放在悬停提示里
+      const title = s.tool || '';
+      const line = [h('span', { class: 't', text: s.t ? clockSec(s.t) : '' }), h('span', { class: 'x', text: homeShort(s.text) }), h('span', { class: s.ok ? 'ok' : 'no', text: s.ok ? '成功' : '出错' })];
+      if (s.ok) return h('li', { title }, line);
+      return h('li', { class: 'bad', title }, h('details', { open: true }, h('summary', {}, line), h('pre', { class: 'hd-err', text: s.error || '（未记录报错详情）' })));
     };
     return h(
       'section',
       { class: 'hd-sec' },
       h('div', { class: 'block-title' }, h('span', { text: `步骤 · 共 ${steps.length} 步${errs ? `，${errs} 步出错` : ''}` }), h('label', { class: 'hd-only' + (errs ? '' : ' off') }, cb, '只看出错的步骤')),
-      shown.length ? h('ul', { class: 'hd-steps' }, shown.map(row)) : h('div', { class: 'hd-none', text: '没有记录到步骤。' }),
+      shown.length ? h('ul', { class: 'hd-steps' }, shown.map(row)) : h('div', { class: 'hd-none', text: '暂无操作步骤记录。' }),
     );
   }
   function usageBlock(c) {
@@ -765,14 +789,14 @@
     const cell = (k, v) => h('div', { class: 'hd-u' }, h('small', { text: k }), h('b', { text: v }));
     const p = pctOf(c.context);
     return section(
-      '用量',
+      '用量（Token）',
       h('div', { class: 'hd-usage' }, cell('输入', tok(u?.input)), cell('缓存', tok(u?.cached)), cell('输出', tok(u?.output)), cell('思考', tok(u?.thinking))),
       h(
         'div',
         { class: 'hd-ctx' },
-        c.context
-          ? [h('div', { class: 'meter' }, h('i', { style: { width: Math.min(100, p) + '%', background: ctxColor(p) } })), h('div', { class: 'cx-num' }, h('span', {}, '上下文用了 ', h('b', { text: `${p}%` }), ctxWord(p) ? ` · ${ctxWord(p)}` : ''), h('span', { text: `${tok(c.context.used)} / ${tok(c.context.window)}` }))]
-          : h('div', { class: 'hd-none', text: '上下文没记录' }),
+        p != null
+          ? [h('div', { class: 'meter' }, h('i', { style: { width: Math.min(100, p) + '%', background: ctxColor(p) } })), h('div', { class: 'cx-num' }, h('span', {}, '上下文已用 ', h('b', { text: `${p}%` }), ctxWord(p) ? ` · ${ctxWord(p)}` : ''), h('span', { text: `${tok(c.context.used)} / ${tok(c.context.window)}` }))]
+          : h('div', { class: 'hd-none', text: '暂无上下文记录' }),
       ),
     );
   }
@@ -780,11 +804,11 @@
     const c = d.call;
     if (c.kind === 'turn')
       return section(
-        '运行现场',
+        '运行信息',
         kv([
-          ['模型', prettyModel(c.model)],
-          ['会话', c.session, 'mono'],
-          ['压缩', c.compacted ? '这一轮里上下文被压缩过' : '没有'],
+          ['模型', prettyModel(c.model) || '未记录'],
+          ['对话编号', c.session, 'mono'],
+          ['上下文压缩', c.compacted ? '本轮对话较长，系统自动压缩过上下文' : '没有'],
           ['子任务', c.subtasks ? `开了 ${c.subtasks} 个` : '没有'],
           ['用到的技能', skillUses(c.skills)],
         ]),
@@ -792,21 +816,24 @@
     const s = d.snapshot || {};
     const want = prettyModel(c.model);
     const real = c.actualModel ? prettyModel(c.actualModel) : null;
-    const modelV = h('span', { class: c.actualModel && c.actualModel !== c.model ? 'model-diff' : '' }, `要的：${want}`, h('br'), real ? `实际：${real}` : '实际：没回报');
+    const modelV = h('span', { class: c.actualModel && c.actualModel !== c.model ? 'model-diff' : '' }, `指定：${want || '未记录'}`, h('br'), real ? `实际：${real}` : '实际：未返回');
     const warns = [...new Set([...(s.warnings || []), ...(c.warnings || [])])];
-    const tree = s.worktree ? h('span', {}, h('span', { class: 'mono', text: shortPath(s.worktree) }), h('br'), `${s.branch ? `分支 ${s.branch}` : ''}${s.base ? `，从 ${String(s.base).slice(0, 7)} 开出` : ''}`) : '没有（不改文件，或直接在项目里）';
+    const base = s.base ? `基于版本 ${String(s.base).slice(0, 7)}` : '';
+    const tree = s.worktree
+      ? h('span', {}, h('span', { class: 'mono', text: shortPath(s.worktree) }), h('br'), [s.branch ? `分支 ${s.branch}` : '', base].filter(Boolean).join('，'))
+      : '未创建（只读或直接在项目目录中运行）';
     return section(
-      '运行现场',
+      '运行信息',
       warns.length ? h('div', { class: 'hd-warns' }, warns.map((w) => h('div', { class: 'warn', text: w }))) : null,
       kv([
         ['模型', modelV],
-        ['思考强度', c.effort ? effortText(c.effort) : '没指定'],
-        ['命令', s.command ? h('div', { class: 'hd-code', text: s.command }) : '没记录'],
-        ['目录', s.cwd ? shortPath(s.cwd) : '没记录', 'mono'],
-        ['工作树', tree],
-        ['沙箱', s.sandbox || '没记录'],
-        ['分到的技能', skillList(s.assignedSkills, '较早的外派任务，没记下当时的分配')],
-        ['点名的技能', skillList(s.askedSkills, '没有')],
+        ['思考强度', c.effort ? effortText(c.effort) : '未指定'],
+        ['启动命令', s.command ? h('div', { class: 'hd-code', text: s.command }) : '未记录'],
+        ['运行目录', s.cwd ? shortPath(s.cwd) : '未记录', 'mono'],
+        ['隔离副本', tree],
+        ['文件权限', s.sandbox ? SANDBOX[s.sandbox] || s.sandbox : '未记录'],
+        ['分配的技能', skillList(s.assignedSkills, '早期记录，未记下当时的分配')],
+        ['指定的技能', skillList(s.askedSkills, '没有')],
         ['用到的技能', skillUses(c.skills)],
       ]),
     );
@@ -818,9 +845,8 @@
     const ref = dr.stack.at(-1);
     const c = dr.d?.call || findCall(ref.id);
     const r = ref.kind === 'turn' ? mainRole() : c ? callRole(c) : null;
-    const s = c ? callStatus(c) : null;
     const title = ref.kind === 'turn' ? `主控 · 第 ${ref.turn} 轮` : c ? `${callName(c)} · ${kindText(c)}` : ref.id;
-    const sub = c ? [c.kind === 'job' ? c.id : `会话 ${String(c.session || ref.session).slice(0, 8)}`, c.project || '没归属项目', c.taskId].filter(Boolean).join(' · ') : '';
+    const sub = c ? [c.kind === 'job' ? c.id : `对话 ${String(c.session || ref.session).slice(0, 8)}`, c.project || '未归属项目', c.taskId].filter(Boolean).join(' · ') : '';
     const prevScroll = box.querySelector('.hd-body')?.scrollTop || 0;
     const head = h(
       'div',
@@ -828,7 +854,7 @@
       dr.stack.length > 1 ? h('button', { class: 'btn small', type: 'button', text: '返回', title: '回到上一条', onclick: back }) : null,
       avatar(r),
       h('div', { class: 'hd-title' }, h('h3', { text: title, title }), h('small', { text: sub, title: sub })),
-      s ? h('span', { class: `js ${s.cls}`, text: s.text }) : null,
+      c ? statusEls(c) : null,
       h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeDrawer }),
     );
     let bodyKids;
@@ -837,18 +863,18 @@
     else {
       const d = dr.d;
       const cc = d.call;
-      const acts = [h('button', { class: 'btn small primary', type: 'button', text: '复制排错信息', title: '复制一段排错信息，可以直接贴给主控', onclick: () => copy(d.copyText || '', '排错信息复制好了，可以直接贴给主控') })];
+      const acts = [h('button', { class: 'btn small primary', type: 'button', text: '复制排错信息', title: '复制排错信息，可直接粘贴发给主控', onclick: () => copy(d.copyText || '', '已复制排错信息，可直接粘贴发给主控') })];
       if (cc.kind === 'job') {
-        if (cc.changes || cc.mode === 'review') acts.push(h('button', { class: 'btn small', type: 'button', text: '看改动', onclick: () => showDiff({ id: cc.id, kind: cc.engine, mode: cc.mode, role: cc.role }) }));
-        acts.push(h('button', { class: 'btn small', type: 'button', text: cc.status === 'running' ? '打开实时记录' : '打开运行记录', title: '在右边面板打开这一单的记录', onclick: () => openJob(cc.id) }));
+        if (d.hasDiff) acts.push(h('button', { class: 'btn small', type: 'button', text: '看改动', onclick: () => showDiff({ id: cc.id, kind: cc.engine, mode: cc.mode, role: cc.role }) }));
+        acts.push(h('button', { class: 'btn small', type: 'button', text: cc.status === 'running' ? '打开实时记录' : '打开运行记录', title: '在右边面板打开这项外派任务的运行记录', onclick: () => openJob(cc.id) }));
       }
       const tags = ptags(cc);
       bodyKids = [
         h('div', { class: 'hd-acts' }, acts),
         h('div', { class: 'hd-when', text: `${whenText(cc.started)} 开始 · ${cc.ended ? '用时 ' + msText(cc.durationMs) : durText(cc)}${cc.toolCount != null ? ` · ${cc.toolCount} 步操作` : ''}` }),
         tags.length ? h('div', { class: 'hc-tags' }, tags) : null,
-        cc.task ? h('div', { class: 'box hd-task', text: cc.task }) : null,
-        cc.summary ? section('提交的结果', h('div', { class: 'box', text: cc.summary })) : null,
+        askOf(cc) ? h('div', { class: 'box hd-task', text: askOf(cc) }) : null,
+        cc.summary ? section('返回结果', h('div', { class: 'box', text: cc.summary })) : null,
         cc.firstError ? section('第一条报错', h('pre', { class: 'hd-err', text: cc.firstError })) : null,
         sceneBlock(d),
         linksBlock(d),
@@ -886,19 +912,19 @@
   function paintHealthBtn() {
     const n = badChecks().length;
     $('healthDot').hidden = !n;
-    $('healthBtn').title = n ? `有 ${n} 项要看看` : st.health?.checks ? '都正常' : '';
-    $('healthBtn').setAttribute('aria-label', n ? `系统检查，有 ${n} 项要看看` : '系统检查');
+    $('healthBtn').title = n ? `有 ${n} 项需留意` : st.health?.checks ? '全部正常' : '';
+    $('healthBtn').setAttribute('aria-label', n ? `系统检查，有 ${n} 项需留意` : '系统检查');
   }
   function healthText() {
     const list = [...(st.health?.checks || [])].sort((a, b) => a.ok - b.ok);
-    return [`中控系统检查（${whenText(Date.now())}）`, ...list.map((c) => `【${c.ok ? '正常' : '要看看'}】${c.title}${c.detail ? '：' + c.detail : ''}`)].join('\n');
+    return [`中控系统检查（${whenText(Date.now())}）`, ...list.map((c) => `【${c.ok ? '正常' : '需留意'}】${c.title}${c.detail ? '：' + c.detail : ''}`)].join('\n');
   }
   function renderHealth() {
     const panel = $('healthPanel');
     const hs = st.health;
     let body;
     if (!hs) body = h('div', { class: 'hd-none', text: '检查中…' });
-    else if (hs.err) body = h('div', { class: 'warn', text: `检查不了：${hs.err}` });
+    else if (hs.err) body = h('div', { class: 'warn', text: `检查失败：${hs.err}` });
     else {
       const list = [...hs.checks].sort((a, b) => a.ok - b.ok);
       body = h(
@@ -909,7 +935,7 @@
             'li',
             { class: 'hk ' + (c.ok ? 'ok' : 'bad') },
             h('span', { class: 'hk-ic', 'aria-hidden': 'true', text: c.ok ? '✓' : '!' }),
-            h('div', {}, h('div', { class: 'hk-t' }, h('b', { text: c.title }), h('span', { class: 'hk-st', text: c.ok ? '正常' : '要看看' })), c.detail ? h('p', { text: c.detail }) : null),
+            h('div', {}, h('div', { class: 'hk-t' }, h('b', { text: c.title }), h('span', { class: 'hk-st', text: c.ok ? '正常' : '需留意' })), c.detail ? h('p', { text: c.detail }) : null),
           ),
         ),
       );
@@ -920,8 +946,8 @@
       h(
         'div',
         { class: 'hk-head' },
-        h('div', {}, h('h3', { text: '系统检查' }), h('small', { text: !hs || hs.err ? '' : n ? `${n} 项要看看，其余正常` : '都正常' })),
-        h('button', { class: 'btn small', type: 'button', text: '复制检查结果', disabled: !hs?.checks, onclick: () => copy(healthText(), '检查结果复制好了') }),
+        h('div', {}, h('h3', { text: '系统检查' }), h('small', { text: !hs || hs.err ? '' : n ? `${n} 项需留意，其余正常` : '全部正常' })),
+        h('button', { class: 'btn small', type: 'button', text: '复制检查结果', disabled: !hs?.checks, onclick: () => copy(healthText(), '已复制检查结果') }),
         h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeHealth }),
       ),
       body,

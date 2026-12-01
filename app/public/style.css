@@ -229,6 +229,9 @@ button.side-label { width: 100%; border: 0; background: none; text-align: left; 
 .dot.idle { background: var(--st-done); opacity: 1; }
 .dot.working { background: var(--st-doing); opacity: 1; animation: pulse 1.4s ease-in-out infinite; }
 .dot.needs { background: var(--st-review); opacity: 1; box-shadow: 0 0 0 3px rgba(196, 127, 0, 0.18); }
+/* 主控在等你批准：项目状态不变，旁边挂一个小标记 */
+.appr-tag { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 16px; font-weight: 600; color: var(--st-review); background: color-mix(in srgb, var(--st-review) 14%, transparent); vertical-align: 1px; }
+.pill .appr-tag { margin: 0 0 0 4px; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(10, 124, 255, 0.16); } }
 
 .inbox-wrap { position: relative; }
@@ -276,8 +279,8 @@ button.side-label { width: 100%; border: 0; background: none; text-align: left; 
 html.is-app .card-head { -webkit-app-region: drag; }
 html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region: no-drag; }
 .head-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1; }
-.head-title h1 { flex: none; max-width: 60%; margin: 0; font-size: 16px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.head-title .sub { color: var(--ink3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head-title h1 { flex: 0 1 auto; min-width: 2em; max-width: 60%; margin: 0; font-size: 16px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head-title .sub { flex: 0 100 auto; min-width: 0; color: var(--ink3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .head-acts { display: flex; gap: 6px; flex: 1; justify-content: flex-end; }
 .pill {
   display: inline-flex;
@@ -291,6 +294,7 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
   white-space: nowrap;
 }
 .pill .dot { width: 6px; height: 6px; }
+.head-title .pill { flex: none; } /* 窄的时候先缩项目名，状态和「待批准」不被挡住 */
 
 .seg {
   display: inline-flex;

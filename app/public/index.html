@@ -184,8 +184,8 @@
   <dialog id="newProjectDlg" class="glass-dlg">
     <form method="dialog" id="newProjectForm" class="dlg">
       <h3>新建项目</h3>
-      <label class="field"><span>项目名</span><input name="name" required maxlength="60" placeholder="比如：vibecoding 视频" autocomplete="off" /></label>
-      <label class="field"><span>想做什么（写给主控，可以不填，之后在对话里说也行）</span><textarea name="idea" maxlength="4000" placeholder="想做成什么样、给谁用、有没有想好的做法。主控会照这个规划每一步。"></textarea></label>
+      <label class="field"><span>项目名称</span><input name="name" required maxlength="60" placeholder="比如：产品宣传视频、个人记账软件" autocomplete="off" /></label>
+      <label class="field"><span>项目想法（选填）</span><textarea name="idea" maxlength="4000" placeholder="简单描述想做成什么样、给谁用，或你已有的想法。主控会据此为你规划步骤；也可以先空着，之后在 Claude 对话里再说。"></textarea></label>
       <p class="form-error" id="newProjectError"></p>
       <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary">创建项目</button></div>
     </form>

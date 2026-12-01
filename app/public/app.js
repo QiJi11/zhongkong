@@ -64,7 +64,7 @@ async function api(path, opts = {}) {
   try {
     data = await r.json();
   } catch {}
-  if (!r.ok) throw new Error(data.error || `请求失败（${r.status}）`);
+  if (!r.ok) throw Object.assign(new Error(data.error || `请求失败（${r.status}）`), { status: r.status, data });
   return data;
 }
 const enc = encodeURIComponent;
@@ -121,6 +121,9 @@ function shortPath(p) {
 
 // ---------- 职位和头像 ----------
 const ENGINE_NAME = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+// 紧急会议：默认 5 席已经代表了的职位（模型按会议设置跑）、不参会的职位（小时工、秘书）。会议页和职位页共用，和 lib/meeting.mjs 的席位一致
+const MEETING_COVERED = new Set(['designer', 'editor', 'backend', 'ideas', 'reviewer', 'checker', 'pm']);
+const MEETING_NO_JOIN = new Set(['temp', 'secretary']);
 const ENGINE_COLOR = { claude: 'var(--claude)', codex: 'var(--codex)', gemini: 'var(--gemini)' };
 const roleById = (id) => S.roles.find((r) => r.id === id) || null;
 const mainRole = () => S.roles.find((r) => r.main) || S.roles[0] || null;
@@ -236,7 +239,12 @@ async function loadTasks() {
 }
 
 const currentProject = () => S.projects.find((p) => p.name === current) || null;
-const PROJECT_STATE = { off: '未运行', idle: '空闲', working: '进行中', needs: '待你处理' };
+const PROJECT_STATE = { off: '未运行', idle: '空闲', working: '进行中' };
+// 主控在等你批准：不改项目状态，旁边单独挂一个「待批准」（批准以后后台就不再列出）
+function approvalTag(p) {
+  const n = p.approvals?.length || 0;
+  return n ? h('span', { class: 'appr-tag', title: firstLine(p.approvals[0].message, 80) || '主控在 Claude 桌面软件里等你批准', text: n > 1 ? `待批准 ${n}` : '待批准' }) : null;
+}
 
 // ---------- 左侧栏 ----------
 function renderSide() {
@@ -267,9 +275,9 @@ function renderSide() {
               projectMenu(p, more, e);
             },
           },
-          h('span', { class: `dot ${p.state}` }),
+          h('span', { class: `dot ${p.state}${p.approvals?.length ? ' needs' : ''}` }),
           h('span', { class: 'name', text: p.name }),
-          h('span', { class: 'sub', text: sub.join(' · ') }),
+          h('span', { class: 'sub' }, approvalTag(p), sub.join(' · ')),
           more,
         );
       }),
@@ -491,7 +499,7 @@ function projectMenu(p, anchor, ev) {
     run: async () => {
       const ok = await confirmDlg(
         `归档「${p.name}」？`,
-        '项目文件夹会挪到 General/_归档 里，不删任何东西。之后在侧栏「归档」里能恢复。',
+        '项目文件夹将移至 General/_归档，不会删除任何文件，随时可在侧栏「归档」中恢复。',
         '归档',
       );
       if (!ok) return;
@@ -523,7 +531,7 @@ function projectMenu(p, anchor, ev) {
 }
 
 // 删除后的提示：按后台说的实际位置写（废纸篓，或者移不进废纸篓时的 General/_已删除）
-const trashedText = (r) => (r?.where === '废纸篓' ? '已移到废纸篓' : `已挪到 ${r?.where || 'General/_已删除'}`);
+const trashedText = (r) => (r?.where === '废纸篓' ? '已移到废纸篓' : `已移至 ${r?.where || 'General/_已删除'}`);
 
 function archivedMenu(a, anchor) {
   openMenu(
@@ -604,17 +612,17 @@ $('settingsBtn').addEventListener('click', () => {
   fill(
     $('settingsBody'),
     h('div', { class: 'dlg-title' }, h('h3', { text: '设置' }), h('button', { class: 'btn small', type: 'button', text: '关闭', 'data-close': '' })),
-    h('p', { class: 'dlg-text', text: '以下为未指定职位时的默认模型。各职位的模型可在「职位」页单独修改。' }),
+    h('p', { class: 'dlg-text', text: '以下为未指定职位时的默认模型。Codex、Gemini 职位的模型可在「职位」页单独修改；主控用的模型在 Claude 桌面软件中切换。' }),
     h(
       'dl',
       { class: 'settings-list' },
       h('dt', { text: '主控' }),
-      h('dd', { text: `${main?.name || ''} · ${prettyModel(m.claude)}` }),
+      h('dd', { text: `${main?.name || ''} · 在 Claude 桌面软件中切换` }),
       h('dt', { text: '写代码' }),
       h('dd', { text: prettyModel(m.codexWrite) }),
       h('dt', { text: '审查' }),
       h('dd', { text: prettyModel(m.codexReview) }),
-      h('dt', { text: '顾问' }),
+      h('dt', { text: '方案与文案（Gemini）' }),
       h('dd', { text: prettyModel(m.gemini) }),
       h('dt', { text: '语言' }),
       h('dd', { text: '中文' }),
@@ -653,7 +661,7 @@ function renderHead() {
   $('projTitle').title = p.desc || p.dir;
   const st = $('projState');
   st.hidden = false;
-  fill(st, h('span', { class: `dot ${p.state}` }), PROJECT_STATE[p.state] || p.state);
+  fill(st, h('span', { class: `dot ${p.state}` }), PROJECT_STATE[p.state] || p.state, approvalTag(p));
   const acts = [];
   // 紧急会议：这个项目已有开着的会时变成「回到会议」
   const meet = views.meeting?.openFor(p.name);
@@ -747,7 +755,7 @@ function renderEngines() {
   const fresh = (w) => (w?.resetsAt && w.resetsAt <= now ? { ...w, used: null, reset: true } : w);
   // 格子窄，「已用 12% · 5 小时」放不下一行：两段各自不拆开，要换行就在「·」后面换
   const quotaLine = (w, label) => {
-    if (w?.reset) return h('div', { class: 'eq', title: `${label}额度已经过了重置时间，等下次读到新数据再显示用了多少` }, h('b', { text: '已重置' }), ' · ', nowrap(label));
+    if (w?.reset) return h('div', { class: 'eq', title: `${label}额度已过重置时间，下次使用后更新` }, h('b', { text: '已重置' }), ' · ', nowrap(label));
     if (w?.used == null) return null;
     const pct = Math.round(w.used) + '%';
     return h('div', { class: 'eq', title: `${label}额度已用 ${pct}${w.resetsAt ? '，' + until(w.resetsAt) : ''}` }, nowrap('已用 ', h('b', { text: pct })), ' · ', nowrap(label));
@@ -765,7 +773,7 @@ function renderEngines() {
     const usage = raw && { ...raw, short: fresh(raw.short), long: fresh(raw.long) };
     const lines = [quotaLine(usage?.short, usage?.shortLabel), quotaLine(usage?.long, usage?.longLabel)].filter(Boolean);
     if (!lines.length) lines.push(h('div', { class: 'eq', text: none[0], title: none[1] }));
-    else if (usage.updated && now - usage.updated > 30 * 60000) lines.push(h('div', { class: 'eq old', title: '额度是工具上一次回报时记下的，用过以后才会更新', text: `${dataTime(usage.updated)} 的数据` }));
+    else if (usage.updated && now - usage.updated > 30 * 60000) lines.push(h('div', { class: 'eq old', title: '记录于上次使用时，再次使用后自动更新', text: `更新于 ${dataTime(usage.updated)}` }));
     return h(
       'div',
       { class: 'engine' + (busy ? ' busy' : ''), title: busy ? '工作中' : '' },
@@ -791,8 +799,8 @@ function memberStatus(r, p) {
     return { cls: 'busy', text: `${jobs.length > 1 ? jobs.length + ' 项外派任务 · ' : ''}${firstLine(j.task, 40)} · ${dur(j.started)}`, job: j };
   }
   if (r.main) {
+    if (p.approvals?.length) return { cls: 'needs', text: '等你批准' };
     if (p.state === 'working') return { cls: 'busy', text: '工作中' };
-    if (p.state === 'needs') return { cls: 'needs', text: '等你批准' };
     if (p.state === 'off') return { cls: '', text: '未运行' };
   }
   const t = T.project === p.name && T.tasks.find((x) => x.who === r.id && x.status === 'doing');
@@ -824,6 +832,7 @@ const JOB_ST = { running: '进行中', done: '已完成', failed: '已失败', s
 const OUTCOME = { adopted: '已采纳', discarded: '已放弃' };
 function jobStatus(j) {
   if (j.outcome) return { cls: j.outcome, text: OUTCOME[j.outcome] };
+  if (j.needsHuman) return { cls: 'failed', text: '需要人工干预' };
   return { cls: j.status, text: JOB_ST[j.status] || j.status };
 }
 document.querySelectorAll('#scopeSeg button').forEach((b) =>
@@ -888,11 +897,10 @@ async function renderEnvCtx() {
     row('folder', shortPath(p.dir), p.dir),
     info ? row('branch', info.branch ? `分支：${info.branch}` : '未开启版本管理') : null,
     row('chip', `${prettyModel(main?.model || S.models.claude)} · ${ENGINE_NAME.claude}`),
-    row('shield', '要批准的操作会问你'),
   );
   const c = p.context;
   if (!c || c.used == null) {
-    fill($('ctx'), h('div', { class: 'hud-empty', text: p.state === 'off' ? '对话未运行' : '发送第一条消息后显示' }));
+    fill($('ctx'), h('div', { class: 'hud-empty', text: p.state === 'off' ? '暂无对话记录' : '在 Claude 开始对话后显示' }));
     return;
   }
   const used = Math.round(c.used);
@@ -1074,7 +1082,7 @@ async function renderJobDetail() {
     jobLogRaw += more.text;
     jobLogOffset = more.next;
   } catch (e) {
-    fill($('jobDetail'), h('div', { class: 'sh' }, h('button', { class: 'btn small', type: 'button', text: '返回', onclick: closeJob })), h('div', { class: 'sb' }, h('div', { class: 'warn', text: e.message })));
+    fill($('jobDetail'), h('div', { class: 'sh' }, h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeJob })), h('div', { class: 'sb' }, h('div', { class: 'warn', text: e.message })));
     return;
   }
   if (openJobId !== id) return;
@@ -1094,7 +1102,7 @@ async function renderJobDetail() {
         type: 'button',
         text: '停止',
         onclick: async () => {
-          if (!(await confirmDlg('停止这项外派任务？', `${r?.name || '它'}手上的工作会马上中断，已经完成的内容会保留。`, '停止'))) return;
+          if (!(await confirmDlg('停止这项外派任务？', `${r?.name || '它'}手上的工作会马上中断，已经完成的内容会保留。`, '停止', true))) return;
           await api(`/api/jobs/${enc(id)}/stop`, { method: 'POST' });
           renderJobDetail();
         },
@@ -1102,14 +1110,25 @@ async function renderJobDetail() {
     );
   if (data.hasDiff) acts.push(h('button', { class: 'btn small', type: 'button', text: '看改动', onclick: () => showDiff(j) }));
 
+  // 同一个会话或隔离副本上已经有一项在进行（接着补充的、或者自动重来的那一项）：不能再补充，指向正在进行的那一项。
+  // 和后台续接前的检查（core.mjs 的 busyJob）一样；后台仍然拒绝时（409）也落到这里
+  const session = j.sessionId || j.resumeSession;
+  const busyJob = (busyId) =>
+    S.jobs.find((x) => x.status === 'running' && x.id !== j.id && (x.id === busyId || x.id === j.retriedBy || (session && (x.sessionId === session || x.resumeSession === session)) || (j.worktree && x.worktree === j.worktree)));
+  const busyNote = (b, id) =>
+    h('div', { class: 'warn' }, `另一项外派任务（${b?.id || id}）还在进行中，等它结束后再补充要求。`, h('button', { class: 'link', type: 'button', text: '查看正在进行的那一项', onclick: () => openJob(b?.id || id) }));
   let resumeBox = null;
-  if (!running && j.sessionId && !j.outcome) {
+  const busy = !running && busyJob();
+  if (!running && j.sessionId && !j.outcome && busy) resumeBox = h('div', {}, h('div', { class: 'block-title', text: '继续补充要求' }), busyNote(busy));
+  else if (!running && j.sessionId && !j.outcome) {
     const ta = h('textarea', { placeholder: `告诉${r?.name || '它'}还需要补充或修改什么` });
+    const note = h('div', {});
     resumeBox = h(
       'div',
       {},
       h('div', { class: 'block-title', text: '继续补充要求' }),
       ta,
+      note,
       h(
         'div',
         { class: 'row-acts', style: { marginTop: '6px' } },
@@ -1123,16 +1142,21 @@ async function renderJobDetail() {
             try {
               await api(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: { text } });
               await refresh();
-              const child = S.jobs.find((x) => x.parent === id);
+              const child = S.jobs.find((x) => x.parent === id && x.status === 'running') || S.jobs.find((x) => x.parent === id);
               if (child) openJob(child.id);
             } catch (e) {
-              toast(e.message, true);
+              if (e.status === 409 && e.data?.job) fill(note, busyNote(busyJob(e.data.job), e.data.job));
+              else toast(e.message, true);
             }
           },
         }),
       ),
     );
   }
+  // 中途卡住、进度监控自动重来了：指向重来的那一项
+  const retryNote = j.retriedBy
+    ? h('div', { class: 'warn' }, `中途卡住，进度监控已自动重来（${j.retriedBy}）。`, h('button', { class: 'link', type: 'button', text: '查看重来的那一项', onclick: () => openJob(j.retriedBy) }))
+    : null;
 
   fill(
     $('jobDetail'),
@@ -1145,7 +1169,7 @@ async function renderJobDetail() {
         { style: { flex: '1', minWidth: '0' } },
         h('h3', {}, r ? [r.name, nowrap('的外派任务')] : '外派任务'),
         h('small', { text: `${prettyModel(j.model)}${j.effort ? ' · 思考强度' + effortText(j.effort) : ''} · ${running ? '已耗时 ' + dur(j.started) : '用时 ' + dur(j.started, j.ended)}` }),
-        h('button', { class: 'link sh-hist', type: 'button', text: '在历史里看', title: '打开历史页，看这一单的运行现场、每一步和用量', onclick: () => (closeJob(), views.history?.open({ call: { kind: 'job', id } })) }),
+        h('button', { class: 'link sh-hist', type: 'button', text: '在历史里看', title: '打开历史页，查看这项外派任务的运行信息、每一步和用量', onclick: () => (closeJob(), views.history?.open({ call: { kind: 'job', id } })) }),
       ),
       h('span', { class: `js ${st.cls}`, text: st.text }),
       h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeJob }),
@@ -1153,6 +1177,8 @@ async function renderJobDetail() {
     h(
       'div',
       { class: 'sb' },
+      j.needsHuman ? h('div', { class: 'warn', text: j.statusNote || '需要人工干预' }) : null,
+      retryNote,
       ...(j.warnings || []).map((w) => h('div', { class: 'warn', text: w })),
       acts.length ? h('div', { class: 'row-acts' }, ...acts) : null,
       h('div', {}, h('div', { class: 'block-title', text: '任务内容' }), h('div', { class: 'box', text: j.task })),

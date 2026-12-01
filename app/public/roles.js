@@ -7,6 +7,9 @@
     gemini: ['gemini-4-neon-high', 'gemini-4-neon-xhigh'],
   };
   const MODE_LABEL = { self: '由主控直接处理', write: '写代码（在隔离副本中修改，确认后合并）', review: '审查（只读）', read: '调研、核查（只读）', plan: '独立出方案（只读）', copy: '文案和交互（只读）', ask: '咨询（只读）' };
+  // Claude 职位平时由主控切换身份来做，模型在 Claude 桌面软件里选；只有被单独请进紧急会议时才按职位上的模型跑。
+  // 在会议里由固定席位代表（模型按会议设置）或不参会的职位，职位上的模型用不到（名单在 app.js）
+  const MEETING_FIXED = { has: (id) => MEETING_COVERED.has(id) || MEETING_NO_JOIN.has(id) };
   const COLORS = ['#7b8494', '#4f4fc4', '#d6457a', '#2f62d6', '#1f8a64', '#d49a12', '#8a4fd1', '#1e8fa8', '#e0742f', '#c2410c'];
   let sig = '';
   let tab = 'roles'; // 职位 | 技能库
@@ -90,7 +93,7 @@
   // ---------- 职位 | 技能库 ----------
   const SUB = {
     roles: '为不同工作安排合适的 AI 模型和权限。在 Claude 对话中输入 @职位名，即可指定由它处理。',
-    skills: '分给职位的技能，它遇到合适的时候会自己用；没分的，只有你明确要求时才会用。',
+    skills: '分配给职位的技能，在合适场景下会自动使用；未分配的技能，仅在你明确指定时才会使用。',
   };
   function showTab(t) {
     tab = t;
@@ -128,7 +131,7 @@
     const keep = document.activeElement?.closest?.('#skillLib [data-key]')?.dataset.key;
     fill(
       box,
-      missing.length ? h('p', { class: 'warn skill-missing', text: `这些文件夹里没找到 SKILL.md，不会被当成技能：${missing.join('、')}` }) : null,
+      missing.length ? h('p', { class: 'warn skill-missing', text: `以下文件夹缺少 SKILL.md 说明文件，无法识别为技能：${missing.join('、')}` }) : null,
       lib.length
         ? h('div', { class: 'skill-list' }, lib.map(skillItem))
         : h(
@@ -139,7 +142,7 @@
               { class: 'empty-card' },
               icon('folder', 'i sk-empty-icon'),
               h('h2', { text: '技能库还是空的' }),
-              h('p', { text: '技能就是一个文件夹，里面有一份 SKILL.md。把这样的文件夹拖进技能库文件夹就能用了；也可以把技能的链接发给主控，让主控帮你装。' }),
+              h('p', { text: '可以把技能的链接或文件发给主控，让它帮你安装；也可以把包含 SKILL.md 说明文件的技能文件夹拖进技能库文件夹。' }),
               h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '打开技能库文件夹', onclick: openSkillFolder })),
             ),
           ),
@@ -148,7 +151,7 @@
   }
 
   function skillItem(s) {
-    const none = h('p', { class: 'sk-none', text: '没分给任何职位：只有你明确要求时才会用' });
+    const none = h('p', { class: 'sk-none', text: '暂未分配给任何职位（仅在你明确指定时使用）' });
     none.hidden = S.roles.some((r) => (r.skills || []).includes(s.id));
     const chips = S.roles.map((r) => {
       const on = (r.skills || []).includes(s.id);
@@ -159,7 +162,7 @@
           class: 'sk-who' + (on ? ' on' : ''),
           'aria-pressed': String(on),
           'data-key': `${s.id}::${r.id}`,
-          title: on ? `点一下，「${r.name}」就不用这个技能了` : `点一下，把这个技能分给「${r.name}」`,
+          title: on ? `点击取消分配给「${r.name}」` : `点击分配给「${r.name}」`,
           onclick: () => toggleSkill(s, r, b, none),
         },
         avatar(r, '', ''),
@@ -172,8 +175,8 @@
       { class: 'skill-item' },
       h('h3', { text: s.name, title: `技能库里的文件夹：${s.id}` }),
       h('button', { class: 'btn small danger', type: 'button', text: '移到废纸篓', 'data-key': `${s.id}::trash`, onclick: () => trashSkill(s) }),
-      h('p', { class: 'sk-desc', text: s.description || '（SKILL.md 里没写说明）', title: s.description || null }),
-      h('div', { class: 'sk-who-row' }, h('span', { class: 'lbl', text: '分给' }), h('div', { class: 'sk-chips' }, chips)),
+      h('p', { class: 'sk-desc', text: s.description || '暂无技能说明', title: s.description || null }),
+      h('div', { class: 'sk-who-row' }, h('span', { class: 'lbl', text: '分配给' }), h('div', { class: 'sk-chips' }, chips)),
       none,
     );
   }
@@ -183,7 +186,7 @@
     const on = !btn.classList.contains('on');
     btn.classList.toggle('on', on);
     btn.setAttribute('aria-pressed', String(on));
-    btn.title = on ? `点一下，「${role.name}」就不用这个技能了` : `点一下，把这个技能分给「${role.name}」`;
+    btn.title = on ? `点击取消分配给「${role.name}」` : `点击分配给「${role.name}」`;
     none.hidden = !!btn.parentElement.querySelector('.sk-who.on');
     pending++;
     queue = queue.then(async () => {
@@ -200,7 +203,7 @@
           return next.length ? { ...rest, skills: next } : rest;
         });
         await api('/api/roles', { method: 'POST', body: { roles } });
-        toast(on ? `已把「${s.name}」分给「${role.name}」` : `「${role.name}」不再用「${s.name}」了`);
+        toast(on ? `已将「${s.name}」分配给「${role.name}」` : `已取消「${role.name}」的「${s.name}」技能`);
       } catch (e) {
         toast(e.message, true);
       }
@@ -212,7 +215,7 @@
 
   async function trashSkill(s) {
     const owners = S.roles.filter((r) => (r.skills || []).includes(s.id)).map((r) => `「${r.name}」`);
-    const text = owners.length ? `会从所有职位上去掉这个技能，现在分给了${owners.join('、')}。` : '它现在没分给任何职位。';
+    const text = owners.length ? `移到废纸篓后，会同时从${owners.join('、')}的技能列表中移除（清空废纸篓前仍可找回）。` : '该技能目前未分配给任何职位，清空废纸篓前仍可找回。';
     if (!(await confirmDlg(`把「${s.name}」移到废纸篓？`, text, '移到废纸篓', true))) return;
     try {
       const r = await api('/api/skills/trash', { method: 'POST', body: { id: s.id } });
@@ -346,13 +349,14 @@
     });
 
     const name = h('input', { value: r.name, maxlength: '12', placeholder: '比如：测试员', required: true });
-    const desc = h('textarea', { placeholder: '这个职位负责什么、做完交回什么。主控给它外派任务时会一并告诉它。' });
+    const desc = h('textarea', { placeholder: '这个职位负责什么、完成后需要提交什么。主控给它外派任务时会一并告诉它。' });
     desc.value = r.desc || '';
     const engine = h('select', {}, Object.entries(ENGINE_NAME).map(([k, v]) => h('option', { value: k, text: v })));
     engine.value = r.engine;
     const mode = h('select');
     const model = h('input', { list: 'modelList', value: r.model || '' });
     const modelList = h('datalist', { id: 'modelList' });
+    const modelHint = h('span', { text: '在 Claude 桌面软件中切换', style: { display: 'block', padding: '7px 0', fontSize: '13px', fontWeight: '400', color: 'var(--ink2)' } });
     const effort = h('select', {}, ['medium', 'high', 'xhigh', 'ultra'].map((e) => h('option', { value: e, text: { medium: '中', high: '高', xhigh: '很高', ultra: '最高' }[e] })));
     effort.value = r.effort || 'xhigh';
     const effortRow = h('label', { class: 'field' }, h('span', { text: '思考强度' }), effort);
@@ -360,6 +364,21 @@
     mainBox.checked = !!r.main;
     const mainRow = h('label', { class: 'field', style: { flexDirection: 'row', alignItems: 'center', gap: '8px' } }, mainBox, h('span', { text: '设为主控（在 Claude 里跟你对话、给大家分配任务的就是它）' }));
     const note = h('p', { class: 'dlg-text', style: { fontSize: '12px', color: 'var(--ink3)' } });
+    // 用不到职位上模型的 Claude 职位：模型那一项只显示在哪里切换，不能编辑
+    const syncModel = () => {
+      const fixed = r.engine === 'claude' && (mainBox.checked || MEETING_FIXED.has(r.id));
+      model.hidden = fixed;
+      modelHint.hidden = !fixed;
+      note.textContent =
+        r.engine === 'claude'
+          ? fixed
+            ? '由 Claude 直接切换为此身份处理，无需外派。'
+            : '由 Claude 直接切换为此身份处理，无需外派，平时用的是 Claude 桌面软件里选的模型；这里的模型只在它被请进紧急会议时使用。'
+          : r.engine === 'codex'
+            ? '派给它时，中控用 Codex 在后台跑。只有「写代码」会改文件，而且是在独立的副本里改，采纳了才合并。'
+            : '派给它时，中控在后台用 Gemini 跑，只读：按规矩不改文件，万一改了会在「待处理」里提醒你。';
+    };
+    mainBox.addEventListener('change', syncModel);
     const syncEngine = () => {
       r.engine = engine.value;
       const modes = S.engines?.[r.engine]?.modes || ['self'];
@@ -370,12 +389,7 @@
       if (!MODELS[r.engine]?.includes(model.value)) model.value = MODELS[r.engine]?.[0] || '';
       effortRow.hidden = r.engine !== 'codex';
       mainRow.hidden = r.engine !== 'claude';
-      note.textContent =
-        r.engine === 'claude'
-          ? '由 Claude 直接切换成这个身份处理，不用另外外派。主控用的模型在 Claude 桌面软件里选，这里的模型设置不影响它。'
-          : r.engine === 'codex'
-            ? '派给它时，中控用 Codex 在后台跑。只有「写代码」会改文件，而且是在独立的副本里改，采纳了才合并。'
-            : '派给它时，中控在后台用 Gemini 跑，只读：按规矩不改文件，万一改了会在「待处理」里提醒你。';
+      syncModel();
       paint();
     };
     engine.addEventListener('change', syncEngine);
@@ -409,7 +423,7 @@
     const skillsBlock = h(
       'div',
       { class: 'role-skills' },
-      h('div', { class: 'lbl' }, '技能', libSkills.length ? h('small', { text: '勾上的技能，它遇到合适的时候会自己用' }) : null),
+      h('div', { class: 'lbl' }, '技能', libSkills.length ? h('small', { text: '勾选的技能会在合适场景下自动使用' }) : null),
       libSkills.length
         ? h('div', { class: 'skill-pick' }, skillBoxes)
         : h('p', { class: 'role-skills-empty' }, h('span', { text: '技能库还是空的' }), h('button', { class: 'link', type: 'button', text: '打开技能库文件夹', onclick: openSkillFolder })),
@@ -448,7 +462,7 @@
     };
     const del = async () => {
       if (r.main) return (err.textContent = '主控不能删。先把别的 Claude 职位设为主控。');
-      if (!(await confirmDlg(`删除职位「${r.name}」？`, '任务图里分给它的任务会留着，但显示成未知职位，记得改派。', '删除', true))) return;
+      if (!(await confirmDlg(`删除职位「${r.name}」？`, '任务图中分配给它的任务会保留，并显示为「原职位已删除」，请记得改派给其他职位。', '删除', true))) return;
       try {
         await api('/api/roles', { method: 'POST', body: { roles: S.roles.filter((x) => x.id !== r.id).map(clean) } });
         $('roleDlg').close();
@@ -479,7 +493,7 @@
         h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '职位名称' }), name), h('div', { class: 'field' }, h('span', { text: '工牌颜色' }), colorBox)),
         h('label', { class: 'field' }, h('span', { text: '职责' }), desc),
         h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '使用工具' }), engine), h('label', { class: 'field' }, h('span', { text: '工作方式' }), mode)),
-        h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '模型' }), model, modelList), effortRow),
+        h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '模型' }), model, modelHint, modelList), effortRow),
         mainRow,
         note,
       ),
