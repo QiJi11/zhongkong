@@ -10,7 +10,7 @@ let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibr
 let T = { project: null, type: null, tasks: [] }; // 当前项目的任务图
 let current = localStorage.getItem('zk.project') || null;
 let page = 'project'; // project | roles | history
-// 项目页的三个视图：现在、任务图、时间轴（以前存的「对话」「终端」已经拆掉了，落回「现在」）
+// 项目页的三个视图：当前进展（now）、任务图、时间轴（以前存的「对话」「终端」已经拆掉了，落回「当前进展」）
 let view = ['now', 'flow', 'time'].includes(localStorage.getItem('zk.view')) ? localStorage.getItem('zk.view') : 'now';
 let scope = 'project';
 let openJobId = null;
@@ -41,6 +41,8 @@ function h(tag, attrs = {}, ...kids) {
   }
   return el;
 }
+// 一段字不在中间断行（窄的地方让换行落在两段之间）
+const nowrap = (...kids) => h('span', { style: { whiteSpace: 'nowrap' } }, ...kids);
 function fill(el, ...kids) {
   el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
 }
@@ -105,17 +107,20 @@ function prettyModel(m) {
     'gpt-6.2-astra': 'GPT-6.2 Astra',
     'gpt-6.2-sol': 'GPT-6.2 Sol',
     'gemini-4-neon-high': 'Gemini 4 Neon',
-    'gemini-4-neon-xhigh': 'Gemini 4 Neon 深想',
+    'gemini-4-neon-xhigh': 'Gemini 4 Neon（深度思考）',
   };
   return map[m] || m || '';
 }
+// 思考强度：和职位页的选项一样的说法
+const EFFORT = { medium: '中', high: '高', xhigh: '很高', ultra: '最高' };
+const effortText = (e) => EFFORT[e] || e || '';
 function shortPath(p) {
   const home = infoCache.get('__home');
   return home && p && p.startsWith(home) ? '~' + p.slice(home.length) : p || '';
 }
 
 // ---------- 职位和头像 ----------
-const ENGINE_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity' };
+const ENGINE_NAME = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 const ENGINE_COLOR = { claude: 'var(--claude)', codex: 'var(--codex)', gemini: 'var(--gemini)' };
 const roleById = (id) => S.roles.find((r) => r.id === id) || null;
 const mainRole = () => S.roles.find((r) => r.main) || S.roles[0] || null;
@@ -177,10 +182,9 @@ function whoAvatar(who, cls = '') {
 async function refresh() {
   try {
     S = await api('/api/state');
-  } catch (e) {
-    fill($('projTitle'), '连不上中控后台');
-    $('projState').textContent = e.message;
-    return;
+  } catch {
+    showOffline();
+    return false;
   }
   if (!S.projects.find((p) => p.name === current)) current = S.projects[0]?.name || null;
   await loadTasks();
@@ -191,6 +195,30 @@ async function refresh() {
   if (page === 'roles') views.roles?.render();
   else for (const v of Object.values(views)) v.update?.();
   firstLoad = false;
+  return true;
+}
+
+// 连不上后台：不显示原始报错，给一个重试按钮（每 2 秒也会自动再试）
+function showOffline() {
+  $('projTitle').textContent = '未连接到中控后台';
+  $('projTitle').title = '';
+  $('projState').hidden = true;
+  $('tabs').hidden = true;
+  const hint = $('projHint');
+  hint.textContent = '请重新打开中控，或稍后再试';
+  hint.hidden = false;
+  fill(
+    $('headActs'),
+    h('button', {
+      class: 'btn small',
+      type: 'button',
+      text: '重试',
+      title: '请重新打开中控，或稍后再试',
+      onclick: async () => {
+        if (!(await refresh())) toast('仍未连接到中控后台，请重新打开中控，或稍后再试', true);
+      },
+    }),
+  );
 }
 
 async function loadTasks() {
@@ -208,21 +236,21 @@ async function loadTasks() {
 }
 
 const currentProject = () => S.projects.find((p) => p.name === current) || null;
-const PROJECT_STATE = { off: '没在运行', idle: '空闲', working: '干活中', needs: '等你处理' };
+const PROJECT_STATE = { off: '未运行', idle: '空闲', working: '进行中', needs: '待你处理' };
 
 // ---------- 左侧栏 ----------
 function renderSide() {
   const list = $('projectList');
   const q = searchText.trim().toLowerCase();
   const shown = S.projects.filter((p) => !q || p.name.toLowerCase().includes(q) || (p.desc || '').toLowerCase().includes(q));
-  if (!S.projects.length) fill(list, h('li', { class: 'side-empty', text: '还没有项目。点上面「新项目」建一个。' }));
+  if (!S.projects.length) fill(list, h('li', { class: 'side-empty', text: '还没有项目，点上方「新建项目」创建一个' }));
   else if (!shown.length) fill(list, h('li', { class: 'side-empty', text: '没有匹配的项目' }));
   else
     fill(
       list,
       shown.map((p) => {
         const sub = [PROJECT_STATE[p.state] || p.state];
-        if (p.runningJobs) sub.push(`${p.runningJobs} 个活在外面`);
+        if (p.runningJobs) sub.push(`${p.runningJobs} 项外派任务进行中`);
         const more = h('button', { class: 'more', type: 'button', title: '更多', 'aria-label': `${p.name} 的更多操作` }, icon('more'));
         more.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -288,14 +316,14 @@ $('archiveFold').addEventListener('click', () => {
 
 function renderInbox() {
   const panel = $('inboxPanel');
-  if (!S.inbox.length) return fill(panel, h('div', { class: 'hud-empty', style: { padding: '10px' }, text: '没有要你处理的事。' }));
+  if (!S.inbox.length) return fill(panel, h('div', { class: 'hud-empty', style: { padding: '10px' }, text: '暂无待处理事项' }));
   fill(
     panel,
     S.inbox.map((it) =>
       h(
         'div',
         { class: 'inbox-item' },
-        h('div', { class: 'meta' }, h('span', { text: it.project || '全局' }), h('span', { text: ago(it.created) })),
+        h('div', { class: 'meta' }, h('span', { text: it.project || '通用' }), h('span', { text: ago(it.created) })),
         h('div', { class: 'title', text: it.title }),
         it.detail ? h('div', { class: 'detail', text: it.detail }) : null,
         h(
@@ -318,8 +346,13 @@ function renderInbox() {
             type: 'button',
             text: '已处理',
             onclick: async () => {
-              await api(`/api/inbox/${enc(it.id)}/resolve`, { method: 'POST' });
-              refresh();
+              try {
+                await api(`/api/inbox/${enc(it.id)}/resolve`, { method: 'POST' });
+                toast('已标为已处理');
+                refresh();
+              } catch (e) {
+                toast(e.message, true);
+              }
             },
           }),
         ),
@@ -461,7 +494,7 @@ function projectMenu(p, anchor, ev) {
       if (!ok) return;
       try {
         const r = await api(`/api/projects/${enc(p.name)}/delete`, { method: 'POST' });
-        toast(r.where === '废纸篓' ? '已移到废纸篓' : `已挪到 ${r.where || '_已删除'}`);
+        toast(trashedText(r));
         refresh();
       } catch (e) {
         toast(e.message, true);
@@ -470,6 +503,9 @@ function projectMenu(p, anchor, ev) {
   });
   openMenu(items, anchor, ev);
 }
+
+// 删除后的提示：按后台说的实际位置写（废纸篓，或者移不进废纸篓时的 General/_已删除）
+const trashedText = (r) => (r?.where === '废纸篓' ? '已移到废纸篓' : `已挪到 ${r?.where || 'General/_已删除'}`);
 
 function archivedMenu(a, anchor) {
   openMenu(
@@ -490,10 +526,10 @@ function archivedMenu(a, anchor) {
         label: '删除…',
         danger: true,
         run: async () => {
-          if (!(await confirmDlg(`彻底删除「${a.name}」？`, '文件夹会移到废纸篓。', '移到废纸篓', true))) return;
+          if (!(await confirmDlg(`删除「${a.name}」？`, '文件夹会移到废纸篓。', '移到废纸篓', true))) return;
           try {
-            await api(`/api/archived/${enc(a.folder)}/delete`, { method: 'POST' });
-            toast('已移到废纸篓');
+            const r = await api(`/api/archived/${enc(a.folder)}/delete`, { method: 'POST' });
+            toast(trashedText(r));
             refresh();
           } catch (e) {
             toast(e.message, true);
@@ -537,7 +573,7 @@ $('newProjectForm').addEventListener('submit', async (e) => {
     const p = await api('/api/projects', { method: 'POST', body: { name: f.name.value.trim(), idea: f.idea.value.trim() } });
     $('newProjectDlg').close();
     if (p.warnings?.length) toast(p.warnings.join('；'), true);
-    else toast(`已建好「${p.name}」`);
+    else toast(`已创建「${p.name}」`);
     selectProject(p.name);
   } catch (err) {
     $('newProjectError').textContent = err.message;
@@ -550,20 +586,20 @@ $('settingsBtn').addEventListener('click', () => {
   fill(
     $('settingsBody'),
     h('div', { class: 'dlg-title' }, h('h3', { text: '设置' }), h('button', { class: 'btn small', type: 'button', text: '关闭', 'data-close': '' })),
-    h('p', { class: 'dlg-text', text: '各个职位用哪个模型，在「职位」页里改。下面是没指定职位时的默认值，改的话编辑 _zhongkong/config.json。' }),
+    h('p', { class: 'dlg-text', text: '以下为未指定职位时的默认模型。各职位的模型可在「职位」页单独修改。' }),
     h(
       'dl',
       { class: 'settings-list' },
       h('dt', { text: '主控' }),
-      h('dd', { text: `${main?.name || ''} · ${m.claude || ''}` }),
+      h('dd', { text: `${main?.name || ''} · ${prettyModel(m.claude)}` }),
       h('dt', { text: '写代码' }),
-      h('dd', { text: m.codexWrite || '' }),
+      h('dd', { text: prettyModel(m.codexWrite) }),
       h('dt', { text: '审查' }),
-      h('dd', { text: m.codexReview || '' }),
+      h('dd', { text: prettyModel(m.codexReview) }),
       h('dt', { text: '顾问' }),
-      h('dd', { text: m.gemini || '' }),
+      h('dd', { text: prettyModel(m.gemini) }),
       h('dt', { text: '语言' }),
-      h('dd', { text: '中文（Claude 的思考过程不显示）' }),
+      h('dd', { text: '中文' }),
     ),
   );
   $('settingsDlg').showModal();
@@ -575,8 +611,10 @@ function renderHead() {
   $('projectEmpty').hidden = !!p || page !== 'project';
   for (const id of ['view-now', 'view-flow', 'view-time']) if (!p) $(id).hidden = true;
   $('tabs').hidden = !p;
+  $('projHint').hidden = true;
   if (!p) {
     $('projTitle').textContent = '中控';
+    $('projTitle').title = '';
     $('projState').hidden = true;
     fill($('headActs'));
     fill(
@@ -585,9 +623,9 @@ function renderHead() {
         'div',
         { class: 'empty-card' },
         h('div', { class: 'empty-faces' }, teamFaces()),
-        h('h2', { text: '先建一个项目' }),
-        h('p', { text: '每个项目一个文件夹。项目经理在里面主持，把活派给团队里的其他职位。' }),
-        h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '新项目', onclick: openNewProject })),
+        h('h2', { text: '先创建一个项目' }),
+        h('p', { text: '每个项目对应一个独立文件夹，由主控统筹安排，并分发任务给其他职位。' }),
+        h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '新建项目', onclick: openNewProject })),
       ),
     );
     return;
@@ -597,7 +635,7 @@ function renderHead() {
   $('projTitle').title = p.desc || p.dir;
   const st = $('projState');
   st.hidden = false;
-  fill(st, h('span', { class: `dot ${p.state}` }), `${p.type ? (p.type === 'content' ? '内容' : '代码') + ' · ' : ''}${PROJECT_STATE[p.state] || p.state}`);
+  fill(st, h('span', { class: `dot ${p.state}` }), PROJECT_STATE[p.state] || p.state);
   const acts = [];
   const more = h('button', { class: 'icon-btn', type: 'button', title: '更多', 'aria-label': '项目操作' }, icon('more'));
   more.addEventListener('click', (e) => {
@@ -674,10 +712,12 @@ function renderEngines() {
   const now = Date.now();
   // 某个窗口的重置时间已经过了：旧的百分比不再算数，环上也不画
   const fresh = (w) => (w?.resetsAt && w.resetsAt <= now ? { ...w, used: null, reset: true } : w);
+  // 格子窄，「已用 12% · 5 小时」放不下一行：两段各自不拆开，要换行就在「·」后面换
   const quotaLine = (w, label) => {
-    if (w?.reset) return h('div', { class: 'eq', title: `${label}额度已经过了重置时间，等下次读到新数据再显示用了多少` }, h('b', { text: '已重置' }), ' ' + label);
+    if (w?.reset) return h('div', { class: 'eq', title: `${label}额度已经过了重置时间，等下次读到新数据再显示用了多少` }, h('b', { text: '已重置' }), ' · ', nowrap(label));
     if (w?.used == null) return null;
-    return h('div', { class: 'eq', title: w.resetsAt ? `${label}额度：${until(w.resetsAt)}` : '' }, h('b', { text: Math.round(w.used) + '%' }), ' ' + label);
+    const pct = Math.round(w.used) + '%';
+    return h('div', { class: 'eq', title: `${label}额度已用 ${pct}${w.resetsAt ? '，' + until(w.resetsAt) : ''}` }, nowrap('已用 ', h('b', { text: pct })), ' · ', nowrap(label));
   };
   // 额度数据是半小时以前读到的，写明是几点的
   const dataTime = (t) => {
@@ -687,14 +727,15 @@ function renderEngines() {
     if (d.toDateString() === new Date(now - 86400000).toDateString()) return `昨天 ${hm}`;
     return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
   };
-  const tile = (engine, raw, busy, extra) => {
+  // none：还没有额度数据时那一行写什么 [文字, 悬停说明]
+  const tile = (engine, raw, busy, none) => {
     const usage = raw && { ...raw, short: fresh(raw.short), long: fresh(raw.long) };
     const lines = [quotaLine(usage?.short, usage?.shortLabel), quotaLine(usage?.long, usage?.longLabel)].filter(Boolean);
-    if (!lines.length) lines.push(h('div', { class: 'eq', text: extra || '额度读不到' }));
+    if (!lines.length) lines.push(h('div', { class: 'eq', text: none[0], title: none[1] }));
     else if (usage.updated && now - usage.updated > 30 * 60000) lines.push(h('div', { class: 'eq old', title: '额度是工具上一次回报时记下的，用过以后才会更新', text: `${dataTime(usage.updated)} 的数据` }));
     return h(
       'div',
-      { class: 'engine' + (busy ? ' busy' : ''), title: busy ? '正在干活' : '' },
+      { class: 'engine' + (busy ? ' busy' : ''), title: busy ? '工作中' : '' },
       ring(usage, face(engine), busy, ENGINE_COLOR[engine]),
       h('div', { class: 'en', text: ENGINE_NAME[engine] }),
       ...lines,
@@ -702,28 +743,28 @@ function renderEngines() {
   };
   fill(
     $('engines'),
-    tile('claude', u.claude, claudeBusy, '跑一次就有'),
-    tile('codex', u.codex, running('codex') > 0, '用过就有'),
-    tile('gemini', u.gemini, running('gemini') > 0, '额度读不到'),
+    tile('claude', u.claude, claudeBusy, ['使用后显示', '使用一次后自动显示']),
+    tile('codex', u.codex, running('codex') > 0, ['使用后显示', '使用一次后自动显示']),
+    tile('gemini', u.gemini, running('gemini') > 0, ['暂不支持', 'Gemini 暂不提供额度查询']),
   );
 }
 
-// ---------- 右侧：成员（每个职位现在在干嘛） ----------
+// ---------- 右侧：成员（每个职位这会儿在做什么） ----------
 function memberStatus(r, p) {
-  if (!p) return { cls: '', text: '闲置' };
+  if (!p) return { cls: '', text: '空闲' };
   const jobs = S.jobs.filter((j) => j.project === p.name && j.status === 'running' && roleForJob(j)?.id === r.id);
   if (jobs.length) {
     const j = jobs[0];
-    return { cls: 'busy', text: `${jobs.length > 1 ? jobs.length + ' 个活 · ' : ''}${firstLine(j.task, 40)} · ${dur(j.started)}`, job: j };
+    return { cls: 'busy', text: `${jobs.length > 1 ? jobs.length + ' 项外派任务 · ' : ''}${firstLine(j.task, 40)} · ${dur(j.started)}`, job: j };
   }
   if (r.main) {
-    if (p.state === 'working') return { cls: 'busy', text: '正在干活' };
+    if (p.state === 'working') return { cls: 'busy', text: '工作中' };
     if (p.state === 'needs') return { cls: 'needs', text: '等你批准' };
-    if (p.state === 'off') return { cls: '', text: '没启动' };
+    if (p.state === 'off') return { cls: '', text: '未运行' };
   }
   const t = T.project === p.name && T.tasks.find((x) => x.who === r.id && x.status === 'doing');
   if (t && r.engine === 'claude') return { cls: p.state === 'working' ? 'busy' : '', text: `在做：${t.title}` };
-  return { cls: '', text: '闲置' };
+  return { cls: '', text: '空闲' };
 }
 function renderTeam() {
   const p = currentProject();
@@ -733,7 +774,7 @@ function renderTeam() {
     if (st.cls === 'busy') busy.push(r);
     const li = h(
       'li',
-      { class: `member ${st.cls}${st.job ? ' clickable' : ''}`, 'data-role': r.id, title: st.job ? '点开看这个活' : r.desc },
+      { class: `member ${st.cls}${st.job ? ' clickable' : ''}`, 'data-role': r.id, title: st.job ? '点击查看详情' : r.desc },
       avatar(r),
       h('div', { class: 'mn' }, r.name, h('small', { text: prettyModel(r.model) })),
       h('div', { class: 'ms', text: st.text }),
@@ -742,11 +783,11 @@ function renderTeam() {
     return li;
   });
   fill($('team'), items);
-  $('teamNote').textContent = busy.length ? `${busy.length} 个在干活` : '都闲着';
+  $('teamNote').textContent = busy.length ? `${busy.length} 位工作中` : '全部空闲';
 }
 
-// ---------- 右侧：最近派出的活 ----------
-const JOB_ST = { running: '进行中', done: '完成', failed: '失败', stopped: '已停止', lost: '中断' };
+// ---------- 右侧：外派记录 ----------
+const JOB_ST = { running: '进行中', done: '已完成', failed: '已失败', stopped: '已停止', lost: '已中断' };
 const OUTCOME = { adopted: '已采纳', discarded: '已放弃' };
 function jobStatus(j) {
   if (j.outcome) return { cls: j.outcome, text: OUTCOME[j.outcome] };
@@ -768,7 +809,7 @@ function renderJobs() {
     { class: 'jobs-more' },
     h('button', { class: 'link', type: 'button', text: '看全部历史', onclick: () => views.history?.open({ project: scope === 'project' && p ? p.name : '' }) }),
   );
-  if (!list.length) return fill($('jobList'), h('li', { class: 'hud-empty', text: scope === 'all' ? '还没派出过活。' : '这个项目还没派出过活。' }), toHistory);
+  if (!list.length) return fill($('jobList'), h('li', { class: 'hud-empty', text: scope === 'all' ? '暂无外派记录' : '本项目暂无外派记录' }), toHistory);
   fill(
     $('jobList'),
     list.map((j) => {
@@ -776,7 +817,7 @@ function renderJobs() {
       const st = jobStatus(j);
       return h(
         'li',
-        { class: 'job-row', onclick: () => openJob(j.id), title: j.task },
+        { class: 'job-row', onclick: () => openJob(j.id), title: '点击查看详情' },
         avatar(r),
         h('div', { class: 'jt', text: firstLine(j.task, 60) }),
         h('div', { class: 'jm', text: `${r?.name || j.kind}${scope === 'all' && j.project ? ' · ' + j.project : ''} · ${j.status === 'running' ? dur(j.started) : ago(j.ended || j.started)}` }),
@@ -787,7 +828,7 @@ function renderJobs() {
   );
 }
 
-// ---------- 右侧：环境、上下文 ----------
+// ---------- 右侧：项目信息、上下文 ----------
 async function projectInfo(p) {
   const key = p.name;
   const hit = infoCache.get(key);
@@ -812,21 +853,22 @@ async function renderEnvCtx() {
   fill(
     $('env'),
     row('folder', shortPath(p.dir), p.dir),
-    row('branch', info?.branch ? `${info.branch} 分支` : '没有 git'),
-    row('chip', `${prettyModel(main?.model || S.models.claude)} · Claude Code`),
+    info ? row('branch', info.branch ? `分支：${info.branch}` : '未开启版本管理') : null,
+    row('chip', `${prettyModel(main?.model || S.models.claude)} · ${ENGINE_NAME.claude}`),
     row('shield', '要批准的操作会问你'),
   );
   const c = p.context;
   if (!c || c.used == null) {
-    fill($('ctx'), h('div', { class: 'hud-empty', text: p.state === 'off' ? '对话没在运行。' : '发第一条消息后显示。' }));
+    fill($('ctx'), h('div', { class: 'hud-empty', text: p.state === 'off' ? '对话未运行' : '发送第一条消息后显示' }));
     return;
   }
   const used = Math.round(c.used);
   const fmt = (n) => (n >= 10000 ? (n / 10000).toFixed(n >= 100000 ? 0 : 1) + ' 万' : String(n));
+  const tip = c.tokens && c.size ? `${fmt(c.tokens)} / ${fmt(c.size)}` : '';
   fill(
     $('ctx'),
-    h('div', { class: 'meter' }, h('i', { style: { width: used + '%', background: quotaColor(used) } })),
-    h('div', { class: 'ctx-line' }, h('span', {}, '已使用 ', h('b', { text: used + '%' })), h('span', { text: c.tokens && c.size ? `${fmt(c.tokens)} / ${fmt(c.size)}` : '' })),
+    h('div', { class: 'meter', title: tip }, h('i', { style: { width: used + '%', background: quotaColor(used) } })),
+    h('div', { class: 'ctx-line', title: tip }, h('span', {}, '已用 ', h('b', { text: used + '%' }))),
   );
 }
 function renderHud() {
@@ -904,7 +946,7 @@ function plane(j, back) {
   if (!len) trail.remove();
 }
 
-// ---------- 工单详情（盖在右侧面板上） ----------
+// ---------- 外派任务详情（盖在右侧面板上） ----------
 function closeJob() {
   openJobId = null;
   clearTimeout(detailTimer);
@@ -918,13 +960,20 @@ async function openJob(id) {
   $('jobDetail').hidden = false;
   await renderJobDetail();
 }
+const RESULT_ST = { success: '成功', error: '出错' };
+// 派活脚本写进记录的「# 」说明行：开头的时间换成本地时间；结束那一行退出码是 0 就不写
+const END_ST = { 完成: '已完成', 失败: '已失败' };
+function metaLine(t) {
+  t = t.replace(/^(\d{4}-\d\d-\d\dT[\d:.]+Z) /, (_, iso) => new Date(iso).toLocaleTimeString('zh-CN', { hour12: false }) + ' ');
+  return t.replace(/结束：([^（]+)（退出码 (\d+)(，信号 [^）]+)?）$/, (_, st, code, sig) => `结束：${END_ST[st] || st}${code === '0' && !sig ? '' : `（代码 ${code}${sig || ''}）`}`);
+}
 function prettyLog(raw) {
   const out = [];
   let say = null;
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
     if (line.startsWith('# ')) {
-      out.push(['meta', line.slice(2)]);
+      out.push(['meta', metaLine(line.slice(2))]);
       say = null;
       continue;
     }
@@ -939,13 +988,13 @@ function prettyLog(raw) {
     const type = String(o.type || o.event || '');
     const item = o.item || {};
     if (o.event === 'init') {
-      out.push(['meta', `会话开始（${o.init?.model || ''}）`]);
+      out.push(['meta', `会话开始${o.init?.model ? '：' + prettyModel(o.init.model) : ''}`]);
       say = null;
       continue;
     }
     if (o.event === 'result') {
       const r = o.result || {};
-      out.push(['meta', `结束：${r.status || ''}${r.duration_seconds ? `，${Math.round(r.duration_seconds)} 秒` : ''}`]);
+      out.push(['meta', `结束：${RESULT_ST[String(r.status || '').toLowerCase()] || r.status || ''}${r.duration_seconds ? `，${Math.round(r.duration_seconds)} 秒` : ''}`]);
       say = null;
       continue;
     }
@@ -968,10 +1017,9 @@ function prettyLog(raw) {
     else if (item.type === 'agent_message' && item.text) out.push(['say', item.text]);
     else if (item.type === 'reasoning') {
       // 思考过程不显示（不一定是中文）
-    } else if (item.type === 'command_execution' && type.endsWith('completed')) out.push(['cmd', `$ ${item.command}${item.exit_code != null ? `（退出码 ${item.exit_code}）` : ''}`]);
+    } else if (item.type === 'command_execution' && type.endsWith('completed')) out.push(['cmd', `$ ${item.command}${item.exit_code == null ? '' : item.exit_code === 0 ? '（已完成）' : `（执行失败，代码 ${item.exit_code}）`}`]);
     else if (item.type === 'file_change') out.push(['file', '改文件：' + (item.changes || []).map((c) => c.path).join('，')]);
     else if (type.includes('error') || type === 'turn.failed') out.push(['err', o.message || o.error?.message || JSON.stringify(o)]);
-    else if (type === 'turn.completed' && o.usage) out.push(['meta', `本轮用了 ${o.usage.input_tokens ?? '?'} 输入 / ${o.usage.output_tokens ?? '?'} 输出 token`]);
     else if (typeof o.delta === 'string' || typeof o.text === 'string') {
       const t = o.delta ?? o.text;
       if (say) say[1] += t;
@@ -1011,9 +1059,9 @@ async function renderJobDetail() {
       h('button', {
         class: 'btn small danger',
         type: 'button',
-        text: '停掉',
+        text: '停止',
         onclick: async () => {
-          if (!(await confirmDlg('停掉这个活？', `${r?.name || ''}正在做的会中断，已经写出来的不会丢。`, '停掉'))) return;
+          if (!(await confirmDlg('停止这项外派任务？', `${r?.name || '它'}手上的工作会马上中断，已经完成的内容会保留。`, '停止'))) return;
           await api(`/api/jobs/${enc(id)}/stop`, { method: 'POST' });
           renderJobDetail();
         },
@@ -1023,11 +1071,11 @@ async function renderJobDetail() {
 
   let resumeBox = null;
   if (!running && j.sessionId && !j.outcome) {
-    const ta = h('textarea', { placeholder: `接着跟${r?.name || '它'}说，比如：接口名改成 getUser，再补一个空数组的测试` });
+    const ta = h('textarea', { placeholder: `告诉${r?.name || '它'}还需要补充或修改什么` });
     resumeBox = h(
       'div',
       {},
-      h('div', { class: 'block-title', text: '追加要求（接着同一个会话）' }),
+      h('div', { class: 'block-title', text: '继续补充要求' }),
       ta,
       h(
         'div',
@@ -1035,7 +1083,7 @@ async function renderJobDetail() {
         h('button', {
           class: 'btn small primary',
           type: 'button',
-          text: '发出去',
+          text: '发送',
           onclick: async () => {
             const text = ta.value.trim();
             if (!text) return;
@@ -1062,8 +1110,8 @@ async function renderJobDetail() {
       h(
         'div',
         { style: { flex: '1', minWidth: '0' } },
-        h('h3', { text: r ? `${r.name}的活` : '派出去的活' }),
-        h('small', { text: `${prettyModel(j.model)}${j.effort ? ' · ' + j.effort : ''} · ${running ? '已经 ' + dur(j.started) : '用时 ' + dur(j.started, j.ended)}` }),
+        h('h3', {}, r ? [r.name, nowrap('的外派任务')] : '外派任务'),
+        h('small', { text: `${prettyModel(j.model)}${j.effort ? ' · 思考强度' + effortText(j.effort) : ''} · ${running ? '已耗时 ' + dur(j.started) : '用时 ' + dur(j.started, j.ended)}` }),
         h('button', { class: 'link sh-hist', type: 'button', text: '在历史里看', title: '打开历史页，看这一单的运行现场、每一步和用量', onclick: () => (closeJob(), views.history?.open({ call: { kind: 'job', id } })) }),
       ),
       h('span', { class: `js ${st.cls}`, text: st.text }),
@@ -1074,8 +1122,8 @@ async function renderJobDetail() {
       { class: 'sb' },
       ...(j.warnings || []).map((w) => h('div', { class: 'warn', text: w })),
       acts.length ? h('div', { class: 'row-acts' }, ...acts) : null,
-      h('div', {}, h('div', { class: 'block-title', text: '任务' }), h('div', { class: 'box', text: j.task })),
-      !running ? h('div', {}, h('div', { class: 'block-title', text: '交回来的结果' }), h('div', { class: 'box result', text: data.result || '（没有内容）' })) : null,
+      h('div', {}, h('div', { class: 'block-title', text: '任务内容' }), h('div', { class: 'box', text: j.task })),
+      !running ? h('div', {}, h('div', { class: 'block-title', text: '返回结果' }), h('div', { class: 'box result', text: data.result || '暂无输出' })) : null,
       j.changes && !j.outcome ? h('div', {}, h('div', { class: 'block-title', text: `改了 ${j.changes.length} 个文件` }), h('div', { class: 'box', text: j.changes.join('\n') || '无' })) : null,
       resumeBox,
       h(
@@ -1088,7 +1136,7 @@ async function renderJobDetail() {
           h('button', {
             class: 'link',
             type: 'button',
-            text: showRawLog ? '看整理过的' : '看原始记录',
+            text: showRawLog ? '简洁视图' : '原始日志',
             onclick: () => {
               showRawLog = !showRawLog;
               renderJobDetail();
@@ -1097,7 +1145,7 @@ async function renderJobDetail() {
         ),
         logBox,
       ),
-      h('div', { class: 'kv' }, h('span', {}, '工单 ', h('code', { text: j.id })), j.project ? h('span', { text: j.project }) : null, j.parent ? h('span', {}, '接着 ', h('code', { text: j.parent })) : null),
+      h('div', { class: 'kv' }, h('span', {}, '编号 ', h('code', { text: j.id })), j.project ? h('span', { text: j.project }) : null, j.parent ? h('span', {}, '上一轮 ', h('code', { text: j.parent })) : null),
     ),
   );
   logBox.scrollTop = logBox.scrollHeight;

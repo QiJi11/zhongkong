@@ -17,11 +17,11 @@
     <nav class="side glass" aria-label="导航">
       <div class="drag-strip"></div>
       <div class="side-actions">
-        <button class="side-item" id="newProjectBtn" type="button"><svg class="i"><use href="#i-plus" /></svg><span>新项目</span></button>
+        <button class="side-item" id="newProjectBtn" type="button"><svg class="i"><use href="#i-plus" /></svg><span>新建项目</span></button>
         <button class="side-item" id="searchBtn" type="button"><svg class="i"><use href="#i-search" /></svg><span>搜索</span></button>
         <label class="side-search" id="searchBox" hidden>
           <svg class="i"><use href="#i-search" /></svg>
-          <input id="searchInput" type="search" placeholder="搜项目" autocomplete="off" />
+          <input id="searchInput" type="search" placeholder="搜索项目" autocomplete="off" />
         </label>
         <button class="side-item" id="rolesBtn" type="button"><svg class="i"><use href="#i-badge" /></svg><span>职位</span></button>
         <button class="side-item" id="historyBtn" type="button"><svg class="i"><use href="#i-clock" /></svg><span>历史</span></button>
@@ -50,9 +50,10 @@
           <div class="head-title">
             <h1 id="projTitle"></h1>
             <span class="pill" id="projState"></span>
+            <span class="sub" id="projHint" hidden></span>
           </div>
           <div class="seg" role="tablist" id="tabs">
-            <button role="tab" type="button" data-view="now" class="on">现在</button>
+            <button role="tab" type="button" data-view="now" class="on">当前进展</button>
             <button role="tab" type="button" data-view="flow">任务图</button>
             <button role="tab" type="button" data-view="time">时间轴</button>
           </div>
@@ -87,7 +88,7 @@
 
       <section class="card roles-page" id="rolesView" hidden>
         <header class="card-head">
-          <div class="head-title"><h1>职位</h1><span class="sub" id="rolesSub">每个职位背后是一个模型和工具。在对话里输入 @职位名 就能点名派活。</span></div>
+          <div class="head-title"><h1>职位</h1><span class="sub" id="rolesSub">为不同工作安排合适的 AI 模型和权限。在 Claude 对话中输入 @职位名，即可指定由它处理。</span></div>
           <div class="seg" role="tablist" id="rolesTabs">
             <button role="tab" type="button" data-tab="roles" class="on" aria-selected="true">职位</button>
             <button role="tab" type="button" data-tab="skills" aria-selected="false">技能库</button>
@@ -131,13 +132,13 @@
           <ul class="team" id="team"></ul>
         </section>
         <section class="hud-sec">
-          <div class="hud-title"><span>最近派出的活</span>
+          <div class="hud-title"><span>外派记录</span>
             <div class="seg tiny" id="scopeSeg"><button type="button" data-scope="project" class="on">本项目</button><button type="button" data-scope="all">全部</button></div>
           </div>
           <ul class="jobs" id="jobList"></ul>
         </section>
         <section class="hud-sec" id="envSec">
-          <div class="hud-title">环境</div>
+          <div class="hud-title">项目信息</div>
           <dl class="env" id="env"></dl>
         </section>
         <section class="hud-sec" id="ctxSec">
@@ -155,11 +156,11 @@
 
   <dialog id="newProjectDlg" class="glass-dlg">
     <form method="dialog" id="newProjectForm" class="dlg">
-      <h3>新项目</h3>
+      <h3>新建项目</h3>
       <label class="field"><span>项目名</span><input name="name" required maxlength="60" placeholder="比如：vibecoding 视频" autocomplete="off" /></label>
       <label class="field"><span>想做什么（写给主控，可以不填，之后在对话里说也行）</span><textarea name="idea" maxlength="4000" placeholder="想做成什么样、给谁用、有没有想好的做法。主控会照这个规划每一步。"></textarea></label>
       <p class="form-error" id="newProjectError"></p>
-      <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary">建好并打开</button></div>
+      <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary">创建项目</button></div>
     </form>
   </dialog>
 

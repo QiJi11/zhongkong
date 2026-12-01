@@ -19,7 +19,7 @@
     return [now - RANGES.hour.ms, now + 5 * 60e3];
   }
 
-  // 主控那一行：从钩子事件里拼出「在干活」「等你」的时间段
+  // 主控那一行：从钩子事件里拼出「工作中」「等你批准」的时间段（你发消息、批准后接着做，都算开始工作）
   function mainSpans(events, from, now) {
     const spans = [];
     let cur = null; // { kind, from }
@@ -30,7 +30,7 @@
     for (const e of events) {
       const t = evTime(e);
       const ev = e.event === 'notification' ? (e.waitKind === 'permission' ? 'permission' : 'idle') : e.event;
-      if (ev === 'prompt') {
+      if (ev === 'prompt' || ev === 'resume') {
         if (!cur || cur.kind !== 'work') {
           close(t);
           cur = { kind: 'work', from: t };
@@ -97,7 +97,7 @@
 
     for (const s of mainSpans(events, from, now)) bars.push({ row: 'main', from: s.from, to: s.to, cls: s.kind === 'wait' ? 'waitbar' : 'mainbar' + (s.open ? ' running' : ''), label: s.kind === 'wait' ? '等你批准' : '工作中', tint: s.kind === 'wait' ? 'var(--st-review)' : 'var(--claude)' });
     for (const s of helpers) bars.push({ row: roleForWho(s.who)?.id, from: s.from, to: s.to, cls: s.open ? 'running' : '', label: `${s.taskId} ${firstLine(s.title || '', 24)}`, tint: 'var(--claude)', task: s.taskId });
-    for (const s of askSpans(events, now)) bars.push({ row: 'user', from: s.from, to: s.to, cls: 'waitbar' + (s.open ? ' open' : ''), label: `${s.open ? '等你：' : ''}${firstLine(s.title || '', 30)}`, tint: 'var(--st-review)' });
+    for (const s of askSpans(events, now)) bars.push({ row: 'user', from: s.from, to: s.to, cls: 'waitbar' + (s.open ? ' open' : ''), label: `${s.open ? '待处理：' : ''}${firstLine(s.title || '', 30)}`, tint: 'var(--st-review)' });
     for (const e of events) if (e.event === 'prompt' && evTime(e) >= from) marks.push({ row: 'user', at: evTime(e), title: `${hhmm(evTime(e))} 你发了消息` });
     for (const j of jobs) {
       const r = roleForJob(j);

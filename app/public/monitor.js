@@ -34,7 +34,7 @@ const roleRef = (ref) => (ref?.id ? roleById(ref.id) || ref : null);
 const evRole = (e) => roleRef(e.role) || roleForJob(S.jobs.find((j) => j.id === e.job) || { kind: e.kind, mode: e.mode });
 const TASK_ST = { todo: '待开始', doing: '进行中', review: '待验收', done: '已完成', blocked: '卡住了' };
 const KIND_TEXT = { 'codex:write': '写代码', 'codex:review': '审查', 'codex:read': '调研', 'gemini:plan': '出方案', 'gemini:copy': '看文案', 'gemini:ask': '咨询' };
-const jobKindText = (j) => (j.mode === 'review' && j.round ? `第 ${j.round} 轮审查` : KIND_TEXT[`${j.kind}:${j.mode}`] || '干活');
+const jobKindText = (j) => (j.mode === 'review' && j.round ? `第 ${j.round} 轮审查` : KIND_TEXT[`${j.kind}:${j.mode}`] || '处理任务');
 const byText = (by) => (by === 'user' ? '你' : by === 'zk' || by === 'claude' || !by ? '主控' : whoLabel(by));
 
 // 一条动态 → { who: 职位对象 | 'user' | 'main', to?, text, cls }。不想显示的返回 null
@@ -50,6 +50,9 @@ function eventLine(e) {
       return { who: main, text: '开了一个对话' };
     case 'end':
       return { who: main, text: '对话结束了' };
+    case 'resume':
+      // 等你批准之后接着往下做：让「等你批准」那一条有个下文
+      return { who: main, text: '继续工作了' };
     case 'permission':
       return { who: main, text: `等你批准${e.message ? '：' + firstLine(e.message, 60) : ''}`, cls: 'ask' };
     case 'notification':
@@ -82,6 +85,15 @@ function eventLine(e) {
       return { who: main, to: 'user', text: firstLine(e.title || '', 80), cls: 'ask' };
     case 'answered':
       return { who: 'user', text: `处理了：${firstLine(e.title || '', 60)}`, cls: 'good' };
+    case 'watchdog': {
+      // 外派任务的看门狗事件带着那一单的职位；主控对话、进程退出的没有，算在「看门狗」名下
+      const who = roleRef(e.role) || { name: '看门狗' };
+      const why = e.reason ? firstLine(e.reason, 90) : '';
+      if (e.action === 'retry') return { who, text: `自动重来了一次${why ? `（${why}）` : ''}`, cls: 'bad' };
+      if (e.action === 'report') return { who, text: `报告给你了${why ? '：' + why : ''}`, cls: 'bad' };
+      if (e.action === 'remind') return { who, text: `提醒你了${why ? '：' + why : ''}`, cls: 'ask' };
+      return null;
+    }
     default:
       return null;
   }
@@ -260,7 +272,7 @@ function processView(t) {
         'li',
         { class: s.cls || '' },
         h('span', { class: 'mk' }),
-        when || s.clock ? h('span', { class: 'when' }, when, s.clock ? h('span', { 'data-since': s.clock, text: `已经 ${dur(s.clock)}` }) : null) : null,
+        when || s.clock ? h('span', { class: 'when' }, when, s.clock ? h('span', { 'data-since': s.clock, text: `已耗时 ${dur(s.clock)}` }) : null) : null,
         h('span', { class: 'what', text: s.what }),
         s.res ? h('span', { class: 'res' + (s.bad ? ' bad' : ''), text: s.res }) : null,
         acts.length ? h('span', { class: 'acts' }, acts) : null,
@@ -321,6 +333,6 @@ function renderMonPanel() {
 
 // 跑着的计时每秒跳一下
 setInterval(() => {
-  document.querySelectorAll('[data-since]').forEach((el) => (el.textContent = `已经 ${dur(el.dataset.since)}`));
+  document.querySelectorAll('[data-since]').forEach((el) => (el.textContent = `已耗时 ${dur(el.dataset.since)}`));
   document.querySelectorAll('[data-clock]').forEach((el) => (el.textContent = dur(el.dataset.clock)));
 }, 1000);

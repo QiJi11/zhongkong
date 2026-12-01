@@ -20,13 +20,13 @@
     ['dispatch,return', '派出和提交结果'],
     ['adopt,discard', '采纳和放弃'],
     ['task', '任务图'],
-    ['ask,answered,permission', '等你处理的'],
+    ['ask,answered,permission', '待你处理的'],
     ['start,prompt,stop,idle,end', '主控对话'],
     ['watchdog', '看门狗'],
   ];
   const SEARCH_HINT = {
-    calls: '搜任务、工单号、报错、技能、文件名',
-    skills: '搜技能、依据、工单号',
+    calls: '搜任务、编号、报错、技能、文件名',
+    skills: '搜技能、依据、编号',
     events: '搜事件',
   };
   // 问题代号 → [说法, 红 bad / 黄 warn]
@@ -98,7 +98,7 @@
     if (m < 60) return `${m} 分 ${s % 60} 秒`;
     return `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
   }
-  const durText = (c) => (c.ended ? msText(c.durationMs) : `已经 ${msText(Date.now() - c.started)}`);
+  const durText = (c) => (c.ended ? msText(c.durationMs) : `已耗时 ${msText(Date.now() - c.started)}`);
   const tok = (n) => (n == null ? '没记录' : n >= 10000 ? (n / 10000).toFixed(n >= 1000000 ? 0 : 1) + ' 万' : n.toLocaleString('zh-CN'));
   const pctOf = (x) => (x && x.window ? Math.round((x.used / x.window) * 100) : null);
   const ctxColor = (p) => (p >= 90 ? 'var(--q-hot)' : p >= 80 ? 'var(--q-warn)' : 'var(--q-ok)');
@@ -254,7 +254,7 @@
       return h(
         'div',
         { class: 'hs-empty' },
-        h('div', { class: 'warn', text: `读不到${what}：${d.err}` }),
+        h('div', { class: 'warn', text: `${what}读取失败：${d.err}` }),
         h('button', { class: 'btn small', type: 'button', text: '再试一次', onclick: () => load(view) }),
       );
     return null;
@@ -800,12 +800,12 @@
       warns.length ? h('div', { class: 'hd-warns' }, warns.map((w) => h('div', { class: 'warn', text: w }))) : null,
       kv([
         ['模型', modelV],
-        ['思考强度', c.effort || '没指定'],
+        ['思考强度', c.effort ? effortText(c.effort) : '没指定'],
         ['命令', s.command ? h('div', { class: 'hd-code', text: s.command }) : '没记录'],
         ['目录', s.cwd ? shortPath(s.cwd) : '没记录', 'mono'],
         ['工作树', tree],
         ['沙箱', s.sandbox || '没记录'],
-        ['分到的技能', skillList(s.assignedSkills, '老工单，没记当时的分配')],
+        ['分到的技能', skillList(s.assignedSkills, '较早的外派任务，没记下当时的分配')],
         ['点名的技能', skillList(s.askedSkills, '没有')],
         ['用到的技能', skillUses(c.skills)],
       ]),
@@ -832,7 +832,7 @@
       h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeDrawer }),
     );
     let bodyKids;
-    if (dr.err) bodyKids = [h('div', { class: 'warn', text: `读不到这一条的详情：${dr.err}` }), h('div', {}, h('button', { class: 'btn small', type: 'button', text: '再试一次', onclick: fetchDrawer }))];
+    if (dr.err) bodyKids = [h('div', { class: 'warn', text: `这一条的详情读取失败：${dr.err}` }), h('div', {}, h('button', { class: 'btn small', type: 'button', text: '再试一次', onclick: fetchDrawer }))];
     else if (!dr.d) bodyKids = [h('div', { class: 'hd-none', text: '读取中…' })];
     else {
       const d = dr.d;
