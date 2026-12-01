@@ -82,6 +82,9 @@
 .route .stop.doing span { color: var(--st-doing); font-weight: 600; }
 .route .cap { position: absolute; top: 40px; transform: translateX(-50%); font-size: 11.5px; color: var(--st-doing); white-space: nowrap; background: var(--accent-soft); padding: 1px 8px; border-radius: 999px; }
 .route .cap.bad { color: var(--st-blocked); background: color-mix(in srgb, var(--st-blocked) 12%, transparent); }
+.route .cap.row2 { top: 64px; }
+.route .rail:has(.cap.row2) { height: 84px; }
+.route .cap { max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
 .route .ends { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--ink3); }
 .route-empty { font-size: 12.5px; color: var(--ink3); padding: 4px 2px; }
 

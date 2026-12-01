@@ -44,15 +44,34 @@
         h('span', { text: t.id }),
       ),
     );
-    const caps = order
+    // 正在做、卡住的任务在线下面标一句。挨得近的合成一个标签（「t7、t21 主控在做」），合完还挤就错开成两行
+    const live = order
       .map((t, i) => ({ t, i }))
       .filter(({ t }) => t.status === 'doing' || t.status === 'blocked')
-      .slice(0, 4)
       .map(({ t, i }) => {
         const job = taskJobs(t).find((j) => j.status === 'running');
-        const who = job ? roleForJob(job)?.name : isMainHat(t.who) ? '主控' : whoLabel(t.who);
-        return h('span', { class: 'cap' + (t.status === 'blocked' ? ' bad' : ''), style: { left: pos(i) + '%' }, text: `${t.id} ${t.status === 'blocked' ? '卡住了' : who + '在做'}` });
+        const who = t.status === 'blocked' ? '' : job ? roleForJob(job)?.name || '' : isMainHat(t.who) ? '主控' : whoLabel(t.who);
+        return { id: t.id, pos: pos(i), what: t.status === 'blocked' ? '卡住了' : `${who}在做`, bad: t.status === 'blocked' };
       });
+    const groups = [];
+    for (const c of live) {
+      const g = groups[groups.length - 1];
+      if (g && c.pos - g.items[g.items.length - 1].pos < 14) g.items.push(c);
+      else groups.push({ items: [c] });
+    }
+    const ends = [-100, -100]; // 两行各自排到哪了
+    const caps = groups.map((g) => {
+      // 同一句话的合在一起说：「t7、t21 主控在做 · t10 小时工在做」
+      const byWhat = new Map();
+      for (const c of g.items) byWhat.set(c.what, [...(byWhat.get(c.what) || []), c.id]);
+      const text = [...byWhat].map(([what, ids]) => `${ids.join('、')} ${what}`).join(' · ');
+      const center = Math.min(88, Math.max(12, g.items.reduce((a, c) => a + c.pos, 0) / g.items.length));
+      const half = Math.min(40, text.length * 0.9); // 估算标签占的宽度（百分比的一半）
+      let row = ends.findIndex((end) => center - half >= end);
+      if (row < 0) row = ends[0] <= ends[1] ? 0 : 1;
+      ends[row] = center + half;
+      return h('span', { class: 'cap' + (g.items.some((c) => c.bad) ? ' bad' : '') + (row ? ' row2' : ''), style: { left: center + '%' }, text, title: text });
+    });
     return h(
       'div',
       { class: 'route' },
