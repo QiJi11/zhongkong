@@ -1,0 +1,183 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { api, fixture, lines, until } from './fixture.mjs';
+
+const sage = { id: 'sage', name: '大贤者', engine: 'claude', mode: 'consult', model: 'claude-fable-5-2', desc: '负责架构方向' };
+const init = { type: 'system', subtype: 'init', session_id: 'session-sage', model: 'actual-model' };
+const answer = { type: 'result', result: '最终建议', is_error: false, usage: { input_tokens: 20, cache_creation_input_tokens: 7,
+  cache_read_input_tokens: 13, output_tokens: 11, output_tokens_details: { thinking_tokens: 3 } } };
+
+async function setup(t, { role, watchdog } = {}) {
+  const f = await fixture(t);
+  const { C, home, zk, project } = f;
+  C.saveRoles([...C.loadRoles(), { ...sage, ...role }]);
+  const fake = path.join(home, 'fake-claude');
+  const capture = path.join(home, 'invocation.json');
+  const stream = path.join(home, 'responses.json');
+  fs.writeFileSync(fake, [
+    '#!/usr/bin/env node',
+    "const fs = require('node:fs');",
+    'const args = process.argv.slice(2);',
+    'fs.writeFileSync(' + JSON.stringify(capture) + ', JSON.stringify({ args, cwd: process.cwd(), background: process.env.ZK_BACKGROUND }));',
+    'const { rows, pause } = JSON.parse(fs.readFileSync(' + JSON.stringify(stream) + '));',
+    "const waiting = pause && !args.includes('--resume');",
+    "for (const row of rows) { if (waiting && row.type === 'result') break; console.log(JSON.stringify(row)); }",
+    'if (waiting) setTimeout(() => {}, 15000);',
+  ].join('\n'), { mode: 0o755 });
+  f.config({ claude: { command: fake, model: 'config-model', contextWindow: 1000 }, watchdog });
+  const respond = (rows, pause = false) => C.writeJSON(stream, { rows, pause });
+  respond([init, answer]);
+  const dispatch = (text, ...flags) => zk(['role', sage.name, project, text, ...flags]).match(/工单号：(cc-[\w-]+)/)[1];
+  async function finished(id) {
+    assert.ok(await until(() => C.getJob(id)?.status !== 'running'), '未结束：' + id);
+    return C.getJob(id);
+  }
+  return { ...f, dispatch, finished, respond, invocation: () => C.readJSON(capture) };
+}
+
+test('Claude 顾问用职位模型和只读工具，任务图、结果、事件和历史用量都能对上', async (t) => {
+  const f = await setup(t, { role: { effort: 'high' } });
+  const { C, H, zk, project, dispatch, finished, respond, invocation } = f;
+  respond([init, { type: 'assistant', message: { usage: { input_tokens: 80 }, content: [
+    { type: 'tool_use', id: 'r1', name: 'Read', input: { file_path: '架构.md' } },
+    { type: 'tool_use', id: 'g1', name: 'Glob', input: { pattern: '*.md' } },
+  ] } }, { type: 'user', message: { content: [
+    { type: 'tool_result', tool_use_id: 'r1', is_error: true, content: [{ type: 'text', text: '文件不存在' }] },
+    { type: 'tool_result', tool_use_id: 'g1', content: '成功输出' },
+  ] } }, { type: 'assistant', message: { usage: { input_tokens: 4, cache_creation_input_tokens: 5, cache_read_input_tokens: 6, output_tokens: 30 },
+    content: [{ type: 'text', text: '助手草稿' }] } }, answer]);
+  C.addTask('甲', { title: '决定架构' });
+  const id = dispatch('问题', '--task', 't1');
+  const job = await finished(id);
+  const { args, cwd, background } = invocation();
+  assert.deepEqual([background, cwd, args[0]], ['1', fs.realpathSync(project), '-p']);
+  assert.deepEqual(args.slice(2), ['--output-format', 'stream-json', '--verbose', '--model', sage.model, '--strict-mcp-config',
+    '--add-dir', C.ROOT, '--tools', 'Read,Glob,Grep', '--allowedTools', 'Read', 'Glob', 'Grep',
+    '--disallowedTools', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', '--effort', 'high']);
+  assert.ok(args[1].startsWith(C.readText(path.join(C.RULES, 'CLAUDE-BG.md')) + '\n\n---\n# 你在团队里的职位：大贤者'));
+  assert.ok(args[1].endsWith('# 本次：顾问（只读）\n当前目录：' + project + '\n\n问题'));
+  assert.deepEqual([job.kind, job.mode, job.role.id, job.taskId, job.status, job.sessionId, job.warnings],
+    ['claude', 'consult', 'sage', 't1', 'done', init.session_id, []]);
+  const task = C.loadTasks('甲').tasks[0];
+  assert.deepEqual([task.who, task.status, task.jobs], ['sage', 'review', [id]]);
+  const events = H.historyEvents();
+  assert.deepEqual(events.filter((e) => e.event === 'task').map((e) => e.status), ['todo', 'doing', 'review']);
+  assert.deepEqual(events.filter((e) => e.job === id).map((e) => [e.event, e.kind, e.mode]),
+    [['dispatch', 'claude', 'consult'], ['return', 'claude', 'consult']]);
+  assert.equal(C.readText(C.jobResult(id)), '最终建议\n');
+  const printed = zk(['wait', id]);
+  assert.ok(printed.includes('追加：zk claude resume ' + id) && printed.endsWith('----- 回复 -----\n最终建议\n'));
+  assert.ok(zk(['status']).includes(id + '  Claude 顾问'));
+  const request = await api(f);
+  assert.equal((await request('/api/jobs/' + id)).body.result, '最终建议\n');
+  const call = H.callsPage(new URLSearchParams('engine=claude')).items.find((c) => c.id === id);
+  assert.deepEqual([call.engine, call.actualModel, call.toolCount, call.errorCount, call.firstError], ['claude', init.model, 2, 1, '文件不存在']);
+  assert.deepEqual(call.usage, { input: 27, cached: 13, output: 11, thinking: 3 });
+  assert.deepEqual(call.context, { used: 15, window: 1000 });
+  assert.deepEqual(H.historyDetail('job', id).steps.map((s) => [s.tool, s.ok]), [['Read', false], ['Glob', true]]);
+  assert.deepEqual(H.callsPage(new URLSearchParams('engine=codex')).items, []);
+  const transcript = lines({ type: 'user', timestamp: 1, message: { content: '问顾问' } },
+    { type: 'assistant', timestamp: 2, message: { content: [{ type: 'tool_use', id: 'dispatch', name: 'Bash', input: {} }] } },
+    { type: 'user', timestamp: 3, message: { content: [{ type: 'tool_result', tool_use_id: 'dispatch', content: '已派出：大贤者\n工单号：' + id }] } });
+  assert.deepEqual(H.parseClaude(transcript)[0].dispatched, [id]);
+});
+
+test('Claude 首单和追加要求都带技能，续接沿用会话号、指回原单，支持模型和思考档位覆盖', async (t) => {
+  const f = await setup(t, { role: { skills: ['own'], effort: 'medium' } });
+  const { C, zk, dispatch, finished, invocation, respond } = f;
+  for (const skill of ['own', 'asked']) {
+    fs.mkdirSync(path.join(C.SKILLS, skill), { recursive: true });
+    fs.writeFileSync(path.join(C.SKILLS, skill, 'SKILL.md'), '---\nname: ' + skill + '\n---\n');
+  }
+  respond([{ ...answer, session_id: 'session-result' }]);
+  const id = dispatch('原问题', '--model', '指定模型', '--effort', 'high', '--skill', 'asked');
+  const original = await finished(id);
+  assert.deepEqual([original.model, original.effort, original.sessionId], ['指定模型', 'high', 'session-result']);
+  assert.ok(invocation().args[1].includes(path.join(C.SKILLS, 'asked', 'SKILL.md')));
+  const child = zk(['claude', 'resume', id, '追加']).match(/工单号：(cc-[\w-]+)/)[1];
+  assert.notEqual(id, child);
+  const job = await finished(child);
+  assert.deepEqual([job.status, job.parent, job.sessionId, job.assignedSkills, job.askedSkills], ['done', id, 'session-result', ['own'], ['asked']]);
+  const { args } = invocation();
+  assert.equal(args[args.indexOf('--model') + 1], '指定模型');
+  assert.deepEqual(args.slice(-4), ['--effort', 'high', '--resume', 'session-result']);
+  assert.ok(args[1].startsWith('追加\n\n（规矩同前：只读，不改任何文件；交回格式同前。）\n\n# 技能\n'));
+  assert.ok(args[1].includes(path.join(C.SKILLS, 'own', 'SKILL.md')) && args[1].includes(path.join(C.SKILLS, 'asked', 'SKILL.md')));
+  const request = await api(f);
+  const supplement = await request('/api/jobs/' + child + '/resume', 'POST', { text: '从页面补充' });
+  assert.equal(supplement.code, 200);
+  const next = await finished(supplement.body.out.match(/工单号：(cc-[\w-]+)/)[1]);
+  assert.deepEqual([next.parent, next.resumeSession, next.status], [child, 'session-result', 'done']);
+  const brief = zk(['hook', 'start'], '{"session_id":"main"}');
+  assert.match(brief, /项目经理/);
+  assert.doesNotMatch(brief, /大贤者|own\/SKILL\.md/);
+});
+
+test('Claude 未填模型时取配置，缺 result 时取最后的助手正文，报错或空回复都记失败', async (t) => {
+  const { C, dispatch, finished, invocation, respond } = await setup(t, { role: { model: '' } });
+  const assistant = (content) => ({ type: 'assistant', message: { id: 'm1', content, usage: { input_tokens: 5, output_tokens: 3, thinking_tokens: 1 } } });
+  respond([init, assistant([{ type: 'text', text: '初稿' }]), assistant([{ type: 'thinking', thinking: '思考' }, { type: 'text', text: '最终正文' }])]);
+  const fallback = await finished(dispatch('就用正文'));
+  assert.deepEqual([fallback.status, fallback.model, C.readText(C.jobResult(fallback.id))], ['done', 'config-model', '最终正文\n']);
+  assert.deepEqual(fallback.usage, { input: 5, cached: null, output: 3, thinking: 1 });
+  assert.ok(!invocation().args.includes('--effort'));
+  for (const [rows, warning] of [[[init, { ...answer, result: '额度不足', is_error: true }], /额度不足/],
+    [[init, assistant([{ type: 'thinking', thinking: '思考' }])], /没有.*回复/]]) {
+    respond(rows);
+    const job = await finished(dispatch('失败'));
+    assert.deepEqual([job.status, job.exitCode], ['failed', 0]);
+    assert.match(job.warnings.join('\n'), warning);
+  }
+});
+
+test('后台钩子无输出、无事件和对话状态，self 职位仍只打印原提示', async (t) => {
+  const { C, zk, project, home } = await setup(t);
+  assert.deepEqual(C.ENGINES.claude.modes, ['self', 'consult']);
+  assert.equal(C.MODE_LABEL.consult, '后台顾问（只读）');
+  assert.equal(C.roleReadOnly(C.findRole(sage.name)), true);
+  const editor = C.findRole('主编');
+  assert.equal(C.roleReadOnly(editor), false);
+  assert.equal(zk(['role', '主编', project, '看稿']), '「主编」是 Claude Code 上的职位，就是你自己。直接以主编的身份做：' + editor.desc + '\n');
+  assert.deepEqual(C.readJobs(), []);
+  const envFile = path.join(home, 'hook-env');
+  for (const event of ['start', 'prompt', 'permission', 'stop', 'end']) {
+    const out = execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', event], { cwd: project,
+      env: { ZK_BACKGROUND: '1', CLAUDE_ENV_FILE: envFile }, input: '{"session_id":"background"}', encoding: 'utf8' });
+    assert.equal(out, '');
+  }
+  assert.equal(fs.existsSync(C.EVENTS), false);
+  assert.equal(C.readSessionStates(), null);
+  assert.equal(fs.existsSync(envFile), false);
+});
+
+test('Claude 外派任务开会暂停、散会原会话恢复，进度监控自动续接也生成 cc 单号', async (t) => {
+  const { C, H, home, zk, dispatch, finished, respond } = await setup(t, { watchdog: { jobSilentMin: 0.03 } });
+  const { stopJob, resumeMeetingJob } = await import(pathToFileURL(path.join(home, 'lib/zk.mjs')));
+  respond([init, { type: 'assistant', message: { usage: { input_tokens: 17 }, content: [] } }], true);
+  const id = dispatch('会中暂停');
+  assert.ok(await until(() => H.historyContexts().items.some((c) => c.id === id && c.used === 17)));
+  assert.equal(stopJob(id, 'mt-test'), true);
+  assert.equal((await finished(id)).status, 'stopped');
+  respond([init, answer]);
+  const resumed = await resumeMeetingJob(id, 'mt-test');
+  assert.equal(resumed.how, 'resumed');
+  const job = await finished(resumed.job.id);
+  assert.match(job.id, /^cc-/);
+  assert.deepEqual([job.parent, job.resumeSession, job.status], [id, init.session_id, 'done']);
+  respond([init, answer], true);
+  const stopped = dispatch('手动停掉');
+  assert.ok(await until(() => C.getJob(stopped).sessionId));
+  zk(['stop', stopped]);
+  assert.equal((await finished(stopped)).status, 'stopped');
+  assert.ok(!C.getJob(stopped).retriedBy);
+  const silent = dispatch('等自动重来');
+  const out = zk(['wait', silent]);
+  const retry = C.getJob(C.getJob(silent).retriedBy);
+  assert.match(retry.id, /^cc-/);
+  assert.deepEqual([retry.parent, retry.autoRetry, retry.resumeSession, retry.status], [silent, true, init.session_id, 'done']);
+  assert.ok(out.includes(retry.id) && out.endsWith('----- 回复 -----\n最终建议\n'));
+});

@@ -61,6 +61,7 @@
 
 编辑 `_zhongkong/config.json`：
 - 主控的模型在 Claude 桌面软件里选。
+- Claude 后台顾问用职位上填的模型，留空时用 `claude.model`。
 - `codex.write`：写代码的模型和思考档位（默认 `gpt-6.2-astra`，档位 `xhigh`）
 - `codex.review`：审查的模型和思考档位（默认 `gpt-6.2-sol`，档位 `xhigh`；敏感改动 Claude 会临时调到 `ultra`）
 - `gemini.model`：顾问模型，用于文案评审和咨询（默认 `gemini-4-neon-high`）
@@ -81,15 +82,16 @@
 - `General/CLAUDE.md`：主控规则，对 General 里所有项目生效。分工、什么时候找你、派活和审查的流程都在这里。
 - 每个项目自己的 `CLAUDE.md`：只写这个项目的特殊情况。
 - `_zhongkong/rules/CODEX.md`、`GEMINI.md`：给另外两家的规则，派活时自动带上。
+- `_zhongkong/rules/CLAUDE-BG.md`：派给后台 Claude 顾问的只读规则。
 
-三份共有的意思改了要一起改。直接跟 Claude 说「把规则改成……」也行。
+几份规则里共有的意思改了要一起改。直接跟 Claude 说「把规则改成……」也行。
 
 ## 命令（Claude 用的，你一般不用记）
 
 | 命令 | 作用 |
 | --- | --- |
 | `zk role list` | 看职位表 |
-| `zk role <职位名> <目录> "任务" [--task t3] [--skill 技能]` | 派给某个职位（你在对话里 @ 它时 Claude 用这个；`--skill` 是你点名这一单要用的技能） |
+| `zk role <职位名> <目录> "任务" [--task t3] [--skill 技能] [--model 模型] [--effort 思考档位]` | 派给某个职位（你在对话里 @ 它时 Claude 用这个；`--skill` 是你点名这一单要用的技能） |
 | `zk new <项目名> [--type code\|content]` | 新建项目 |
 | `zk task list` / `zk task add` / `zk task set` / `zk task done` | 看、改任务图 |
 | `agy-ask plan <目录> "原话和背景"` | 请 Gemini 独立出方案 |
@@ -97,7 +99,7 @@
 | `agy-ask ask <目录> "问题"` | 请 Gemini 给第二意见 |
 | `codex-worker write <目录> -` | 派 Codex 写代码（派活单从标准输入读） |
 | `codex-worker review <目录> --round 1` | 派 Codex 审查当前改动 |
-| `codex-worker resume <工单号> "追加"` / `agy-ask resume ...` | 接着同一个会话追加 |
+| `zk claude resume <单号> "追加"` / `codex-worker resume ...` / `agy-ask resume ...` | 接着同一个会话追加 |
 | `zk wait <工单号>` | 等结果 |
 | `zk adopt <工单号> "提交说明"` / `zk discard <工单号>` | 采纳 / 放弃 Codex 的改动 |
 | `zk status` / `zk stop <工单号>` | 看工单 / 停掉 |

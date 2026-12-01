@@ -14,7 +14,7 @@ export async function fixture(t) {
   const root = fs.mkdtempSync(path.join(repo, '.history-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, '_zk');
-  for (const f of ['lib/core.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/meeting.mjs','rules/MEETING.md','templates/CLAUDE.md']) {
+  for (const f of ['lib/core.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/meeting.mjs','rules/MEETING.md','rules/CLAUDE-BG.md','templates/CLAUDE.md']) {
     fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });
     fs.copyFileSync(path.join(repo, f), path.join(home, f));
   }
@@ -28,7 +28,7 @@ export async function fixture(t) {
   config({});
   // 外面（比如在 Claude 对话里跑测试）带进来的这几个变量会让钩子认错项目、写到真实对话的环境文件里
   const env = { ...process.env, HOME: root };
-  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_MEETING']) delete env[k];
+  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
   const zk = (args, input) => execFileSync(process.execPath, [cli,...args], { cwd:project, env, input, encoding:'utf8' });
   return { root, home, C, H, project, config, zk };
 }
