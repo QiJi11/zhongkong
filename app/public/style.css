@@ -133,6 +133,9 @@ html.is-app .drag-strip { height: 40px; -webkit-app-region: drag; }
   flex-direction: column;
   min-height: 0;
   padding: 0 8px 8px;
+  /* 玻璃效果让侧栏自成一层；不抬高的话「待处理」弹出框会被中间的卡片盖住 */
+  position: relative;
+  z-index: 20;
 }
 .side-actions { display: flex; flex-direction: column; gap: 1px; padding-bottom: 8px; }
 .side-item {
@@ -241,6 +244,8 @@ button.side-label { width: 100%; border: 0; background: none; text-align: left; 
   padding: 8px;
   border-radius: 14px;
 }
+/* 侧栏本身已经是玻璃，里面再套玻璃模糊不起作用，后面的字会透上来，所以用实底 */
+.popover.glass { background: var(--card); }
 .inbox-item { padding: 10px; border-radius: 10px; }
 .inbox-item + .inbox-item { border-top: 1px solid var(--line); }
 .inbox-item .meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink3); }
