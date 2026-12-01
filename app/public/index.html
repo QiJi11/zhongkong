@@ -135,11 +135,7 @@
     <form method="dialog" id="newProjectForm" class="dlg">
       <h3>新项目</h3>
       <label class="field"><span>项目名</span><input name="name" required maxlength="60" placeholder="比如：vibecoding 视频" autocomplete="off" /></label>
-      <fieldset class="types">
-        <label class="type-opt"><input type="radio" name="type" value="code" checked /><span><b>代码项目</b><small>出方案、设计、派后端大师写、审查官把关、合并</small></span></label>
-        <label class="type-opt"><input type="radio" name="type" value="content" /><span><b>内容项目</b><small>视频、文章：主编出方案，文案高手审稿，核查员核对</small></span></label>
-      </fieldset>
-      <label class="field"><span>一句话说明（可以不填）</span><input name="desc" maxlength="200" placeholder="这个项目要做成什么" autocomplete="off" /></label>
+      <label class="field"><span>想做什么（写给主控，可以不填，之后在对话里说也行）</span><textarea name="idea" maxlength="4000" placeholder="想做成什么样、给谁用、有没有想好的做法。主控会照这个规划每一步。"></textarea></label>
       <p class="form-error" id="newProjectError"></p>
       <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary">建好并打开</button></div>
     </form>

@@ -77,6 +77,7 @@
       ...doingMine.slice(0, 3).map((t) => h('button', { class: 'ttl', type: 'button', onclick: () => openProcess(t.id) }, h('span', { class: 'id', text: t.id }), t.title)),
       act ? h('div', { class: 'act' }, h('span', { class: 'spin' }), h('span', { text: act })) : null,
       p.state === 'needs' && p.message ? h('div', { class: 'meta', text: firstLine(p.message, 120) }) : null,
+      p.state === 'off' ? h('div', { class: 'meta', text: '在 Claude 桌面软件里新建对话、选这个项目的文件夹，主控就会接上。' }) : null,
       mine.length
         ? h(
             'ul',

@@ -531,9 +531,10 @@ $('newProjectForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
   try {
-    const p = await api('/api/projects', { method: 'POST', body: { name: f.name.value.trim(), type: f.type.value, desc: f.desc.value.trim() } });
+    const p = await api('/api/projects', { method: 'POST', body: { name: f.name.value.trim(), idea: f.idea.value.trim() } });
     $('newProjectDlg').close();
     if (p.warnings?.length) toast(p.warnings.join('；'), true);
+    else toast(`已建好「${p.name}」`);
     selectProject(p.name);
   } catch (err) {
     $('newProjectError').textContent = err.message;
@@ -593,7 +594,7 @@ function renderHead() {
   $('projTitle').title = p.desc || p.dir;
   const st = $('projState');
   st.hidden = false;
-  fill(st, h('span', { class: `dot ${p.state}` }), `${p.type === 'content' ? '内容' : '代码'} · ${PROJECT_STATE[p.state] || p.state}`);
+  fill(st, h('span', { class: `dot ${p.state}` }), `${p.type ? (p.type === 'content' ? '内容' : '代码') + ' · ' : ''}${PROJECT_STATE[p.state] || p.state}`);
   const acts = [];
   const more = h('button', { class: 'icon-btn', type: 'button', title: '更多', 'aria-label': '项目操作' }, icon('more'));
   more.addEventListener('click', (e) => {

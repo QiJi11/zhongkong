@@ -643,7 +643,7 @@ async function handleApi(req, res, url) {
 
   if (parts[1] === 'projects') {
     if (method === 'POST' && parts.length === 2) {
-      const p = C.createProject(body.name, body.type, body.desc || '');
+      const p = C.createProject(body.name, null, body.idea || '');
       return send(res, 200, p);
     }
     const p = findProject(parts[2]);
@@ -736,10 +736,6 @@ async function handleApi(req, res, url) {
       const patch = {};
       for (const k of ['title', 'who', 'status', 'note', 'after']) if (body[k] !== undefined) patch[k] = body[k];
       return send(res, 200, C.updateTask(p.name, parts[4], patch, 'user'));
-    }
-    if (method === 'POST' && action === 'tasks-template') {
-      C.applyTemplate(p.name, p.type, 'user');
-      return send(res, 200, { ok: true });
     }
     if (method === 'POST' && action === 'open') {
       spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [p.dir], { stdio: 'ignore', detached: true }).unref();
