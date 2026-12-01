@@ -89,7 +89,7 @@
 
   // ---------- 职位 | 技能库 ----------
   const SUB = {
-    roles: '每个职位背后是一个模型和工具。在对话里输入 @职位名 就能点名派活。',
+    roles: '为不同工作安排合适的 AI 模型和权限。在 Claude 对话中输入 @职位名，即可指定由它处理。',
     skills: '分给职位的技能，它遇到合适的时候会自己用；没分的，只有你明确要求时才会用。',
   };
   function showTab(t) {
@@ -346,7 +346,7 @@
     });
 
     const name = h('input', { value: r.name, maxlength: '12', placeholder: '比如：测试员', required: true });
-    const desc = h('textarea', { placeholder: '这个职位负责什么、怎么交活。派活时会告诉它。' });
+    const desc = h('textarea', { placeholder: '这个职位负责什么、做完交回什么。主控给它外派任务时会一并告诉它。' });
     desc.value = r.desc || '';
     const engine = h('select', {}, Object.entries(ENGINE_NAME).map(([k, v]) => h('option', { value: k, text: v })));
     engine.value = r.engine;
@@ -358,7 +358,7 @@
     const effortRow = h('label', { class: 'field' }, h('span', { text: '思考强度' }), effort);
     const mainBox = h('input', { type: 'checkbox' });
     mainBox.checked = !!r.main;
-    const mainRow = h('label', { class: 'field', style: { flexDirection: 'row', alignItems: 'center', gap: '8px' } }, mainBox, h('span', { text: '设为主控（项目里跟你对话、派活的就是它）' }));
+    const mainRow = h('label', { class: 'field', style: { flexDirection: 'row', alignItems: 'center', gap: '8px' } }, mainBox, h('span', { text: '设为主控（在 Claude 里跟你对话、给大家分配任务的就是它）' }));
     const note = h('p', { class: 'dlg-text', style: { fontSize: '12px', color: 'var(--ink3)' } });
     const syncEngine = () => {
       r.engine = engine.value;
@@ -372,7 +372,7 @@
       mainRow.hidden = r.engine !== 'claude';
       note.textContent =
         r.engine === 'claude'
-          ? '由 Claude 直接切换成这个身份处理，不用另外派活。主控用的模型在 Claude 桌面软件里选，这里的模型设置不影响它。'
+          ? '由 Claude 直接切换成这个身份处理，不用另外外派。主控用的模型在 Claude 桌面软件里选，这里的模型设置不影响它。'
           : r.engine === 'codex'
             ? '派给它时，中控用 Codex 在后台跑。只有「写代码」会改文件，而且是在独立的副本里改，采纳了才合并。'
             : '派给它时，中控在后台用 Gemini 跑，只读：按规矩不改文件，万一改了会在「待处理」里提醒你。';
@@ -447,7 +447,7 @@
       }
     };
     const del = async () => {
-      if (r.main) return (err.textContent = '主控不能删。先把别的 Claude Code 职位设为主控。');
+      if (r.main) return (err.textContent = '主控不能删。先把别的 Claude 职位设为主控。');
       if (!(await confirmDlg(`删除职位「${r.name}」？`, '任务图里分给它的任务会留着，但显示成未知职位，记得改派。', '删除', true))) return;
       try {
         await api('/api/roles', { method: 'POST', body: { roles: S.roles.filter((x) => x.id !== r.id).map(clean) } });
