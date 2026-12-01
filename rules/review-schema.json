@@ -1,0 +1,38 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": { "type": "string", "description": "一两句话的结论" },
+    "must_fix": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "string" },
+          "problem": { "type": "string" },
+          "why": { "type": "string" },
+          "fix": { "type": "string" }
+        },
+        "required": ["file", "line", "problem", "why", "fix"],
+        "additionalProperties": false
+      }
+    },
+    "suggestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "string" },
+          "problem": { "type": "string" },
+          "why": { "type": "string" },
+          "fix": { "type": "string" }
+        },
+        "required": ["file", "line", "problem", "why", "fix"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["summary", "must_fix", "suggestions"],
+  "additionalProperties": false
+}

@@ -1,0 +1,4 @@
+#!/bin/sh
+# 派活给 Codex：write（写代码，Astra）/ review（审查，Sol）/ resume（追加）
+DIR=$(cd "$(dirname "$0")" && pwd)
+exec node "$DIR/../lib/zk.mjs" codex "$@"

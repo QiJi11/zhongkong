@@ -1,0 +1,4 @@
+#!/bin/sh
+# 请 Gemini（Antigravity CLI）出主意：plan（独立方案）/ copy（文案和交互）/ ask（咨询）/ resume
+DIR=$(cd "$(dirname "$0")" && pwd)
+exec node "$DIR/../lib/zk.mjs" gemini "$@"

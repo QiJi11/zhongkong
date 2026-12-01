@@ -1,0 +1,4 @@
+#!/bin/sh
+# 中控命令：工单、待处理、新建项目
+DIR=$(cd "$(dirname "$0")" && pwd)
+exec node "$DIR/../lib/zk.mjs" "$@"

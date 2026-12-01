@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="zk-token" content="__ZK_TOKEN__" />
+  <meta name="color-scheme" content="light dark" />
+  <title>中控</title>
+  <link rel="icon" href="/icon.svg" />
+  <link rel="stylesheet" href="/vendor/xterm.css" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- 左边：玻璃侧栏 -->
+    <nav class="side glass" aria-label="导航">
+      <div class="drag-strip"></div>
+      <div class="side-actions">
+        <button class="side-item" id="newProjectBtn" type="button"><svg class="i"><use href="#i-plus" /></svg><span>新项目</span></button>
+        <button class="side-item" id="searchBtn" type="button"><svg class="i"><use href="#i-search" /></svg><span>搜索</span></button>
+        <label class="side-search" id="searchBox" hidden>
+          <svg class="i"><use href="#i-search" /></svg>
+          <input id="searchInput" type="search" placeholder="搜项目" autocomplete="off" />
+        </label>
+        <button class="side-item" id="rolesBtn" type="button"><svg class="i"><use href="#i-badge" /></svg><span>职位</span></button>
+        <div class="inbox-wrap">
+          <button class="side-item" id="inboxBtn" type="button" aria-haspopup="true"><svg class="i"><use href="#i-bell" /></svg><span>待处理</span><span class="count" id="inboxCount" hidden>0</span></button>
+          <div class="popover glass" id="inboxPanel" hidden></div>
+        </div>
+      </div>
+
+      <div class="side-scroll">
+        <div class="side-label">项目</div>
+        <ul class="project-list" id="projectList"></ul>
+        <button class="side-label fold" id="archiveFold" type="button" aria-expanded="false"><svg class="i"><use href="#i-chev" /></svg>归档 <span id="archiveCount"></span></button>
+        <ul class="project-list archived" id="archiveList" hidden></ul>
+      </div>
+
+      <div class="side-foot">
+        <button class="side-item" id="settingsBtn" type="button"><svg class="i"><use href="#i-gear" /></svg><span>设置</span></button>
+      </div>
+    </nav>
+
+    <!-- 中间：白色主卡片 -->
+    <main class="main">
+      <section class="card" id="projectView">
+        <header class="card-head">
+          <div class="head-title">
+            <h1 id="projTitle"></h1>
+            <span class="pill" id="projState"></span>
+          </div>
+          <div class="seg" role="tablist" id="tabs">
+            <button role="tab" type="button" data-view="chat" class="on">对话</button>
+            <button role="tab" type="button" data-view="flow">任务图</button>
+            <button role="tab" type="button" data-view="term">终端</button>
+          </div>
+          <div class="head-acts" id="headActs"></div>
+        </header>
+
+        <div class="view" id="view-chat">
+          <div class="chat-scroll" id="chatScroll">
+            <div class="chat-col" id="chatCol"></div>
+          </div>
+          <div class="chat-dock" id="chatDock"></div>
+        </div>
+
+        <div class="view" id="view-flow" hidden>
+          <div class="flow-bar" id="flowBar"></div>
+          <div class="flow-canvas" id="flowCanvas" tabindex="0" aria-label="任务图。拖空白处移动，按住 Command 滚动缩放，把任务拖到另一行就换人。">
+            <div class="flow-lanes" id="flowLanes"></div>
+            <div class="flow-world" id="flowWorld">
+              <svg class="flow-edges" id="flowEdges"></svg>
+              <div class="flow-nodes" id="flowNodes"></div>
+            </div>
+          </div>
+          <aside class="flow-panel glass" id="flowPanel" hidden></aside>
+          <div class="flow-empty" id="flowEmpty" hidden></div>
+        </div>
+
+        <div class="view view-term" id="view-term" hidden>
+          <div id="term"></div>
+          <div class="term-note" id="termNote" hidden></div>
+        </div>
+
+        <div class="card-empty" id="projectEmpty" hidden></div>
+      </section>
+
+      <section class="card roles-page" id="rolesView" hidden>
+        <header class="card-head">
+          <div class="head-title"><h1>职位</h1><span class="sub">每个职位背后是一个模型和工具。在对话里输入 @职位名 就能点名派活。</span></div>
+          <div class="head-acts"><button class="btn primary" id="newRoleBtn" type="button">新建职位</button></div>
+        </header>
+        <div class="roles-scroll"><div class="badge-grid" id="badgeGrid"></div></div>
+      </section>
+    </main>
+
+    <!-- 右边：团队面板 -->
+    <aside class="hud glass" id="hud" aria-label="团队">
+      <div class="drag-strip"></div>
+      <div class="hud-scroll" id="hudScroll">
+        <section class="hud-sec">
+          <div class="hud-title">额度</div>
+          <div class="engines" id="engines"></div>
+        </section>
+        <section class="hud-sec">
+          <div class="hud-title"><span>成员</span><span class="hud-note" id="teamNote"></span></div>
+          <ul class="team" id="team"></ul>
+        </section>
+        <section class="hud-sec">
+          <div class="hud-title"><span>最近派出的活</span>
+            <div class="seg tiny" id="scopeSeg"><button type="button" data-scope="project" class="on">本项目</button><button type="button" data-scope="all">全部</button></div>
+          </div>
+          <ul class="jobs" id="jobList"></ul>
+        </section>
+        <section class="hud-sec" id="envSec">
+          <div class="hud-title">环境</div>
+          <dl class="env" id="env"></dl>
+        </section>
+        <section class="hud-sec" id="ctxSec">
+          <div class="hud-title"><span>上下文</span><button class="link" id="compactBtn" type="button" hidden>压缩</button></div>
+          <div id="ctx"></div>
+        </section>
+      </div>
+      <div class="job-sheet" id="jobDetail" hidden></div>
+    </aside>
+  </div>
+
+  <div id="planes" aria-hidden="true"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="menu glass" id="ctxMenu" hidden></div>
+
+  <dialog id="newProjectDlg" class="glass-dlg">
+    <form method="dialog" id="newProjectForm" class="dlg">
+      <h3>新项目</h3>
+      <label class="field"><span>项目名</span><input name="name" required maxlength="60" placeholder="比如：vibecoding 视频" autocomplete="off" /></label>
+      <fieldset class="types">
+        <label class="type-opt"><input type="radio" name="type" value="code" checked /><span><b>代码项目</b><small>出方案、设计、派后端大师写、审查官把关、合并</small></span></label>
+        <label class="type-opt"><input type="radio" name="type" value="content" /><span><b>内容项目</b><small>视频、文章：主编出方案，文案高手审稿，核查员核对</small></span></label>
+      </fieldset>
+      <label class="field"><span>一句话说明（可以不填）</span><input name="desc" maxlength="200" placeholder="这个项目要做成什么" autocomplete="off" /></label>
+      <p class="form-error" id="newProjectError"></p>
+      <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary">建好并打开</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="confirmDlg" class="glass-dlg">
+    <form method="dialog" class="dlg">
+      <h3 id="confirmTitle"></h3>
+      <p id="confirmText" class="dlg-text"></p>
+      <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary" id="confirmOk" value="yes">确定</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="roleDlg" class="glass-dlg wide">
+    <form method="dialog" class="dlg role-form" id="roleForm"></form>
+  </dialog>
+
+  <dialog id="settingsDlg" class="glass-dlg">
+    <div class="dlg" id="settingsBody"></div>
+  </dialog>
+
+  <dialog id="diffDlg" class="glass-dlg wide">
+    <div class="dlg">
+      <div class="dlg-title"><h3 id="diffTitle">改动</h3><button type="button" class="btn small" data-close>关闭</button></div>
+      <pre id="diffBody" class="diff"></pre>
+    </div>
+  </dialog>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 20 20"><circle cx="8.8" cy="8.8" r="5.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12.8 12.8 16.5 16.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-badge" viewBox="0 0 20 20"><rect x="4" y="5.5" width="12" height="11" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3.2h4v3.6H8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="10" cy="10.4" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M7.2 14.3c.6-1.2 1.6-1.8 2.8-1.8s2.2.6 2.8 1.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 20 20"><path d="M5.3 13.6V9.2a4.7 4.7 0 0 1 9.4 0v4.4l1.3 1.6H4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8.3 16.8a1.9 1.9 0 0 0 3.4 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.8v2M10 15.2v2M2.8 10h2M15.2 10h2M4.9 4.9l1.4 1.4M13.7 13.7l1.4 1.4M4.9 15.1l1.4-1.4M13.7 6.3l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 20 20"><path d="m7.5 5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-more" viewBox="0 0 20 20"><circle cx="5" cy="10" r="1.4" fill="currentColor"/><circle cx="10" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/></symbol>
+    <symbol id="i-send" viewBox="0 0 20 20"><path d="M10 15.5V5M5.5 9.5 10 5l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 20 20"><rect x="6" y="6" width="8" height="8" rx="1.6" fill="currentColor"/></symbol>
+    <symbol id="i-at" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.9" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12.9 10v1.3a2 2 0 0 0 4 0V10a6.9 6.9 0 1 0-2.7 5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-term" viewBox="0 0 20 20"><path d="m5 7 3 3-3 3M10 13.5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-file" viewBox="0 0 20 20"><path d="M6 3.5h5.5L15 7v9.5H6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M11.3 3.6V7.2H15" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 20 20"><path d="M4.5 15.5h3l7.8-7.8-3-3-7.8 7.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3.8 10h12.4M10 3.7c-2.3 2.5-2.3 10.1 0 12.6M10 3.7c2.3 2.5 2.3 10.1 0 12.6" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-list" viewBox="0 0 20 20"><path d="M7.5 6h8M7.5 10h8M7.5 14h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="10" r="1" fill="currentColor"/><circle cx="4.5" cy="14" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-plane" viewBox="0 0 24 24"><path d="M2.5 11.2 21 3.5l-4.6 17-5.2-6.3z" fill="currentColor" opacity=".95"/><path d="M11.2 14.2 21 3.5 8.6 12.6z" fill="#fff" opacity=".55"/><path d="m11.2 14.2-1.4 5.2 3.2-3" fill="currentColor" opacity=".75"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 20 20"><path d="M10 3.2 15.5 5.3v4.4c0 3.4-2.3 5.9-5.5 7.1-3.2-1.2-5.5-3.7-5.5-7.1V5.3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 20 20"><path d="M3.5 6.2a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8H15a1.5 1.5 0 0 1 1.5 1.5v6.8a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 20 20"><circle cx="6" cy="5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="6" cy="15" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="14" cy="7" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 6.8v6.4M14 8.8c0 3-8 2.2-8 4.4" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 20 20"><rect x="5.5" y="5.5" width="9" height="9" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3v2.5M12 3v2.5M8 14.5V17M12 14.5V17M3 8h2.5M3 12h2.5M14.5 8H17M14.5 12H17" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  </svg>
+
+  <script src="/vendor/marked.umd.js"></script>
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/app.js"></script>
+  <script src="/chat.js"></script>
+  <script src="/flow.js"></script>
+  <script src="/roles.js"></script>
+  <script src="/term.js"></script>
+</body>
+</html>

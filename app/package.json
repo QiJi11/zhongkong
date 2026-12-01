@@ -1,0 +1,13 @@
+{
+  "name": "zhongkong",
+  "private": true,
+  "type": "module",
+  "description": "中控：管 Claude、Gemini、Codex 的本地网页",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0"
+  }
+}

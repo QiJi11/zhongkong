@@ -1,0 +1,12 @@
+{
+  "_说明": "头像库。图片都是去掉背景的透明图。engine 表示这张是哪家工具上职位的默认头像。face 是圆形头像的 [缩放%, 横向%, 纵向%]，card 是职位卡竖图的同样三项。原图在「原图」文件夹里。",
+  "ai-claude.webp": { "name": "Claude", "engine": "claude", "face": [292, 45, 3], "card": [150, 50, 3] },
+  "ai-chatgpt.webp": { "name": "ChatGPT", "engine": "codex", "face": [310, 50, 5], "card": [150, 50, 4] },
+  "ai-gemini.webp": { "name": "Gemini", "engine": "gemini", "face": [310, 48, 8], "card": [150, 50, 7] },
+  "ai-deepseek.webp": { "name": "DeepSeek", "face": [310, 46, 9], "card": [150, 50, 7] },
+  "ai-kimi.webp": { "name": "Kimi", "face": [239, 45, 5], "card": [150, 50, 4] },
+  "ai-qwen.webp": { "name": "千问", "face": [310, 47, 9], "card": [150, 50, 7] },
+  "ai-grok.webp": { "name": "Grok", "face": [329, 54, 13], "card": [150, 50, 11] },
+  "ai-minimax.webp": { "name": "MiniMax", "face": [292, 39, 8], "card": [150, 50, 6] },
+  "ai-claude-2.webp": { "name": "Claude（抱娃娃）", "face": [260, 57, 33], "card": ["cover", 56, 0] }
+}

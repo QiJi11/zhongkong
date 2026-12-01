@@ -1,0 +1,32 @@
+{
+  "name": "zhongkong",
+  "productName": "中控",
+  "version": "0.2.0",
+  "description": "管 Claude、Codex、Antigravity 一起干活的中控",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --mac --dir"
+  },
+  "devDependencies": {
+    "electron": ">=36.0.0",
+    "electron-builder": ">=25.0.0"
+  },
+  "optionalDependencies": {
+    "electron-liquid-glass": ">=1.0.0"
+  },
+  "build": {
+    "appId": "local.zhongkong.app",
+    "productName": "中控",
+    "files": ["main.js", "zk-home.json", "package.json"],
+    "directories": { "output": "dist" },
+    "mac": {
+      "target": "dir",
+      "category": "public.app-category.developer-tools",
+      "icon": "icon.png",
+      "identity": null,
+      "darkModeSupport": true
+    }
+  }
+}

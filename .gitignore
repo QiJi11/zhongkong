@@ -1,0 +1,7 @@
+# 运行数据和装出来的东西不进版本记录
+state/
+node_modules/
+mac/dist/
+mac/zk-home.json
+.zk-worktrees/
+.DS_Store
