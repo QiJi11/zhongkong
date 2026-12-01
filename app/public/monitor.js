@@ -34,7 +34,7 @@ const roleRef = (ref) => (ref?.id ? roleById(ref.id) || ref : null);
 const jobById = (id) => (id ? S.jobs.find((j) => j.id === id) : null) || null;
 const evRole = (e) => roleRef(e.role) || roleForJob(jobById(e.job) || { kind: e.kind, mode: e.mode });
 const TASK_ST = { todo: '待开始', doing: '进行中', review: '待验收', done: '已完成', blocked: '已卡住' };
-const KIND_TEXT = { 'codex:write': '写代码', 'codex:review': '审查', 'codex:read': '调研', 'gemini:plan': '出方案', 'gemini:copy': '看文案', 'gemini:ask': '咨询' };
+const KIND_TEXT = { 'claude:consult': '出建议', 'codex:write': '写代码', 'codex:review': '审查', 'codex:read': '调研', 'gemini:plan': '出方案', 'gemini:copy': '看文案', 'gemini:ask': '咨询' };
 const jobKindText = (j) => (j.mode === 'review' && j.round ? `第 ${j.round} 轮审查` : KIND_TEXT[`${j.kind}:${j.mode}`] || '处理任务');
 const byText = (by) => (by === 'user' ? '你' : by === 'zk' || by === 'claude' || !by ? '主控' : whoLabel(by));
 
@@ -142,7 +142,8 @@ function taskJobs(t) {
   const ids = new Set(t.jobs || []);
   return S.jobs.filter((j) => j.project === T.project && (j.taskId === t.id || ids.has(j.id))).sort((a, b) => String(a.started).localeCompare(String(b.started)));
 }
-const isClaudeWho = (who) => who !== 'user' && roleForWho(who)?.engine === 'claude';
+// 主控兼任的 Claude 职位（工作方式是「主控处理」）；后台顾问（比如大贤者）是派出去跑的，不算
+const isClaudeWho = (who) => who !== 'user' && roleForWho(who)?.engine === 'claude' && roleForWho(who)?.mode !== 'consult';
 // 小时工、秘书也跑在 Claude 上，但不是主控本人：他们手上的活单独算
 const HELPER_ROLES = new Set(['temp', 'secretary']);
 const isHelperWho = (who) => HELPER_ROLES.has(roleForWho(who)?.id);

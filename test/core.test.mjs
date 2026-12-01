@@ -138,3 +138,17 @@ test('技能扫描不顺着库里的符号链接找，同一个真实文件夹�
   assert.deepEqual(lib.missing, []);
   assert.throws(() => C.trashSkill(path.join('合集甲', 'skills', 'x')), /技能库里没有这个技能/);
 });
+
+test('职位表按给的顺序存，分组名去掉首尾空格、最多 12 个字，空分组不存；默认职位里有大贤者和首席财务官', async (t) => {
+  const { C } = await fixture(t);
+  const roles = C.loadRoles();
+  assert.ok(roles.some((r) => r.id === 'sage' && r.engine === 'claude' && r.mode === 'consult' && r.model === 'claude-fable-5-2'));
+  assert.ok(roles.some((r) => r.id === 'cfo' && r.engine === 'codex' && r.mode === 'read' && r.model === 'gpt-6.2-astra'));
+  const moved = [roles[2], { ...roles[0], group: '  主力  ' }, { ...roles[1], group: '这是一个特别特别长的分组名字' }, ...roles.slice(3).map((r) => ({ ...r, group: ' ' }))];
+  const saved = C.saveRoles(moved);
+  assert.deepEqual(saved.map((r) => r.id), moved.map((r) => r.id));
+  assert.equal(saved[1].group, '主力');
+  assert.equal(saved[2].group, '这是一个特别特别长的分组');
+  assert.ok(saved.slice(3).every((r) => !('group' in r)));
+  assert.deepEqual(C.loadRoles().map((r) => r.id), moved.map((r) => r.id));
+});

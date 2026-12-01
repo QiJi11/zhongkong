@@ -2,11 +2,11 @@
 // 职位页：工牌样式的职位卡，点开可以改名字、职责、模型、头像，也能新建。
 (() => {
   const MODELS = {
-    claude: ['claude-opus-5-5', 'claude-sonnet-5-5'],
+    claude: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2'],
     codex: ['gpt-6.2-astra', 'gpt-6.2-sol'],
     gemini: ['gemini-4-neon-high', 'gemini-4-neon-xhigh'],
   };
-  const MODE_LABEL = { self: '由主控直接处理', write: '写代码（在隔离副本中修改，确认后合并）', review: '审查（只读）', read: '调研、核查（只读）', plan: '独立出方案（只读）', copy: '文案和交互（只读）', ask: '咨询（只读）' };
+  const MODE_LABEL = { self: '由主控直接处理', consult: '后台顾问（只读，单独跑）', write: '写代码（在隔离副本中修改，确认后合并）', review: '审查（只读）', read: '调研、核查（只读）', plan: '独立出方案（只读）', copy: '文案和交互（只读）', ask: '咨询（只读）' };
   // Claude 职位平时由主控切换身份来做，模型在 Claude 桌面软件里选；只有被单独请进紧急会议时才按职位上的模型跑。
   // 在会议里由固定席位代表（模型按会议设置）或不参会的职位，职位上的模型用不到（名单在 app.js）
   const MEETING_FIXED = { has: (id) => MEETING_COVERED.has(id) || MEETING_NO_JOIN.has(id) };
@@ -357,8 +357,18 @@
     const model = h('input', { list: 'modelList', value: r.model || '' });
     const modelList = h('datalist', { id: 'modelList' });
     const modelHint = h('span', { text: '在 Claude 桌面软件中切换', style: { display: 'block', padding: '7px 0', fontSize: '13px', fontWeight: '400', color: 'var(--ink2)' } });
-    const effort = h('select', {}, ['medium', 'high', 'xhigh', 'ultra'].map((e) => h('option', { value: e, text: { medium: '中', high: '高', xhigh: '很高', ultra: '最高' }[e] })));
-    effort.value = r.effort || 'xhigh';
+    // 思考强度：Codex 是 中/高/很高/最高；后台跑的 Claude 是 低/中/高/很高/最高
+    const EFFORTS = { codex: ['medium', 'high', 'xhigh', 'ultra'], claude: ['low', 'medium', 'high', 'xhigh', 'max'] };
+    const EFFORT_TEXT = { low: '低', medium: '中', high: '高', xhigh: '很高', ultra: '最高', max: '最高' };
+    const effort = h('select');
+    const hasEffort = () => r.engine === 'codex' || (r.engine === 'claude' && r.mode === 'consult');
+    const syncEffort = () => {
+      const list = EFFORTS[r.engine] || [];
+      const keep = list.includes(effort.value) ? effort.value : list.includes(r.effort) ? r.effort : r.engine === 'claude' ? 'high' : 'xhigh';
+      fill(effort, list.map((e) => h('option', { value: e, text: EFFORT_TEXT[e] })));
+      effort.value = keep;
+      effortRow.hidden = !hasEffort();
+    };
     const effortRow = h('label', { class: 'field' }, h('span', { text: '思考强度' }), effort);
     const mainBox = h('input', { type: 'checkbox' });
     mainBox.checked = !!r.main;
@@ -366,11 +376,14 @@
     const note = h('p', { class: 'dlg-text', style: { fontSize: '12px', color: 'var(--ink3)' } });
     // 用不到职位上模型的 Claude 职位：模型那一项只显示在哪里切换，不能编辑
     const syncModel = () => {
-      const fixed = r.engine === 'claude' && (mainBox.checked || MEETING_FIXED.has(r.id));
+      const consult = r.engine === 'claude' && r.mode === 'consult';
+      const fixed = r.engine === 'claude' && !consult && (mainBox.checked || MEETING_FIXED.has(r.id));
       model.hidden = fixed;
       modelHint.hidden = !fixed;
-      note.textContent =
-        r.engine === 'claude'
+      mainRow.hidden = r.engine !== 'claude' || consult;
+      note.textContent = consult
+        ? '派给它时，中控在后台单独用 Claude 跑这里选的模型，只读：只看文件，不改文件。'
+        : r.engine === 'claude'
           ? fixed
             ? '由 Claude 直接切换为此身份处理，无需外派。'
             : '由 Claude 直接切换为此身份处理，无需外派，平时用的是 Claude 桌面软件里选的模型；这里的模型只在它被请进紧急会议时使用。'
@@ -379,6 +392,7 @@
             : '派给它时，中控在后台用 Gemini 跑，只读：按规矩不改文件，万一改了会在「待处理」里提醒你。';
     };
     mainBox.addEventListener('change', syncModel);
+    const startEngine = r.engine;
     const syncEngine = () => {
       r.engine = engine.value;
       const modes = S.engines?.[r.engine]?.modes || ['self'];
@@ -386,14 +400,19 @@
       if (!modes.includes(r.mode)) r.mode = modes[0];
       mode.value = r.mode;
       fill(modelList, (MODELS[r.engine] || []).map((m) => h('option', { value: m })));
-      if (!MODELS[r.engine]?.includes(model.value)) model.value = MODELS[r.engine]?.[0] || '';
-      effortRow.hidden = r.engine !== 'codex';
-      mainRow.hidden = r.engine !== 'claude';
+      // 换了工具才换成那个工具的第一个模型；打开时职位上填的（哪怕不在列表里）照样保留
+      if (r.engine !== startEngine && !MODELS[r.engine]?.includes(model.value)) model.value = MODELS[r.engine]?.[0] || '';
+      syncEffort();
       syncModel();
       paint();
     };
     engine.addEventListener('change', syncEngine);
-    mode.addEventListener('change', () => (r.mode = mode.value));
+    mode.addEventListener('change', () => {
+      r.mode = mode.value;
+      if (r.mode === 'consult') mainBox.checked = false;
+      syncEffort();
+      syncModel();
+    });
     const colorBox = h('div', { class: 'colors' });
     const drawColors = () =>
       fill(
@@ -436,9 +455,9 @@
       r.desc = desc.value.trim();
       r.model = model.value.trim();
       r.mode = mode.value;
-      if (r.engine === 'codex') r.effort = effort.value;
+      if (hasEffort()) r.effort = effort.value;
       else delete r.effort;
-      if (r.engine === 'claude' && mainBox.checked) r.main = true;
+      if (r.engine === 'claude' && r.mode === 'self' && mainBox.checked) r.main = true;
       else delete r.main;
       const skills = skillBoxes.map((l) => l.querySelector('input')).filter((c) => c.checked).map((c) => c.value);
       if (skills.length) r.skills = skills;

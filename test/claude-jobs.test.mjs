@@ -14,7 +14,8 @@ const answer = { type: 'result', result: '最终建议', is_error: false, usage:
 async function setup(t, { role, watchdog } = {}) {
   const f = await fixture(t);
   const { C, home, zk, project } = f;
-  C.saveRoles([...C.loadRoles(), { ...sage, ...role }]);
+  // 默认职位表里已经有大贤者：换成测试用的这一份
+  C.saveRoles([...C.loadRoles().filter((r) => r.id !== sage.id && r.name !== sage.name), { ...sage, ...role }]);
   const fake = path.join(home, 'fake-claude');
   const capture = path.join(home, 'invocation.json');
   const stream = path.join(home, 'responses.json');
