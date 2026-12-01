@@ -238,6 +238,14 @@ function snapshotState() {
         state = 'needs';
         message = 'Claude 在终端里等你选';
       }
+    } else {
+      // 在桌面软件里开的对话：没有中控的终端，只能看钩子报上来的最后一件事；对话结束了就算没在运行
+      const e = lastByProject.get(p.name);
+      if (e && e.event !== 'end') {
+        since = e.t;
+        state = e.event === 'notification' ? (e.waitKind === 'permission' ? 'needs' : 'idle') : STATE_OF_EVENT[e.event] || 'idle';
+        if (state === 'needs') message = e.message || '';
+      }
     }
     return {
       ...p,

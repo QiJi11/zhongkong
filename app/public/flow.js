@@ -400,7 +400,8 @@
           })
         : h('span', { class: 'hud-empty', text: '没有别的任务' }),
     );
-    const job = t.job ? S.jobs.find((j) => j.id === t.job) : null;
+    // 一个任务可能派过好几次活（续接、审查第二轮），都列出来，新的在上
+    const jobs = (t.jobs || []).map((id) => S.jobs.find((j) => j.id === id) || { id }).reverse();
     fill(
       panel,
       h('h3', {}, `任务 ${t.id}`, h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: () => select(null) })),
@@ -409,7 +410,21 @@
       h('div', { class: 'field' }, h('span', { text: '状态' }), stBox),
       h('div', { class: 'field' }, h('span', { text: '要等这些做完' }), deps),
       h('label', { class: 'field' }, h('span', { text: '备注' }), note),
-      t.job ? h('div', { class: 'field' }, h('span', { text: '派出去的活' }), h('button', { class: 'btn small', type: 'button', text: job ? `看${roleForJob(job)?.name || ''}的进展` : `工单 ${t.job}`, onclick: () => openJob(t.job) })) : null,
+      jobs.length
+        ? h(
+            'div',
+            { class: 'field' },
+            h('span', { text: '派出去的活' }),
+            ...jobs.map((job) =>
+              h('button', {
+                class: 'btn small',
+                type: 'button',
+                text: job.kind ? `看${roleForJob(job)?.name || ''}${job.round ? `第 ${job.round} 轮` : ''}的进展` : `工单 ${job.id}`,
+                onclick: () => openJob(job.id),
+              }),
+            ),
+          )
+        : null,
       t.updatedBy ? h('div', { class: 'kv', style: { marginBottom: '10px' } }, `最后由${t.updatedBy === 'user' ? '你' : whoLabel(t.updatedBy)}更新 · ${ago(t.updated)}`) : null,
       h(
         'div',
