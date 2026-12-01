@@ -43,7 +43,7 @@ C.ensureDirs();
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '3';
+export const ZK_VERSION = '4';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 const TMUX = process.env.ZK_TMUX || cfg.tmux || 'tmux';
@@ -136,6 +136,63 @@ function sendToSession(p, text) {
   if (l.status !== 0) throw new Error(l.stderr);
   tmux(['paste-buffer', '-p', '-d', '-b', 'zkin', '-t', p.session]);
   setTimeout(() => tmux(['send-keys', '-t', p.session, 'Enter']), 150);
+}
+
+// ---------- 终端里的选择菜单 ----------
+// Claude Code 有时停在选择菜单上等人选（第一次进文件夹问要不要信任、权限确认、设置报错……），
+// 对话记录里看不到。读出终端画面，认出菜单，交给网页显示成卡片。
+const MENU_LINE = /^\s*([❯›>]\s*)?(\d{1,2})[.)]\s+(.+?)\s*$/;
+const BORDER = /^[\s╭╮╰╯─━┌┐└┘═│┃]+$/;
+function paneLines(p) {
+  if (!sessionAlive(p.session)) return null;
+  const r = tmux(['capture-pane', '-p', '-J', '-t', p.session]);
+  if (r.status !== 0) return null;
+  const lines = r.stdout.split('\n').map((l) => l.replace(/^\s*[│┃]\s?/, '').replace(/\s*[│┃]\s*$/, '').replace(/\s+$/, ''));
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return lines;
+}
+export function findMenu(lines) {
+  if (!lines) return null;
+  const tail = lines.slice(-40);
+  let end = -1;
+  for (let i = tail.length - 1; i >= 0; i--)
+    if (MENU_LINE.test(tail[i])) {
+      end = i;
+      break;
+    }
+  // 菜单得在画面最下面（下面最多还有几行提示）
+  if (end < 0 || tail.slice(end + 1).filter((l) => l.trim()).length > 4) return null;
+  let start = end;
+  while (start > 0 && MENU_LINE.test(tail[start - 1])) start--;
+  const options = tail.slice(start, end + 1).map((l) => {
+    const m = l.match(MENU_LINE);
+    return { n: Number(m[2]), label: m[3], selected: !!m[1] };
+  });
+  // 至少两个选项、编号从 1 连着、有一个是当前选中的，才算菜单（排除 Claude 回复里的普通编号列表）
+  if (options.length < 2 || options.filter((o) => o.selected).length !== 1 || !options.every((o, i) => o.n === i + 1)) return null;
+  const q = [];
+  for (let i = start - 1; i >= 0 && q.length < 14; i--) {
+    const t = tail[i];
+    if (BORDER.test(t) && t.trim()) break;
+    if (!t.trim()) {
+      if (q.length && q[0] !== '') q.unshift('');
+      continue;
+    }
+    q.unshift(t.trim());
+  }
+  while (q[0] === '') q.shift();
+  const footer = tail
+    .slice(end + 1)
+    .map((l) => l.trim())
+    .filter((l) => l && !BORDER.test(l));
+  return { question: q.join('\n'), options, footer: footer.join(' ') };
+}
+// 会话开了，但 Claude 还没真正进入对话（SessionStart 钩子没来）
+function notStartedFor(p) {
+  const evs = C.recentEvents().filter((e) => e.project === p.name);
+  const last = evs[evs.length - 1];
+  if (!last || last.event !== 'start' || last.session) return 0;
+  return Date.now() - last.t;
 }
 
 // ---------- 状态 ----------
@@ -561,12 +618,29 @@ async function handleApi(req, res, url) {
       return send(res, 200, { ok: true });
     }
     if (method === 'GET' && action === 'chat') {
+      // 终端画面：有选择菜单就带上；会话开了却迟迟没进入对话，就带上最后几行让用户看到卡在哪
+      const lines = paneLines(p);
+      const menu = findMenu(lines);
+      const screen = !menu && lines && notStartedFor(p) > 6000 ? lines.filter((l) => l.trim() && !BORDER.test(l)).slice(-12).join('\n') : null;
+      const live = { menu, screen };
       const file = transcriptFor(p, lastTranscripts());
-      if (!file || !fs.existsSync(file)) return send(res, 200, { session: null, entries: [], next: 0 });
+      if (!file || !fs.existsSync(file)) return send(res, 200, { session: null, entries: [], next: 0, ...live });
       const asked = url.searchParams.get('session') || '';
       const reset = asked !== file;
       const from = reset ? 0 : Number(url.searchParams.get('from') || 0);
-      return send(res, 200, { session: file, reset, ...readTranscript(file, from) });
+      return send(res, 200, { session: file, reset, ...readTranscript(file, from), ...live });
+    }
+    // 在终端的选择菜单里选一项：用上下键挪到那一项再回车（不靠数字键，各版本都一样）
+    if (method === 'POST' && action === 'choose') {
+      const menu = findMenu(paneLines(p));
+      if (!menu) return send(res, 409, { error: '终端里已经没有要选的了' });
+      const target = menu.options.findIndex((o) => o.n === Number(body.n));
+      if (target < 0 || (body.label && menu.options[target].label !== body.label)) return send(res, 409, { error: '选项变了，刷新一下再选' });
+      const cur = menu.options.findIndex((o) => o.selected);
+      const key = target > cur ? 'Down' : 'Up';
+      for (let i = 0; i < Math.abs(target - cur); i++) tmux(['send-keys', '-t', p.session, key]);
+      setTimeout(() => tmux(['send-keys', '-t', p.session, 'Enter']), 150);
+      return send(res, 200, { ok: true });
     }
     // 任务图
     if (method === 'GET' && action === 'tasks') {

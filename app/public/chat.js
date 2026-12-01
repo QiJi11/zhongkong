@@ -101,6 +101,8 @@
       c.session = d.session;
       c.pending = keepPending;
     }
+    c.menu = d.menu || null;
+    c.screen = d.screen || null;
     let entries = d.entries || [];
     if (c.count === 0 && (entries.length > MAX_INITIAL || d.truncated)) {
       if (entries.length > MAX_INITIAL) entries = entries.slice(-MAX_INITIAL);
@@ -321,9 +323,38 @@
     const p = currentProject();
     if (!p) return live.replaceChildren();
     const kids = [];
-    c.pending = c.pending.filter((x) => Date.now() - x.t < 180000);
-    for (const pd of c.pending) kids.push(h('div', { class: 'msg user', style: { opacity: '0.55' }, title: 'Claude 手上的事做完就会看到' }, h('div', { class: 'bubble' }, mentionText(pd.text))));
+    c.pending = c.pending.filter((x) => Date.now() - x.t < 600000);
+    for (const pd of c.pending) {
+      const stuck = Date.now() - pd.t > 15000 && p.state !== 'working';
+      kids.push(
+        h(
+          'div',
+          { class: 'msg user pending', title: 'Claude 手上的事做完就会看到' },
+          h('div', { class: 'bubble' }, mentionText(pd.text)),
+          stuck
+            ? h(
+                'div',
+                { class: 'pending-note' },
+                'Claude 还没收到。',
+                h('button', { class: 'link', type: 'button', text: '重新发送', onclick: () => resend(pd) }),
+                h('button', { class: 'link', type: 'button', text: '不发了', onclick: () => ((c.pending = c.pending.filter((x) => x !== pd)), renderLive()) }),
+              )
+            : null,
+        ),
+      );
+    }
     const main = mainRole();
+    if (c.menu) kids.push(menuCard(c.menu, main));
+    else if (c.screen)
+      kids.push(
+        h(
+          'div',
+          { class: 'perm' },
+          h('div', { class: 'ph' }, icon('term'), `${main?.name || 'Claude'}还没进入对话，终端里现在是这样：`),
+          h('pre', { text: c.screen }),
+          h('div', { class: 'acts' }, h('button', { class: 'btn small primary', type: 'button', text: '去终端处理', onclick: () => showView('term') })),
+        ),
+      );
     for (const pm of S.permissions.filter((x) => x.project === p.name)) {
       const sug = (pm.suggestions || []).length > 0;
       kids.push(
@@ -350,6 +381,73 @@
     fill(live, kids);
     for (const v of c.handoffs) updateHandoff(v);
   }
+  // 终端里的选择菜单 → 卡片。常见的几句翻成中文，原文放在下面
+  const MENU_Q = [
+    [/trust the files in this folder/i, '第一次在这个文件夹里打开 Claude，要你确认信任这个文件夹（信任后 Claude 才能读写里面的文件）'],
+    [/do you want to proceed/i, '要继续吗？'],
+    [/do you want to (make this edit|create|write)/i, '要让它改这个文件吗？'],
+    [/settings? (error|invalid)/i, 'Claude 的设置文件有问题'],
+  ];
+  const MENU_OPT = [
+    [/^yes, proceed$/i, '信任，继续'],
+    [/^no, exit$/i, '不信任，退出'],
+    [/^yes$/i, '是'],
+    [/^yes, and don't ask again/i, '是，以后同类不再问'],
+    [/^yes, allow all edits/i, '是，这次对话里的改动都允许'],
+    [/^no(,| \(| and)/i, '不，换个做法'],
+    [/^no$/i, '否'],
+  ];
+  const zh = (table, s) => table.find(([re]) => re.test(s))?.[1] || null;
+  function menuCard(menu, main) {
+    const q = zh(MENU_Q, menu.question);
+    return h(
+      'div',
+      { class: 'perm' },
+      h('div', { class: 'ph' }, icon('term'), `${main?.name || 'Claude'}在终端里等你选`),
+      q ? h('div', { class: 'menu-q', text: q }) : null,
+      h('pre', { text: menu.question || '（看不到问题，去终端看看）' }),
+      h(
+        'div',
+        { class: 'acts' },
+        menu.options.map((o) => {
+          const label = zh(MENU_OPT, o.label);
+          return h('button', {
+            class: 'btn small' + (o.selected ? ' primary' : ''),
+            type: 'button',
+            title: o.label,
+            text: label ? `${label}` : o.label,
+            onclick: async (e) => {
+              e.currentTarget.disabled = true;
+              try {
+                await api(`/api/projects/${enc(currentProject().name)}/choose`, { method: 'POST', body: { n: o.n, label: o.label } });
+                toast(`已选：${label || o.label}`);
+                c.menu = null;
+                renderLive();
+                setTimeout(poll, 800);
+              } catch (err) {
+                toast(err.message, true);
+              }
+            },
+          });
+        }),
+        h('button', { class: 'btn small', type: 'button', text: '去终端处理', onclick: () => showView('term') }),
+      ),
+    );
+  }
+  async function resend(pd) {
+    const p = currentProject();
+    if (!p) return;
+    if (c.menu || c.screen) return toast('Claude 在终端里等你处理，先把上面那张卡片处理掉再发', true);
+    try {
+      await api(`/api/projects/${enc(p.name)}/send`, { method: 'POST', body: { text: pd.text } });
+      pd.t = Date.now();
+      toast('重新发出去了');
+      renderLive();
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
   function welcome(p) {
     const faces = teamFaces();
     return h(
@@ -401,6 +499,8 @@
     const p = currentProject();
     const text = composer.ta.value;
     if (!p || !text.trim()) return;
+    // Claude 停在终端的菜单上时，发过去的字会被菜单吃掉
+    if (c.menu || c.screen) return toast('Claude 在终端里等你处理，先把上面那张卡片处理掉再发', true);
     try {
       await api(`/api/projects/${enc(p.name)}/send`, { method: 'POST', body: { text } });
       c.pending.push({ text, t: Date.now() });
