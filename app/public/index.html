@@ -9,6 +9,7 @@
   <link rel="icon" href="/icon.svg" />
   <link rel="stylesheet" href="/style.css" />
   <link rel="stylesheet" href="/monitor.css" />
+  <link rel="stylesheet" href="/history.css" />
 </head>
 <body>
   <div class="app">
@@ -23,6 +24,7 @@
           <input id="searchInput" type="search" placeholder="搜项目" autocomplete="off" />
         </label>
         <button class="side-item" id="rolesBtn" type="button"><svg class="i"><use href="#i-badge" /></svg><span>职位</span></button>
+        <button class="side-item" id="historyBtn" type="button"><svg class="i"><use href="#i-clock" /></svg><span>历史</span></button>
         <div class="inbox-wrap">
           <button class="side-item" id="inboxBtn" type="button" aria-haspopup="true"><svg class="i"><use href="#i-bell" /></svg><span>待处理</span><span class="count" id="inboxCount" hidden>0</span></button>
           <div class="popover glass" id="inboxPanel" hidden></div>
@@ -93,6 +95,26 @@
           <div class="head-acts"><button class="btn primary" id="newRoleBtn" type="button">新建职位</button><button class="btn primary" id="openSkillsBtn" type="button" hidden>打开技能库文件夹</button></div>
         </header>
         <div class="roles-scroll"><div class="badge-grid" id="badgeGrid"></div><div class="skill-lib" id="skillLib" hidden></div></div>
+      </section>
+
+      <section class="card hist-page" id="historyView" hidden>
+        <header class="card-head">
+          <div class="head-title"><h1>历史</h1></div>
+          <div class="seg" role="tablist" id="histTabs">
+            <button role="tab" type="button" data-hv="calls" class="on" aria-selected="true">调用记录</button>
+            <button role="tab" type="button" data-hv="skills" aria-selected="false">技能记录</button>
+            <button role="tab" type="button" data-hv="events" aria-selected="false">事件</button>
+            <button role="tab" type="button" data-hv="contexts" aria-selected="false">上下文</button>
+          </div>
+          <div class="head-acts"><button class="btn" id="healthBtn" type="button" aria-haspopup="true" aria-expanded="false">系统检查<span class="hdot" id="healthDot" hidden></span></button></div>
+        </header>
+        <div class="hs-filters" id="histFilters"></div>
+        <div class="hs-sum" id="histSum" hidden></div>
+        <div class="hs-main">
+          <div class="hs-body" id="histBody"></div>
+          <aside class="hs-drawer" id="histDrawer" aria-label="详情" hidden></aside>
+        </div>
+        <div class="hs-health" id="healthPanel" hidden></div>
       </section>
     </main>
 
@@ -176,6 +198,7 @@
     <symbol id="i-shield" viewBox="0 0 20 20"><path d="M10 3.2 15.5 5.3v4.4c0 3.4-2.3 5.9-5.5 7.1-3.2-1.2-5.5-3.7-5.5-7.1V5.3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-folder" viewBox="0 0 20 20"><path d="M3.5 6.2a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8H15a1.5 1.5 0 0 1 1.5 1.5v6.8a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-branch" viewBox="0 0 20 20"><circle cx="6" cy="5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="6" cy="15" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="14" cy="7" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 6.8v6.4M14 8.8c0 3-8 2.2-8 4.4" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 6.3V10l2.6 1.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-chip" viewBox="0 0 20 20"><rect x="5.5" y="5.5" width="9" height="9" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3v2.5M12 3v2.5M8 14.5V17M12 14.5V17M3 8h2.5M3 12h2.5M14.5 8H17M14.5 12H17" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
   </svg>
 
@@ -185,5 +208,6 @@
   <script src="/flow.js"></script>
   <script src="/time.js"></script>
   <script src="/roles.js"></script>
+  <script src="/history.js"></script>
 </body>
 </html>

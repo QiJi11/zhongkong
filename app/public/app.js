@@ -9,7 +9,7 @@ if (/Electron/.test(navigator.userAgent)) document.documentElement.classList.add
 let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {} };
 let T = { project: null, type: null, tasks: [] }; // 当前项目的任务图
 let current = localStorage.getItem('zk.project') || null;
-let page = 'project'; // project | roles
+let page = 'project'; // project | roles | history
 // 项目页的三个视图：现在、任务图、时间轴（以前存的「对话」「终端」已经拆掉了，落回「现在」）
 let view = ['now', 'flow', 'time'].includes(localStorage.getItem('zk.view')) ? localStorage.getItem('zk.view') : 'now';
 let scope = 'project';
@@ -247,6 +247,7 @@ function renderSide() {
       }),
     );
   $('rolesBtn').classList.toggle('on', page === 'roles');
+  $('historyBtn').classList.toggle('on', page === 'history');
 
   // 归档
   const ar = S.archived || [];
@@ -374,8 +375,10 @@ function showPage(p) {
   page = p;
   $('projectView').hidden = p !== 'project';
   $('rolesView').hidden = p !== 'roles';
+  $('historyView').hidden = p !== 'history';
   renderSide();
   if (p === 'roles') views.roles?.render();
+  else if (p === 'history') views.history?.enter();
   else showView(view);
 }
 
@@ -668,11 +671,27 @@ function renderEngines() {
     if (l) setBg(el, l.url, l.crop.face);
     return el;
   };
-  const tile = (engine, usage, busy, extra) => {
-    const lines = [];
-    if (usage?.short?.used != null) lines.push(h('div', { class: 'eq', title: usage.short.resetsAt ? `${usage.shortLabel}额度：${until(usage.short.resetsAt)}` : '' }, h('b', { text: Math.round(usage.short.used) + '%' }), ' ' + usage.shortLabel));
-    if (usage?.long?.used != null) lines.push(h('div', { class: 'eq', title: usage.long.resetsAt ? `${usage.longLabel}额度：${until(usage.long.resetsAt)}` : '' }, h('b', { text: Math.round(usage.long.used) + '%' }), ' ' + usage.longLabel));
+  const now = Date.now();
+  // 某个窗口的重置时间已经过了：旧的百分比不再算数，环上也不画
+  const fresh = (w) => (w?.resetsAt && w.resetsAt <= now ? { ...w, used: null, reset: true } : w);
+  const quotaLine = (w, label) => {
+    if (w?.reset) return h('div', { class: 'eq', title: `${label}额度已经过了重置时间，等下次读到新数据再显示用了多少` }, h('b', { text: '已重置' }), ' ' + label);
+    if (w?.used == null) return null;
+    return h('div', { class: 'eq', title: w.resetsAt ? `${label}额度：${until(w.resetsAt)}` : '' }, h('b', { text: Math.round(w.used) + '%' }), ' ' + label);
+  };
+  // 额度数据是半小时以前读到的，写明是几点的
+  const dataTime = (t) => {
+    const d = new Date(t);
+    const hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+    if (d.toDateString() === new Date(now).toDateString()) return hm;
+    if (d.toDateString() === new Date(now - 86400000).toDateString()) return `昨天 ${hm}`;
+    return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+  };
+  const tile = (engine, raw, busy, extra) => {
+    const usage = raw && { ...raw, short: fresh(raw.short), long: fresh(raw.long) };
+    const lines = [quotaLine(usage?.short, usage?.shortLabel), quotaLine(usage?.long, usage?.longLabel)].filter(Boolean);
     if (!lines.length) lines.push(h('div', { class: 'eq', text: extra || '额度读不到' }));
+    else if (usage.updated && now - usage.updated > 30 * 60000) lines.push(h('div', { class: 'eq old', title: '额度是工具上一次回报时记下的，用过以后才会更新', text: `${dataTime(usage.updated)} 的数据` }));
     return h(
       'div',
       { class: 'engine' + (busy ? ' busy' : ''), title: busy ? '正在干活' : '' },
@@ -743,7 +762,13 @@ document.querySelectorAll('#scopeSeg button').forEach((b) =>
 function renderJobs() {
   const p = currentProject();
   const list = S.jobs.filter((j) => scope === 'all' || (p && j.project === p.name)).slice(0, 12);
-  if (!list.length) return fill($('jobList'), h('li', { class: 'hud-empty', text: scope === 'all' ? '还没派出过活。' : '这个项目还没派出过活。' }));
+  // 带着现在的范围（本项目 / 全部）去历史页
+  const toHistory = h(
+    'li',
+    { class: 'jobs-more' },
+    h('button', { class: 'link', type: 'button', text: '看全部历史', onclick: () => views.history?.open({ project: scope === 'project' && p ? p.name : '' }) }),
+  );
+  if (!list.length) return fill($('jobList'), h('li', { class: 'hud-empty', text: scope === 'all' ? '还没派出过活。' : '这个项目还没派出过活。' }), toHistory);
   fill(
     $('jobList'),
     list.map((j) => {
@@ -758,6 +783,7 @@ function renderJobs() {
         h('span', { class: `js ${st.cls}`, text: st.text }),
       );
     }),
+    toHistory,
   );
 }
 
@@ -1033,7 +1059,13 @@ async function renderJobDetail() {
       'div',
       { class: 'sh' },
       avatar(r),
-      h('div', { style: { flex: '1', minWidth: '0' } }, h('h3', { text: r ? `${r.name}的活` : '派出去的活' }), h('small', { text: `${prettyModel(j.model)}${j.effort ? ' · ' + j.effort : ''} · ${running ? '已经 ' + dur(j.started) : '用时 ' + dur(j.started, j.ended)}` })),
+      h(
+        'div',
+        { style: { flex: '1', minWidth: '0' } },
+        h('h3', { text: r ? `${r.name}的活` : '派出去的活' }),
+        h('small', { text: `${prettyModel(j.model)}${j.effort ? ' · ' + j.effort : ''} · ${running ? '已经 ' + dur(j.started) : '用时 ' + dur(j.started, j.ended)}` }),
+        h('button', { class: 'link sh-hist', type: 'button', text: '在历史里看', title: '打开历史页，看这一单的运行现场、每一步和用量', onclick: () => (closeJob(), views.history?.open({ call: { kind: 'job', id } })) }),
+      ),
       h('span', { class: `js ${st.cls}`, text: st.text }),
       h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeJob }),
     ),
