@@ -10,6 +10,7 @@ import * as C from '../lib/core.mjs';
 import { latestMainAction, projectEventStates, projectFeed, projectSessionStates } from '../lib/feed.mjs';
 import { startMeeting, getMeeting, listMeetings, followUp, shutdownMeetings } from '../lib/meeting.mjs';
 import * as history from '../lib/history.mjs';
+import { financeDir, getReport, listReports, quotaSampler, reportScheduler } from '../lib/finance.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -119,9 +120,13 @@ function findProject(name) {
   return C.listProjects().find((p) => p.name === name) || null;
 }
 
-function runZk(args) {
-  const r = spawnSync(process.execPath, [ZK, ...args], { encoding: 'utf8', env: process.env });
+function runZk(args, options = {}) {
+  const r = spawnSync(process.execPath, [ZK, ...args], { encoding: 'utf8', env: process.env, ...options });
   return { ok: r.status === 0, out: ((r.stdout || '') + (r.stderr || '')).trim() };
+}
+
+export function dispatchReport(role, id, prompt) {
+  return runZk(['role', role, financeDir, '-'], { cwd: financeDir, input: prompt, env: { ...process.env, ZK_FINANCE_JOB: id } });
 }
 
 function jobDiff(job) {
@@ -140,7 +145,7 @@ function jobDiff(job) {
 const HOME = process.env.HOME || '';
 
 // ---------- 额度 ----------
-// Claude：状态栏命令写下的官方数据（5 小时、7 天）
+// Claude：状态栏或最近一次活跃时的每小时采样更新这两个窗口
 function claudeUsage() {
   const u = C.readJSON(path.join(C.STATE, 'usage-claude.json'), null);
   if (!u?.rate_limits) return null;
@@ -301,6 +306,16 @@ async function handleApi(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); // ['api', ...]
   const method = req.method;
   const body = method === 'POST' ? await readBody(req) : {};
+
+  if (method === 'GET' && parts[1] === 'reports') {
+    if (parts.length === 2) {
+      const kind = url.searchParams.get('kind');
+      if (!['daily', 'weekly'].includes(kind)) return send(res, 400, { error: '请选择日报或周报' });
+      return send(res, 200, { items: listReports(kind) });
+    }
+    const report = parts.length === 4 && getReport(parts[2], parts[3]);
+    return report ? send(res, 200, report) : send(res, 404, { error: '这一期没有报表' });
+  }
 
   if (parts[1] === 'meetings') {
     if (parts.length === 2) {
@@ -543,9 +558,18 @@ server.on('error', (e) => {
 if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   C.ensureDirs();
   C.writeAllProjectSettings();
-  setInterval(() => {
+  const runReports = reportScheduler(dispatchReport);
+  const sampleQuota = quotaSampler(codexUsage);
+  function financeTick() {
     try {
-      C.listJobs();
+      C.listJobs(); // 先认出后台离线期间中断的外派任务，再结算白花的用量。
+      runReports();
+    } catch (e) { console.error('出报失败', e.message); }
+    sampleQuota().catch((e) => console.error('额度采样失败', e.message));
+  }
+  setInterval(() => {
+    financeTick();
+    try {
       history.runMainWatchdog();
       followUp();
     } catch (e) { console.error('看门狗检查失败', e.message); }
@@ -558,6 +582,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   };
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, shutdown);
   server.listen(PORT, HOST, () => {
+    financeTick();
     console.log(`中控已启动：http://127.0.0.1:${PORT}`);
     console.log('关掉这个窗口会停掉中控网页，但正在进行的 Claude 对话和外派任务不受影响。');
   });
