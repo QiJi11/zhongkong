@@ -210,3 +210,6 @@ button.box2:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, 
 }
 .box2.clickable { cursor: pointer; }
 .box2.clickable:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--st-review) 70%, transparent); }
+/* 从当前进展、时间轴跳到任务图时，那张卡片闪两下 */
+.node.flash { animation: node-flash 1.2s ease-in-out 2; }
+@keyframes node-flash { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 40% { box-shadow: 0 0 0 4px var(--accent), 0 0 18px 4px var(--accent-soft); } }

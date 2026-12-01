@@ -214,7 +214,7 @@
         const node = h(
           'div',
           {
-            class: `node st-${t.status}${t.status === 'done' ? ' done' : ''}${f.sel === t.id ? ' sel' : ''}`,
+            class: `node st-${t.status}${t.status === 'done' ? ' done' : ''}${f.sel === t.id ? ' sel' : ''}${f.flash?.id === t.id && Date.now() < f.flash.until ? ' flash' : ''}`,
             'data-id': t.id,
             tabindex: '0',
             style: { left: ps.x + 'px', top: ps.y + 'px' },
@@ -605,6 +605,15 @@
       f.tx = Math.min(12, (r.width - 330) / 2 - (ps.x + NODE_W / 2) * f.k);
       f.ty = r.height / 2 - (ps.y + ps.h / 2) * f.k;
       applyView();
+      // 从别处跳过来的：卡片闪两下，一眼找到（这段时间里重画也带着）
+      f.flash = { id, until: Date.now() + 2400 };
+      const el = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"]`);
+      if (el) {
+        el.classList.remove('flash');
+        void el.offsetWidth;
+        el.classList.add('flash');
+        setTimeout(() => el.classList.remove('flash'), 2600);
+      }
     },
     selected(id) {
       if (f.visible || f.sel === id) return;
