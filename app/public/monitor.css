@@ -68,7 +68,7 @@
 
 .route { position: relative; padding: 4px 10px 0; }
 .route .rail { position: relative; height: 58px; }
-.route .rail::before { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 3px; border-radius: 2px; background: var(--hover); }
+.route .rail::before { content: ""; position: absolute; left: 0; width: var(--end, 100%); top: 11px; height: 3px; border-radius: 2px; background: var(--hover); }
 .route .rail .fill { position: absolute; left: 0; top: 11px; height: 3px; border-radius: 2px; background: var(--st-done); }
 .route .stop { position: absolute; top: 4px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: none; padding: 0; }
 .route .stop i { width: 17px; height: 17px; border-radius: 50%; background: var(--card); box-shadow: inset 0 0 0 2px var(--line2); }
@@ -87,6 +87,12 @@
 .route .cap { max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
 .route .ends { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--ink3); }
 .route-empty { font-size: 12.5px; color: var(--ink3); padding: 4px 2px; }
+/* 已完成的任务收起成一个，点开再看 */
+.route-fold { display: inline-flex; margin: 0 0 6px -2px; padding: 2px 10px; border: 0; border-radius: 999px; font-size: 12px; color: var(--st-done); background: color-mix(in srgb, var(--st-done) 12%, transparent); cursor: pointer; }
+.route-fold:hover { background: color-mix(in srgb, var(--st-done) 20%, transparent); }
+.route.multi .rail { height: 50px; }
+.route.multi .rail:has(.cap) { height: 62px; }
+.route.multi .rail:has(.cap.row2) { height: 84px; }
 
 .now-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 0.95fr); gap: 12px; align-items: start; }
 .col-h { font-size: 12px; color: var(--ink3); margin: 0 2px 8px; display: flex; justify-content: space-between; align-items: center; }

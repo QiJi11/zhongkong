@@ -32,13 +32,46 @@
     return out;
   }
 
+  // 进度线：一排最多放这么多个，再多就分几行；任务多时已完成的先收起成一个，点开再看
+  const PER_ROW = 18;
+  let showDone = false;
   function route(tasks) {
     if (!tasks.length) return h('div', { class: 'route-empty', text: '任务图还是空的：主控开工后会在这里排任务。' });
     const order = taskOrder(tasks);
-    const pos = (i) => (order.length === 1 ? 50 : (i / (order.length - 1)) * 100);
+    const done = order.filter((t) => t.status === 'done');
+    const fold = order.length > PER_ROW && done.length > 1;
+    const shown = fold && !showDone ? order.filter((t) => t.status !== 'done') : order;
+    const n = Math.max(1, Math.ceil(shown.length / PER_ROW));
+    const per = Math.ceil(shown.length / n); // 几行尽量一样长
+    const rows = [];
+    for (let i = 0; i < shown.length; i += per) rows.push(shown.slice(i, i + per));
+    const toggle = fold
+      ? h('button', {
+          class: 'route-fold',
+          type: 'button',
+          title: done.map((t) => t.id).join('、'),
+          text: showDone ? '收起已完成的任务' : `✓ 已完成 ${done.length} 项 · 点开查看`,
+          onclick: () => {
+            showDone = !showDone;
+            render();
+          },
+        })
+      : null;
+    return h(
+      'div',
+      { class: 'route' + (rows.length > 1 ? ' multi' : '') },
+      toggle,
+      rows.length ? rows.map((row) => rail(row, rows.length > 1 ? per : row.length)) : h('div', { class: 'route-empty', text: '任务都已完成。' }),
+      rows.length === 1 && !fold ? h('div', { class: 'ends' }, h('span', { text: firstLine(order[0].title, 16) }), h('span', { text: firstLine(order[order.length - 1].title, 16) })) : null,
+    );
+  }
+
+  // 一排：slots 是这一排按多少个位置排（分几行时每排一样宽，最后一排短的靠左）
+  function rail(row, slots) {
+    const pos = (i) => (slots === 1 ? 50 : (i / (slots - 1)) * 100);
     let lastDone = -1;
-    order.forEach((t, i) => t.status === 'done' && (lastDone = i));
-    const stops = order.map((t, i) =>
+    row.forEach((t, i) => t.status === 'done' && (lastDone = i));
+    const stops = row.map((t, i) =>
       h(
         'button',
         { class: `stop ${t.status}${MON.sel === t.id ? ' sel' : ''}`, type: 'button', style: { left: pos(i) + '%' }, title: `${t.id} ${t.title} · ${whoLabel(t.who)} · ${TASK_ST[t.status]}`, onclick: () => openProcess(t.id) },
@@ -46,8 +79,8 @@
         h('span', { text: t.id }),
       ),
     );
-    // 正在做、卡住的任务在线下面标一句。挨得近的合成一个标签（「t7、t21 主控在做」），合完还挤就错开成两行
-    const live = order
+    // 正在做、已卡住的任务在线下面标一句。挨得近的合成一个标签（「t7、t21 主控在做」），合完还挤就错开成两行
+    const live = row
       .map((t, i) => ({ t, i }))
       .filter(({ t }) => t.status === 'doing' || t.status === 'blocked')
       .map(({ t, i }) => {
@@ -69,16 +102,17 @@
       const text = [...byWhat].map(([what, ids]) => `${ids.join('、')} ${what}`).join(' · ');
       const center = Math.min(88, Math.max(12, g.items.reduce((a, c) => a + c.pos, 0) / g.items.length));
       const half = Math.min(40, text.length * 0.9); // 估算标签占的宽度（百分比的一半）
-      let row = ends.findIndex((end) => center - half >= end);
-      if (row < 0) row = ends[0] <= ends[1] ? 0 : 1;
-      ends[row] = center + half;
-      return h('span', { class: 'cap' + (g.items.some((c) => c.bad) ? ' bad' : '') + (row ? ' row2' : ''), style: { left: center + '%' }, text, title: text });
+      let r = ends.findIndex((end) => center - half >= end);
+      if (r < 0) r = ends[0] <= ends[1] ? 0 : 1;
+      ends[r] = center + half;
+      return h('span', { class: 'cap' + (g.items.some((c) => c.bad) ? ' bad' : '') + (r ? ' row2' : ''), style: { left: center + '%' }, text, title: text });
     });
     return h(
       'div',
-      { class: 'route' },
-      h('div', { class: 'rail' }, h('span', { class: 'fill', style: { width: (lastDone < 0 ? 0 : pos(lastDone)) + '%' } }), ...stops, ...caps),
-      h('div', { class: 'ends' }, h('span', { text: firstLine(order[0].title, 16) }), h('span', { text: firstLine(order[order.length - 1].title, 16) })),
+      { class: 'rail', style: { '--end': pos(row.length - 1) + '%' } },
+      h('span', { class: 'fill', style: { width: (lastDone < 0 ? 0 : pos(lastDone)) + '%' } }),
+      ...stops,
+      ...caps,
     );
   }
 

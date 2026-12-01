@@ -41,7 +41,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '15';
+export const ZK_VERSION = '16';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -73,7 +73,7 @@ function snapshotState() {
       approvals: s?.approvals || [],
       mainAction: state === 'working' ? mainActionFor(p, s.transcript) : null,
       runningJobs: jobs.filter((j) => j.project === p.name && j.status === 'running').length,
-      context: contexts[p.name] || null,
+      context: s?.transcript ? projectContext(p.name, s, contexts) : null,
     };
   });
   return {
@@ -149,6 +149,13 @@ function claudeUsage() {
 }
 function claudeContexts() {
   return C.readJSON(path.join(C.STATE, 'usage-claude.json'), {})?.contexts || {};
+}
+// 右边栏的上下文：从这个项目当前那个主控对话的记录里算（桌面软件不跑状态栏，状态栏记的数可能是别的对话、很久以前的）。
+// 状态栏记的窗口大小只在会话号对得上时用，否则按配置或模型推，和历史页、上下文提醒同一个算法
+function projectContext(project, s, contexts) {
+  const c = history.latestClaudeContext(s.transcript, history.statusWindow(contexts, project, s.session), cfg.claude.contextWindow);
+  if (!c?.window) return null;
+  return { used: Math.round((1000 * c.used) / c.window) / 10, tokens: c.used, size: c.window };
 }
 
 // Codex：它在本地会话记录里记的额度（token_count 事件里的 rate_limits）
