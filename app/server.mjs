@@ -276,6 +276,7 @@ function snapshotState() {
       };
     }),
     avatarLibrary: lib,
+    ...skillsState(),
     engines: C.ENGINES,
     usage: { claude: claudeUsage(), codex: codexUsage(), gemini: null },
     models: {
@@ -286,6 +287,12 @@ function snapshotState() {
     },
     setupOk: fs.existsSync(path.join(MODULES, '@xterm', 'xterm', 'lib', 'xterm.js')),
   };
+}
+
+// 技能库：页面只要名字、说明和编号，不给本机路径
+function skillsState() {
+  const { skills, missing } = C.skillLibrary();
+  return { skills: skills.map(({ id, name, description }) => ({ id, name, description })), skillsMissing: missing };
 }
 
 function findProject(name) {
@@ -589,6 +596,16 @@ async function handleApi(req, res, url) {
     }
     if (body.focus != null) r.focus = Math.max(0, Math.min(100, Number(body.focus) || 0));
     return send(res, 200, { roles: C.saveRoles(roles) });
+  }
+
+  // 技能库：在访达里打开（没有就先建好）、把一个技能移到废纸篓（职位上的勾选一起去掉）
+  if (parts[1] === 'skills' && method === 'POST') {
+    if (parts[2] === 'open' && !parts[3]) {
+      fs.mkdirSync(C.SKILLS, { recursive: true });
+      spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [C.SKILLS], { stdio: 'ignore', detached: true }).unref();
+      return send(res, 200, { ok: true });
+    }
+    if (parts[2] === 'trash' && body.id) return send(res, 200, C.trashSkill(String(body.id)));
   }
 
   // 归档里的项目：恢复、彻底删除（移到废纸篓）
