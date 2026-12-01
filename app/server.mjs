@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as C from '../lib/core.mjs';
 import { latestMainAction, projectEventStates, projectFeed, projectSessionStates } from '../lib/feed.mjs';
+import { startMeeting, getMeeting, listMeetings, followUp, shutdownMeetings } from '../lib/meeting.mjs';
 import * as history from '../lib/history.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
@@ -40,7 +41,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '11';
+export const ZK_VERSION = '12';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -265,18 +266,18 @@ function send(res, code, body, type = 'application/json; charset=utf-8') {
 }
 
 function readBody(req) {
-  return new Promise((resolve) => {
-    let s = '';
-    req.on('data', (d) => {
-      s += d;
-      if (s.length > 12 * 1024 * 1024) req.destroy();
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('error', reject);
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size <= 12 * 1024 * 1024) chunks.push(chunk);
+      else reject(Object.assign(new Error('请求内容太大'), { status: 413 }));
     });
     req.on('end', () => {
-      try {
-        resolve(s ? JSON.parse(s) : {});
-      } catch {
-        resolve({});
-      }
+      try { resolve(size ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
+      catch { resolve({}); }
     });
   });
 }
@@ -292,6 +293,53 @@ async function handleApi(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); // ['api', ...]
   const method = req.method;
   const body = method === 'POST' ? await readBody(req) : {};
+
+  if (parts[1] === 'meetings') {
+    if (parts.length === 2) {
+      if (method === 'POST') return send(res, 200, startMeeting(body));
+      if (method === 'GET') {
+        const project = url.searchParams.get('project');
+        return send(res, 200, { meetings: listMeetings({ project: project || undefined, status: url.searchParams.get('status') }) });
+      }
+    }
+    const room = getMeeting(parts[2]);
+    const action = parts[3];
+    if (method === 'GET' && parts.length === 3) return send(res, 200, { meta: room.meta, messages: room.messages,
+      summary: room.meta.ended ? C.readText(path.join(room.dir, 'summary.md')) : null, usage: room.usage() });
+    if (method === 'GET' && action === 'files' && parts.length === 5) {
+      const file = room.image(parts[4]);
+      const type = path.extname(file).slice(1);
+      return serveFile(res, file, 'image/' + (type === 'jpg' ? 'jpeg' : type));
+    }
+    if (method === 'GET' && action === 'stream' && parts.length === 4) {
+      const after = Number(url.searchParams.get('after') || req.headers['last-event-id'] || 0);
+      if (!Number.isSafeInteger(after) || after < 0) return send(res, 400, { error: '无效的消息序号' });
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff' });
+      const unsubscribe = room.subscribe(after, (name, data) => {
+        const id = name === 'message' ? 'id: ' + (data.updatedSeq || data.seq) + '\n' : '';
+        res.write(id + 'event: ' + name + '\ndata: ' + JSON.stringify(data) + '\n\n');
+      });
+      const timer = setInterval(() => res.write(': keepalive\n\n'), 20000);
+      res.once('close', () => { clearInterval(timer); unsubscribe(); });
+      return;
+    }
+    if (method === 'POST' && parts.length === 4) {
+      switch (action) {
+        case 'upload': return send(res, 200, room.upload(body.dataUrl));
+        case 'say': case 'again': case 'pm':
+          return send(res, 200, room.startRound(action, body, () => {
+            const short = codexUsage()?.short;
+            return claudeUsage()?.short?.used >= 80 || ((!short?.minutes || short.minutes === 300) && short?.used >= 80);
+          }));
+        case 'skip': room.skip(); return send(res, 200, room.meta);
+        case 'interrupt': room.requireOpen(); await room.interrupt(); return send(res, 200, room.meta);
+        case 'end': return send(res, 200, await room.end());
+        case 'tasks': return send(res, 200, room.accept(body.accept));
+      }
+    }
+    return send(res, 404, { error: '没有这个会议接口' });
+  }
 
   if (method === 'GET' && parts[1] === 'history') {
     const query = url.searchParams;
@@ -459,7 +507,7 @@ export const server = http.createServer(async (req, res) => {
     if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, '不允许', 'text/plain; charset=utf-8');
     return serveFile(res, file);
   } catch (e) {
-    return send(res, 500, { error: e.message || String(e) });
+    return send(res, e.status || 500, { error: e.message || String(e) });
   }
 });
 
@@ -475,8 +523,16 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
     try {
       C.listJobs();
       history.runMainWatchdog();
+      followUp();
     } catch (e) { console.error('看门狗检查失败', e.message); }
   }, 60000).unref();
+  const shutdown = async () => {
+    server.close();
+    server.closeAllConnections();
+    await shutdownMeetings();
+    process.exit(0);
+  };
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, shutdown);
   server.listen(PORT, HOST, () => {
     console.log(`中控已启动：http://127.0.0.1:${PORT}`);
     console.log('关掉这个窗口会停掉中控网页，但正在跑的 Claude 会话和小 AI 工单不受影响。');
