@@ -65,7 +65,7 @@
     const main = mainRole();
     const doingMine = T.tasks.filter((t) => t.status === 'doing' && isMainHat(t.who));
     const act = mainAction(p);
-    const stText = { working: '干活中', needs: '等你批准', idle: '空着', off: '没在对话里', exited: '没在对话里' }[p.state] || p.state;
+    const stText = { working: '干活中', needs: '等你批准', idle: '空着', off: '没在对话里' }[p.state] || p.state;
     const mine = feedItems(
       MON.events.filter((e) => ['dispatch', 'adopt', 'discard', 'ask'].includes(e.event) || (e.event === 'task' && e.by !== 'user' && e.by !== 'zk')),
       5,

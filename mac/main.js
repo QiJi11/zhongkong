@@ -1,7 +1,7 @@
 'use strict';
 // 中控 Mac 软件：一个装着中控网页的窗口。
 // 打开时如果中控后台没在跑，就顺手启动它；退出软件时，只停掉由软件启动的那个后台。
-// Claude 会话（tmux）和派出去的活不受影响。
+// 桌面软件里的 Claude 对话和派出去的活不受影响。
 const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');

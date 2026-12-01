@@ -1,12 +1,12 @@
 'use strict';
 // 中控前端核心：状态、侧栏、团队面板、工单详情、弹窗。不依赖框架。
-// 所有来自文件和模型的文字一律用 textContent 放进页面（markdown 另有转义处理，见 chat.js）。
+// 所有来自文件和模型的文字一律用 textContent 放进页面。
 
 const TOKEN = document.querySelector('meta[name="zk-token"]').content;
 const $ = (id) => document.getElementById(id);
 if (/Electron/.test(navigator.userAgent)) document.documentElement.classList.add('is-app');
 
-let S = { projects: [], jobs: [], inbox: [], permissions: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {}, setupOk: true };
+let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {} };
 let T = { project: null, type: null, tasks: [] }; // 当前项目的任务图
 let current = localStorage.getItem('zk.project') || null;
 let page = 'project'; // project | roles
@@ -21,7 +21,7 @@ let detailTimer = null;
 let searchText = '';
 let firstLoad = true;
 const seenJobs = new Map(); // 工单号 → 状态，用来放纸飞机
-const views = {}; // chat / flow / term 各自注册
+const views = {}; // now / flow / time / roles 各自注册
 const infoCache = new Map();
 
 // ---------- 小工具 ----------
@@ -176,7 +176,7 @@ function whoAvatar(who, cls = '') {
 // ---------- 刷新 ----------
 async function refresh() {
   try {
-    S = await api('/api/state' + (document.hidden ? '?visible=0' : ''));
+    S = await api('/api/state');
   } catch (e) {
     fill($('projTitle'), '连不上中控后台');
     $('projState').textContent = e.message;
@@ -208,7 +208,7 @@ async function loadTasks() {
 }
 
 const currentProject = () => S.projects.find((p) => p.name === current) || null;
-const PROJECT_STATE = { off: '没在运行', idle: '空闲', working: '干活中', needs: '等你处理', exited: 'Claude 已退出' };
+const PROJECT_STATE = { off: '没在运行', idle: '空闲', working: '干活中', needs: '等你处理' };
 
 // ---------- 左侧栏 ----------
 function renderSide() {

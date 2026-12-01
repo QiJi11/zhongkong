@@ -40,10 +40,9 @@ else
 fi
 
 # ---------- 2. 基础工具 ----------
-title "2. 基础工具：Node.js、tmux、Python 3、git"
+title "2. 基础工具：Node.js、git"
 NEED=""
 if command -v node >/dev/null 2>&1; then ok "Node.js $(node --version)"; else NEED="$NEED node"; fi
-if command -v tmux >/dev/null 2>&1; then ok "$(tmux -V)"; else NEED="$NEED tmux"; fi
 if [ -n "$NEED" ]; then
   warn "缺少：$NEED"
   if ask "用 Homebrew 装上：$NEED？"; then
@@ -54,26 +53,14 @@ if [ -n "$NEED" ]; then
     finish 1
   fi
 fi
-if xcode-select -p >/dev/null 2>&1 && python3 -c 'import pty' >/dev/null 2>&1; then
-  ok "$(python3 --version)（$(command -v python3)）"
-else
-  bad "没有可用的 Python 3。运行 xcode-select --install 装上苹果的命令行工具后再运行本脚本。"
-  finish 1
-fi
 if command -v git >/dev/null 2>&1; then ok "$(git --version)"; else bad "没有 git"; finish 1; fi
 if [ -z "$(git config --global user.email)" ]; then
   warn "git 还没设置提交用的名字和邮箱。Claude 提交代码时会用「中控」这个名字代替。"
   log "     想用自己的名字，在终端运行：git config --global user.name \"你的名字\" 和 git config --global user.email \"你的邮箱\""
 fi
 
-# ---------- 3. 中控网页组件 ----------
-title "3. 中控网页组件（终端显示用的 xterm）"
-if (cd app && npm install --no-audit --no-fund --loglevel=error >/dev/null 2>"$ZK/state/npm-error.txt"); then
-  if [ -f app/node_modules/@xterm/xterm/lib/xterm.js ]; then ok "装好了"; else bad "npm 跑完了但没找到 xterm 文件"; fi
-else
-  bad "npm install 失败："
-  log "$(tail -5 "$ZK/state/npm-error.txt")"
-fi
+# ---------- 3. 脚本 ----------
+title "3. 让脚本能双击运行"
 chmod +x bin/* ./*.command ../启动中控.command 2>/dev/null
 xattr -dr com.apple.quarantine "$ZK" "../启动中控.command" 2>/dev/null
 ok "脚本已设为可双击运行"
@@ -153,15 +140,12 @@ fi
 
 # ---------- 7. 记下找到的程序位置 ----------
 title "7. 记录程序位置"
-ZK_CLAUDE="$CLAUDE_BIN" ZK_CODEX="$CODEX_BIN" ZK_AGY="$AGY_BIN" ZK_IGN="$IGNORE_USER_CONFIG" \
-  ZK_TMUX="$(command -v tmux)" ZK_PY="$(command -v python3)" node -e '
+ZK_CLAUDE="$CLAUDE_BIN" ZK_CODEX="$CODEX_BIN" ZK_AGY="$AGY_BIN" ZK_IGN="$IGNORE_USER_CONFIG" node -e '
 const fs = require("fs");
 const e = process.env, d = {};
 if (e.ZK_CLAUDE) d.claude = { command: e.ZK_CLAUDE };
 if (e.ZK_CODEX) d.codex = { command: e.ZK_CODEX, ignoreUserConfig: e.ZK_IGN === "true" };
 if (e.ZK_AGY) d.gemini = { command: e.ZK_AGY };
-if (e.ZK_TMUX) d.tmux = e.ZK_TMUX;
-if (e.ZK_PY) d.python = e.ZK_PY;
 fs.writeFileSync("state/detected.json", JSON.stringify(d, null, 2));
 ' && ok "已写入 state/detected.json"
 
