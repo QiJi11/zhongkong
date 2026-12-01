@@ -1,4 +1,6 @@
 #!/bin/sh
 # 中控命令：工单、待处理、新建项目
 DIR=$(cd "$(dirname "$0")" && pwd)
+# 从桌面软件里跑时 PATH 里可能没有 Homebrew 装的 node
+command -v node >/dev/null 2>&1 || PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 exec node "$DIR/../lib/zk.mjs" "$@"

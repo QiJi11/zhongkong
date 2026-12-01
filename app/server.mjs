@@ -43,7 +43,7 @@ C.ensureDirs();
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '5';
+export const ZK_VERSION = '6';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 const TMUX = process.env.ZK_TMUX || cfg.tmux || 'tmux';
@@ -64,28 +64,13 @@ function liveSessions() {
 }
 const sessionAlive = (name) => tmux(['has-session', '-t', `=${name}`]).status === 0;
 
+// 中控开的对话额外带上：批准请求变成网页里的卡片（网页没开就照常在终端里问）。
+// 其余设置（派活命令、状态钩子、中文）在每个项目的 .claude/settings.local.json 里，见 core.mjs 的 writeProjectSettings。
 function writeClaudeSettings() {
   const zk = path.join(C.BIN, 'zk');
-  const cmd = (ev, timeout = 10) => ({ type: 'command', command: `${C.shQuote(zk)} hook ${ev}`, timeout });
-  const hook = (ev) => [{ hooks: [cmd(ev)] }];
   C.writeJSON(SETTINGS_FILE, {
-    // 回复用中文（只管回复，管不到思考过程；思考过程中控不显示）
-    language: 'chinese',
-    // 状态栏：显示额度，同时把 Claude 订阅额度记下来给中控看
-    statusLine: { type: 'command', command: `${C.shQuote(zk)} statusline` },
-    // additionalDirectories：项目里的 Claude 能直接读中控自己的代码（改中控时用），改文件照样要批准
-    permissions: { allow: ['Bash(codex-worker:*)', 'Bash(agy-ask:*)', 'Bash(zk:*)'], additionalDirectories: [C.ZK_HOME] },
     hooks: {
-      // 中控网页开着时，批准请求变成网页里的卡片；网页没开就照常在终端里问
-      PermissionRequest: [{ hooks: [cmd('permission-request', 600)] }],
-      Notification: [
-        { matcher: 'permission_prompt', hooks: [cmd('permission')] },
-        { matcher: 'idle_prompt', hooks: [cmd('idle')] },
-      ],
-      Stop: hook('stop'),
-      UserPromptSubmit: hook('prompt'),
-      SessionStart: hook('start'),
-      SessionEnd: hook('end'),
+      PermissionRequest: [{ hooks: [{ type: 'command', command: `${C.shQuote(zk)} hook permission-request`, timeout: 600 }] }],
     },
   });
 }
@@ -815,6 +800,7 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 writeClaudeSettings();
+C.writeAllProjectSettings();
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') console.error(`端口 ${PORT} 被占用了：可能中控已经在跑，直接打开 http://127.0.0.1:${PORT}`);
   else console.error(e);
