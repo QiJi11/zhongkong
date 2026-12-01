@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/style.css" />
   <link rel="stylesheet" href="/monitor.css" />
   <link rel="stylesheet" href="/history.css" />
+  <link rel="stylesheet" href="/meeting.css" />
 </head>
 <body>
   <div class="app">
@@ -25,6 +26,7 @@
         </label>
         <button class="side-item" id="rolesBtn" type="button"><svg class="i"><use href="#i-badge" /></svg><span>职位</span></button>
         <button class="side-item" id="historyBtn" type="button"><svg class="i"><use href="#i-clock" /></svg><span>历史</span></button>
+        <button class="side-item" id="meetingBtn" type="button" title="发起或进入紧急会议"><svg class="i"><use href="#i-meet" /></svg><span>紧急会议</span><span class="meet-dot" id="meetingDot" hidden></span></button>
         <div class="inbox-wrap">
           <button class="side-item" id="inboxBtn" type="button" aria-haspopup="true"><svg class="i"><use href="#i-bell" /></svg><span>待处理</span><span class="count" id="inboxCount" hidden>0</span></button>
           <div class="popover glass" id="inboxPanel" hidden></div>
@@ -117,6 +119,25 @@
         </div>
         <div class="hs-health" id="healthPanel" hidden></div>
       </section>
+
+      <section class="card meet-page" id="meetingView" hidden>
+        <header class="card-head meet-head" id="meetHead"></header>
+        <div class="meet-lobby" id="meetLobby" hidden></div>
+        <div class="meet-room" id="meetRoom" hidden>
+          <div class="meet-bar meet-net" id="meetNet" hidden></div>
+          <div class="meet-bar meet-paused" id="meetPaused" hidden></div>
+          <div class="meet-stage">
+            <div class="meet-screen" id="meetScreen">
+              <div class="meet-flow" id="meetFlow"></div>
+              <div class="meet-tail" id="meetTail"></div>
+            </div>
+            <div class="meet-status" id="meetStatus" hidden></div>
+            <button class="meet-newmsg" id="meetNewMsg" type="button" hidden>有新消息</button>
+          </div>
+          <div class="meet-compose" id="meetCompose" hidden></div>
+          <div class="meet-drop" id="meetDrop" hidden><div>松手即可把截图放进这次发言</div></div>
+        </div>
+      </section>
     </main>
 
     <!-- 右边：团队面板 -->
@@ -148,6 +169,12 @@
       </div>
       <div class="job-sheet" id="jobDetail" hidden></div>
     </aside>
+
+    <!-- 右边：会议室里换成参会席、后台纸条、本场消耗 -->
+    <aside class="hud glass meet-side" id="meetSide" aria-label="会议" hidden>
+      <div class="drag-strip"></div>
+      <div class="hud-scroll" id="meetSideBody"></div>
+    </aside>
   </div>
 
   <div id="planes" aria-hidden="true"></div>
@@ -161,6 +188,19 @@
       <label class="field"><span>想做什么（写给主控，可以不填，之后在对话里说也行）</span><textarea name="idea" maxlength="4000" placeholder="想做成什么样、给谁用、有没有想好的做法。主控会照这个规划每一步。"></textarea></label>
       <p class="form-error" id="newProjectError"></p>
       <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary">创建项目</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="meetDlg" class="glass-dlg meet-dlg">
+    <form method="dialog" class="dlg" id="meetForm" novalidate>
+      <h3>发起紧急会议</h3>
+      <label class="field"><span>讨论哪个项目</span><select name="project"></select></label>
+      <label class="field"><span>这次主要聊什么</span><input name="topic" maxlength="200" placeholder="用一句话说清要讨论的问题或想定的事，比如：首页改版怎么定方向" autocomplete="off" /></label>
+      <div class="field"><span>参会席位（默认 5 席，可按需增减）</span><div class="ms-box" id="meetSeats"></div></div>
+      <p class="meet-pausenote" id="meetPauseNote" hidden></p>
+      <div class="meet-exists" id="meetExists" hidden></div>
+      <p class="form-error" id="meetError"></p>
+      <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary" id="meetSubmit">开始开会</button></div>
     </form>
   </dialog>
 
@@ -200,6 +240,7 @@
     <symbol id="i-folder" viewBox="0 0 20 20"><path d="M3.5 6.2a1.5 1.5 0 0 1 1.5-1.5h3.2l1.6 1.8H15a1.5 1.5 0 0 1 1.5 1.5v6.8a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-branch" viewBox="0 0 20 20"><circle cx="6" cy="5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="6" cy="15" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="14" cy="7" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 6.8v6.4M14 8.8c0 3-8 2.2-8 4.4" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
     <symbol id="i-clock" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 6.3V10l2.6 1.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-meet" viewBox="0 0 20 20"><path d="M3.4 5.7a2.2 2.2 0 0 1 2.2-2.2h6.1a2.2 2.2 0 0 1 2.2 2.2v3.5a2.2 2.2 0 0 1-2.2 2.2H8.3l-2.9 2.4v-2.4a2.2 2.2 0 0 1-2-2.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M16.6 8.6v3.6a2 2 0 0 1-2 2h-.1v2.2l-2.7-2.2H9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-chip" viewBox="0 0 20 20"><rect x="5.5" y="5.5" width="9" height="9" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3v2.5M12 3v2.5M8 14.5V17M12 14.5V17M3 8h2.5M3 12h2.5M14.5 8H17M14.5 12H17" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
   </svg>
 
@@ -210,5 +251,6 @@
   <script src="/time.js"></script>
   <script src="/roles.js"></script>
   <script src="/history.js"></script>
+  <script src="/meeting.js"></script>
 </body>
 </html>
