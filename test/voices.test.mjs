@@ -65,6 +65,17 @@ test('用的是职位现在的名字', () => {
   assert.equal(jobNotice(job(), undefined, { roles: renamed, taskTitle: '报表' }).title, '中控 · 小查查完了「报表」');
 });
 
+test('智能拆任务：标题取用户原话、动词是拆好了，正文说拆成了几个；没拆成照常报', () => {
+  const plan = job({ kind: 'claude', mode: 'consult', source: 'task-plan', role: { id: 'pm', name: '项目经理' },
+    task: '拆任务：测试：历史页加一个按日期筛选（只是试一下）\n你是项目经理，在项目目录里只读拆解需求。', summary: '拆成了 3 个任务，等你确认' });
+  const n = jobNotice(plan, undefined, { roles });
+  assert.equal(n.title, '中控 · 项目经理拆好了「历史页加一个按日期筛选」');
+  assert.equal(n.body, '拆成了 3 个任务，等你确认');
+  const failed = jobNotice({ ...plan, status: 'failed', summary: '' }, undefined, { roles });
+  assert.match(failed.title, /^中控 · 项目经理没做完「历史页加一个按日期筛选」$/);
+  assert.doesNotMatch(failed.title + failed.body, /你是/);
+});
+
 test('情形：审查按必改分，写代码单独一种，其余照结果', () => {
   assert.equal(jobKind({ status: 'done', mode: 'review', mustFix: 1 }), 'review-mustfix');
   assert.equal(jobKind({ status: 'done', mode: 'review', mustFix: 0 }), 'review-clean');
