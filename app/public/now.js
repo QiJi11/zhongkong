@@ -71,19 +71,28 @@
     const pos = (i) => (slots === 1 ? 50 : (i / (slots - 1)) * 100);
     let lastDone = -1;
     row.forEach((t, i) => t.status === 'done' && (lastDone = i));
+    // 冻结的待开始任务：圆点里一个雪花；等上游解冻的：虚线圈
+    const cold = (t) => (t.status === 'todo' && isFrozen(t) ? 'frozen' : thawWait(t) ? 'thaw' : '');
     const stops = row.map((t, i) =>
       h(
         'button',
-        { class: `stop ${t.status}${MON.sel === t.id ? ' sel' : ''}`, type: 'button', style: { left: pos(i) + '%' }, title: `${t.id} ${t.title} · ${whoLabel(t.who)} · ${TASK_ST[t.status]}`, onclick: () => openProcess(t.id) },
-        h('i'),
+        {
+          class: `stop ${t.status}${cold(t) ? ' ' + cold(t) : ''}${MON.sel === t.id ? ' sel' : ''}`,
+          type: 'button',
+          style: { left: pos(i) + '%' },
+          title: `${t.id} ${t.title} · ${whoLabel(t.who)} · ${TASK_ST[t.status]}${cold(t) === 'frozen' ? ' · 已冻结' : cold(t) ? ' · ' + thawText(thawWait(t)) : ''}`,
+          onclick: () => openProcess(t.id),
+        },
+        h('i', {}, cold(t) === 'frozen' ? snowIcon() : null),
         h('span', { text: t.id }),
       ),
     );
-    // 正在做、已卡住的任务在线下面标一句。挨得近的合成一个标签（「t7、t21 主控在做」），合完还挤就错开成两行
+    // 正在做、已卡住、已冻结的任务在线下面标一句。挨得近的合成一个标签（「t7、t21 主控在做」），合完还挤就错开成两行
     const live = row
       .map((t, i) => ({ t, i }))
-      .filter(({ t }) => t.status === 'doing' || t.status === 'blocked')
+      .filter(({ t }) => t.status === 'doing' || t.status === 'blocked' || cold(t) === 'frozen')
       .map(({ t, i }) => {
+        if (cold(t) === 'frozen') return { id: t.id, pos: pos(i), what: '已冻结', cold: true };
         const job = taskJobs(t).find((j) => j.status === 'running');
         const who = t.status === 'blocked' ? '' : job ? roleForJob(job)?.name || '' : isMainHat(t.who) ? '主控' : whoLabel(t.who);
         return { id: t.id, pos: pos(i), what: t.status === 'blocked' ? '已卡住' : `${who}在做`, bad: t.status === 'blocked' };
@@ -105,7 +114,8 @@
       let r = ends.findIndex((end) => center - half >= end);
       if (r < 0) r = ends[0] <= ends[1] ? 0 : 1;
       ends[r] = center + half;
-      return h('span', { class: 'cap' + (g.items.some((c) => c.bad) ? ' bad' : '') + (r ? ' row2' : ''), style: { left: center + '%' }, text, title: text });
+      const tone = g.items.some((c) => c.bad) ? ' bad' : g.items.every((c) => c.cold) ? ' cold' : '';
+      return h('span', { class: 'cap' + tone + (r ? ' row2' : ''), style: { left: center + '%' }, text, title: text });
     });
     return h(
       'div',
@@ -205,7 +215,7 @@
     const items = [];
     for (const a of p.approvals || [])
       items.push(h('div', { class: 'box2 ask' }, h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: '主控等你批准' }), h('small', { text: `在 Claude 桌面软件里批准 · ${ago(a.since)}` }))), a.message ? h('div', { class: 'meta', text: firstLine(a.message, 120) }) : null));
-    // 「Claude 等你批准」的待处理和上面的待批准是同一件事，不重复列
+    // 「主控等你批准」的待处理和上面的待批准是同一件事，不重复列
     for (const it of S.inbox.filter((i) => i.project === p.name && !String(i.key || '').startsWith('claude-wait:'))) {
       items.push(
         h(
@@ -253,7 +263,8 @@
       { class: 'next' },
       list.map((t) => {
         const wait = (t.after || []).filter((d) => T.tasks.find((x) => x.id === d)?.status !== 'done');
-        return h('li', { onclick: () => openProcess(t.id) }, whoAvatar(t.who), h('span', { class: 'id', text: t.id }), h('span', { class: 'nt', text: t.title }), h('small', { text: wait.length ? `等 ${wait.join('、')}` : '可以开始了' }));
+        const note = isFrozen(t) ? [snowIcon(), '已冻结'] : thawWait(t) ? [snowIcon(), thawText(thawWait(t))] : [wait.length ? `等 ${wait.join('、')}` : '可以开始了'];
+        return h('li', { onclick: () => openProcess(t.id) }, whoAvatar(t.who), h('span', { class: 'id', text: t.id }), h('span', { class: 'nt', text: t.title }), h('small', { class: isFrozen(t) || thawWait(t) ? 'cold' : '' }, ...note));
       }),
     );
   }

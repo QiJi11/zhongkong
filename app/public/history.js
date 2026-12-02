@@ -414,6 +414,8 @@
       // 卡住的是派出去的活就挂在那个职位名下，是主控就挂在主控名下
       const known = e.job && findCall(e.job);
       const who = !e.job ? mainRole() : (known ? callRole(known) : evRole(e)) || { name: '外派任务' };
+      // 冻结提醒不是等批准：直接用它自己的原因
+      if (e.kind === 'freeze') return { who, text: `已提醒你解冻${e.reason ? `：${firstLine(e.reason, 90)}` : ''}`, cls: 'ask' };
       return { who, text: `${WATCHDOG[e.action] || '进度监控记了一条'}${e.reason ? `（${firstLine(e.reason, 90)}）` : ''}`, cls: e.action === 'remind' ? 'ask' : 'bad' };
     }
     const l = eventLine(e);

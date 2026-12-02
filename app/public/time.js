@@ -244,7 +244,7 @@
         'div',
         { class: 'box2' },
         h('div', { class: 'mp-head' }, h('h3', {}, h('span', { class: 'id', text: t.id + ' ' }), t.title), h('button', { class: 'btn small', type: 'button', text: '取消选中', onclick: () => choose(null) })),
-        h('div', { class: 'mp-meta' }, whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('span', { class: `st-chip st-${t.status}`, text: TASK_ST[t.status] }), first ? h('span', { text: t.status === 'done' ? `从派发到完成 ${dur(new Date(first).toISOString(), t.updated)}` : `从派发至今 ${dur(new Date(first).toISOString())}` }) : null),
+        h('div', { class: 'mp-meta' }, whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('span', { class: `st-chip st-${t.status}`, text: TASK_ST[t.status] }), freezeTag(t), first ? h('span', { text: t.status === 'done' ? `从派发到完成 ${dur(new Date(first).toISOString(), t.updated)}` : `从派发至今 ${dur(new Date(first).toISOString())}` }) : null),
         total
           ? h(
               'div',

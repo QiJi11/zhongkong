@@ -180,3 +180,14 @@ test('主控只能是「主控处理」的 Claude 职位：把主控改成后台
   assert.equal(saved.filter((r) => r.main).length, 1);
   assert.throws(() => C.saveRoles(saved.map((r) => (r.engine === 'claude' ? { ...r, mode: 'consult', main: false } : r))), /主控处理/);
 });
+
+test('改任务的事件记下真改了哪些：拉线只记 after，改状态才记 status，没改动不记', async (t) => {
+  const { C } = await fixture(t);
+  const a = C.addTask('甲', { title: '前一步', by: 'user' });
+  const b = C.addTask('甲', { title: '后一步', by: 'user' });
+  const events = () => C.recentEvents().filter((e) => e.event === 'task' && e.action === 'update');
+  C.updateTask('甲', b.id, { after: [a.id] }, 'user');
+  C.updateTask('甲', b.id, { after: [a.id] }, 'user'); // 没改动
+  C.updateTask('甲', b.id, { status: 'doing' }, 'user');
+  assert.deepEqual(events().map((e) => [e.fields, e.after]), [[['after'], [a.id]], [['status'], undefined]]);
+});

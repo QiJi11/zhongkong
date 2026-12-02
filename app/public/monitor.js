@@ -79,9 +79,19 @@ function eventLine(e) {
       return { who: main, text: `放弃了${evRole(e)?.name || ''}的改动${tid}` };
     case 'task': {
       const who = e.by === 'user' ? 'user' : main;
+      if (e.action === 'plan-added') return { who, text: `用「智能加任务」添加了 ${Object.keys(e.ids || {}).length} 个任务` };
       const title = `${e.taskId}「${firstLine(e.title || '', 30)}」`;
+      if (e.action === 'freeze') return { who, text: `冻结了 ${title}`, cls: 'cold' };
+      if (e.action === 'unfreeze') return { who, text: `解冻了 ${title}` };
       if (e.action === 'add') return { who, text: `新建了任务 ${title}，交给${whoLabel(e.who)}` };
       if (e.action === 'remove') return { who, text: `删除了任务 ${title}` };
+      // 新事件记了这次改了哪些（fields）：没改状态就按实际改动说；旧事件没有 fields，照旧按状态说
+      const f = e.fields;
+      if (f && !f.includes('status')) {
+        if (f.includes('after')) return { who, text: (e.after || []).length ? `${title} 现在要等 ${e.after.join('、')}` : `${title} 不再等别的任务` };
+        if (f.includes('who')) return { who, text: `${title} 改交给${whoLabel(e.who)}` };
+        return { who, text: `改了 ${title}` };
+      }
       if (e.status) return { who, text: `${title} → ${TASK_ST[e.status] || e.status}`, cls: e.status === 'done' ? 'good' : e.status === 'blocked' ? 'bad' : '' };
       return null;
     }
@@ -95,6 +105,7 @@ function eventLine(e) {
       const why = e.reason ? firstLine(e.reason, 90) : '';
       if (e.action === 'retry') return { who, text: `超时后自动重试了一次${why ? `（${why}）` : ''}`, cls: 'bad' };
       if (e.action === 'report') return { who, text: `检测到异常并已报告给你${why ? '：' + why : ''}`, cls: 'bad' };
+      if (e.action === 'remind' && e.kind === 'freeze') return { who, text: `已提醒你解冻${why ? '：' + why : ''}`, cls: 'ask' };
       if (e.action === 'remind') return { who, text: '长时间等待批准，已再次提醒你', cls: 'ask' };
       return null;
     }
@@ -108,7 +119,7 @@ function eventLine(e) {
       const when = weekly ? `${m}月${d}日–${end.getMonth() + 1}月${end.getDate()}日` : `${m}月${d}日`;
       const name = weekly ? '周报' : '日报';
       if (e.status === 'done') return { who, text: `已生成 ${when} ${name}${e.headline ? '：' + firstLine(e.headline, 60) : ''}`, cls: 'good' };
-      if (e.status === 'closed') return { who, text: `${when} 休市，无用量记录` };
+      if (e.status === 'closed') return { who, text: `${when} 休市，无业务用量` };
       if (e.status === 'text-failed') return { who, text: `${when} ${name}的文字解读生成失败，已保留数据图表`, cls: 'bad' };
       return null;
     }
@@ -163,8 +174,8 @@ const HELPER_ROLES = new Set(['temp', 'secretary']);
 const isHelperWho = (who) => HELPER_ROLES.has(roleForWho(who)?.id);
 const isMainHat = (who) => isClaudeWho(who) && !isHelperWho(who);
 
-// 按依赖排出先后（同一层按编号）
-function taskOrder(tasks) {
+// 每个任务在第几层（第几列，从 0 数）：前置里最深的那个再往后一层
+function taskLevels(tasks) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const level = new Map();
   const visit = (t, stack) => {
@@ -178,10 +189,45 @@ function taskOrder(tasks) {
     return L;
   };
   tasks.forEach((t) => visit(t, new Set()));
-  return [...tasks].sort((a, b) => level.get(a.id) - level.get(b.id) || parseInt(a.id.slice(1)) - parseInt(b.id.slice(1)));
+  return level;
 }
-// 前置都做完了、自己还没开始的
-const isReady = (t) => t.status === 'todo' && (t.after || []).every((d) => T.tasks.find((x) => x.id === d)?.status === 'done');
+const taskNum = (t) => parseInt(t.id.slice(1));
+// 按依赖排出先后（同一层按编号）
+function taskOrder(tasks) {
+  const level = taskLevels(tasks);
+  return [...tasks].sort((a, b) => level.get(a.id) - level.get(b.id) || taskNum(a) - taskNum(b));
+}
+// 冻结：frozen 是你直接冻结的，waitFor 是上游有冻结、要等它们解冻的（只对待开始的任务算数）
+const isFrozen = (t) => !!t.frozen;
+const thawWait = (t) => (t.status === 'todo' && !t.frozen && t.waitFor?.length ? t.waitFor : null);
+const thawText = (ids) => `等 ${ids.join('、')} 解冻`;
+// 前置都做完了、自己还没开始、也没被冻结的
+const isReady = (t) => t.status === 'todo' && !t.frozen && !t.waitFor?.length && (t.after || []).every((d) => T.tasks.find((x) => x.id === d)?.status === 'done');
+// 雪花小图标（冻结）
+const SNOW_D = (() => {
+  let d = '';
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 3) * i - Math.PI / 2;
+    const [ux, uy] = [Math.cos(a), Math.sin(a)];
+    const p = (r, s) => `${(6 + ux * r - uy * s).toFixed(2)} ${(6 + uy * r + ux * s).toFixed(2)}`;
+    d += `M6 6L${p(5, 0)}M${p(2.5, 1.5)}L${p(3.8, 0)}L${p(2.5, -1.5)}`;
+  }
+  return d;
+})();
+function snowIcon(cls = 'snow') {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 12 12');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = `<path d="${SNOW_D}" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>`;
+  return svg;
+}
+// 卡片、面板上的冻结标记：图标加文字，不只靠颜色
+function freezeTag(t) {
+  if (isFrozen(t)) return h('span', { class: 'fz', title: '主控不会开始，点开卡片可解冻' }, snowIcon(), '已冻结');
+  const w = thawWait(t);
+  return w ? h('span', { class: 'fz wait', title: thawText(w) }, snowIcon(), thawText(w)) : null;
+}
 
 // 主控这会儿在干嘛（后台从对话记录里读出的一句话）
 function mainAction(p) {
@@ -255,9 +301,15 @@ function processSteps(t) {
       steps.push({ t: ev ? evTime(ev) : null, cls: j.outcome === 'adopted' ? 'done' : '', what: j.outcome === 'adopted' ? `${main?.name || '主控'}采纳了改动` : `${main?.name || '主控'}放弃了这份改动` });
     }
   }
-  // 任务图上的状态变化（谁标的）
+  // 任务图上的状态变化（谁标的）、冻结和解冻
   for (const e of MON.events) {
-    if (e.event !== 'task' || e.taskId !== t.id || !e.status || e.action === 'add') continue;
+    if (e.event !== 'task' || e.taskId !== t.id) continue;
+    if (e.action === 'freeze' || e.action === 'unfreeze') {
+      steps.push({ t: evTime(e), cls: '', what: `${byText(e.by)}${e.action === 'freeze' ? '冻结了这个任务' : '解冻了这个任务'}` });
+      continue;
+    }
+    if (!e.status || e.action === 'add') continue;
+    if (e.fields && !e.fields.includes('status')) continue; // 拉线、改描述这类不算状态变化
     if (e.by === 'zk') continue; // 派活和交回自动改的状态，上面已经有了
     steps.push({ t: evTime(e), cls: e.status === 'done' ? 'done' : '', what: `${byText(e.by)}将状态改为「${TASK_ST[e.status] || e.status}」` });
   }
@@ -267,6 +319,8 @@ function processSteps(t) {
   if (t.status !== 'done') {
     const wait = (t.after || []).filter((d) => T.tasks.find((x) => x.id === d)?.status !== 'done');
     if (t.status === 'review') steps.push({ cls: 'next', what: '待验收' });
+    else if (t.status === 'todo' && isFrozen(t)) steps.push({ cls: 'next frozen', what: '已冻结：主控不会开始，只有你能在任务图里解冻' });
+    else if (t.status === 'todo' && thawWait(t)) steps.push({ cls: 'next frozen', what: thawText(thawWait(t)) });
     else if (t.status === 'todo') steps.push({ cls: 'next', what: wait.length ? `等 ${wait.join('、')} 做完` : '可以开始了' });
     else if (t.status === 'doing' && isClaudeWho(t.who)) {
       const act = isMainHat(t.who) ? mainAction(currentProject()) : '';
@@ -363,7 +417,7 @@ function renderMonPanel() {
   fill(
     panel,
     h('div', { class: 'mp-head' }, h('h3', { text: t.title }), h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeMonPanel })),
-    h('div', { class: 'mp-meta' }, whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('span', { class: `st-chip st-${t.status}`, text: TASK_ST[t.status] || t.status }), h('code', { text: t.id }), t.after?.length ? h('span', { text: `等待 ${t.after.join('、')}` }) : null),
+    h('div', { class: 'mp-meta' }, whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('span', { class: `st-chip st-${t.status}`, text: TASK_ST[t.status] || t.status }), freezeTag(t), h('code', { text: t.id }), t.after?.length ? h('span', { text: `等待 ${t.after.join('、')}` }) : null),
     t.note ? h('div', { class: 'mp-note', text: t.note }) : null,
     h('div', { class: 'block-title', text: '进程' }),
     processView(t),

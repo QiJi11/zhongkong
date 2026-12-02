@@ -21,6 +21,7 @@
 .feed .arrow { color: var(--ink3); }
 .feed li.ask .txt { color: var(--st-review); }
 .feed li.bad .txt { color: var(--st-blocked); }
+.feed li.cold .txt { color: color-mix(in srgb, var(--frozen) 80%, var(--ink)); }
 .feed li.good .txt b + span, .feed li.good .txt { color: inherit; }
 
 /* 进程：一件任务从派出去到做完的每一步 */
@@ -35,6 +36,8 @@
 .proc li.doing .mk::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--st-doing); animation: zk-pulse 1.4s infinite; }
 .proc li.warn .mk { background: var(--st-review); box-shadow: none; }
 .proc li.next .what { color: var(--ink3); }
+.proc li.frozen .mk { box-shadow: inset 0 0 0 1.5px var(--frozen); }
+.proc li.next.frozen .what { color: var(--frozen); }
 .proc .when { display: block; font-family: var(--mono); font-size: 11px; color: var(--ink3); }
 .proc .when [data-since] { margin-left: 6px; color: var(--st-doing); }
 .proc .what { display: block; line-height: 1.45; }
@@ -76,12 +79,17 @@
 .route .stop.review i { background: var(--card); box-shadow: inset 0 0 0 3px var(--st-review); }
 .route .stop.blocked i { background: var(--st-blocked); box-shadow: none; }
 .route .stop.doing i { box-shadow: inset 0 0 0 3px var(--st-doing), 0 0 0 4px var(--accent-soft); animation: zk-glow 1.6s ease-in-out infinite; }
+.route .stop i { display: grid; place-items: center; }
+.route .stop.frozen i { background: color-mix(in srgb, var(--frozen) 14%, var(--card)); box-shadow: inset 0 0 0 2px var(--frozen); color: var(--frozen); }
+.route .stop.frozen i .snow { width: 10px; height: 10px; }
+.route .stop.thaw i { box-shadow: none; outline: 1.5px dashed var(--frozen); outline-offset: -1.5px; }
 .route .stop.sel i { outline: 2px solid var(--accent); outline-offset: 2px; }
 @keyframes zk-glow { 50% { box-shadow: inset 0 0 0 3px var(--st-doing), 0 0 0 7px transparent; } }
 .route .stop span { font-family: var(--mono); font-size: 10.5px; color: var(--ink3); }
 .route .stop.doing span { color: var(--st-doing); font-weight: 600; }
 .route .cap { position: absolute; top: 40px; transform: translateX(-50%); font-size: 11.5px; color: var(--st-doing); white-space: nowrap; background: var(--accent-soft); padding: 1px 8px; border-radius: 999px; }
 .route .cap.bad { color: var(--st-blocked); background: color-mix(in srgb, var(--st-blocked) 12%, transparent); }
+.route .cap.cold { color: var(--frozen); background: color-mix(in srgb, var(--frozen) 12%, transparent); }
 .route .cap.row2 { top: 64px; }
 .route .rail:has(.cap.row2) { height: 84px; }
 .route .cap { max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
@@ -132,7 +140,9 @@ button.box2:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, 
 .next .av { width: 20px; height: 20px; }
 .next .id { font-family: var(--mono); color: var(--ink3); font-size: 11.5px; }
 .next .nt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.next small { color: var(--ink3); font-size: 11.5px; white-space: nowrap; }
+.next small { color: var(--ink3); font-size: 11.5px; white-space: nowrap; display: inline-flex; align-items: center; gap: 3px; }
+.next small.cold { color: var(--frozen); }
+.next small .snow { width: 11px; height: 11px; }
 .now-feed { border-radius: 14px; background: var(--sunk); padding: 10px 14px; }
 
 /* ---------- 任务图上的实时信息 ---------- */
