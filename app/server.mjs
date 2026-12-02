@@ -10,6 +10,8 @@ import * as C from '../lib/core.mjs';
 import { latestMainAction, projectEventStates, projectFeed, projectSessionStates } from '../lib/feed.mjs';
 import { startMeeting, getMeeting, listMeetings, followUp, shutdownMeetings } from '../lib/meeting.mjs';
 import * as history from '../lib/history.mjs';
+import { runFreezeReminders } from '../lib/freeze.mjs';
+import { startTaskPlan, taskPlanResult } from '../lib/task-plan.mjs';
 import { financeDir, getReport, listReports, quotaSampler, reportScheduler } from '../lib/finance.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
@@ -465,21 +467,35 @@ async function handleApi(req, res, url) {
       return send(res, 200, { dir: p.dir, branch: branch.ok ? branch.out : null, home: HOME });
     }
     // 任务图
-    if (method === 'GET' && action === 'tasks') {
-      return send(res, 200, { type: p.type, tasks: C.loadTasks(p.name).tasks });
-    }
-    if (method === 'POST' && action === 'tasks' && !parts[4]) {
-      const main = C.loadRoles().find((r) => r.main) || C.loadRoles()[0];
-      return send(res, 200, C.addTask(p.name, { ...body, who: body.who || main.id, by: 'user' }));
-    }
-    if (method === 'POST' && action === 'tasks' && parts[4] && parts[5] === 'delete') {
-      C.removeTask(p.name, parts[4], 'user');
-      return send(res, 200, { ok: true });
-    }
-    if (method === 'POST' && action === 'tasks' && parts[4]) {
-      const patch = {};
-      for (const k of ['title', 'who', 'status', 'note', 'after']) if (body[k] !== undefined) patch[k] = body[k];
-      return send(res, 200, C.updateTask(p.name, parts[4], patch, 'user'));
+    if (action === 'tasks') {
+      const [, , , , target, sub] = parts;
+      try {
+        if (method === 'GET' && !target) {
+          const tasks = C.loadTasks(p.name).tasks;
+          const { frozen, waiting } = C.freezeState(tasks);
+          return send(res, 200, { type: p.type, tasks: tasks.map((t) => frozen.has(t.id) ? { ...t, frozen: true }
+            : waiting.has(t.id) ? { ...t, waitFor: waiting.get(t.id) } : t) });
+        }
+        if (method === 'GET' && target === 'plan' && parts.length === 6) return send(res, 200, taskPlanResult(p.name, sub));
+        if (method === 'POST' && !target) {
+          const main = C.loadRoles().find((r) => r.main) || C.loadRoles()[0];
+          return send(res, 200, C.addTask(p.name, { ...body, who: body.who || main.id, by: 'user' }));
+        }
+        if (method === 'POST' && parts.length === 5) {
+          if (target === 'plan') return send(res, 200, startTaskPlan(p, body.text));
+          if (target === 'batch') return send(res, 200, C.addTaskBatch(p.name, body));
+          if (target === 'freeze') return send(res, 200, { ids: C.setTasksFrozen(p.name, body.ids, body.frozen) });
+          const patch = {};
+          for (const k of ['title', 'who', 'status', 'desc', 'note', 'after']) if (body[k] !== undefined) patch[k] = body[k];
+          return send(res, 200, C.updateTask(p.name, target, patch, 'user'));
+        }
+        if (method === 'POST' && parts.length === 6 && sub === 'delete') {
+          C.removeTask(p.name, target, 'user');
+          return send(res, 200, { ok: true });
+        }
+      } catch (e) {
+        return send(res, e.status || (e.code ? 500 : 400), { error: e.message });
+      }
     }
     if (method === 'POST' && action === 'open') {
       spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [p.dir], { stdio: 'ignore', detached: true }).unref();
@@ -574,6 +590,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
     financeTick();
     try {
       history.runMainWatchdog();
+      runFreezeReminders();
       followUp();
     } catch (e) { console.error('看门狗检查失败', e.message); }
   }, 60000).unref();

@@ -184,3 +184,56 @@ test('Claude 外派任务开会暂停、散会原会话恢复，进度监控自�
   assert.deepEqual([retry.parent, retry.autoRetry, retry.resumeSession, retry.status], [silent, true, init.session_id, 'done']);
   assert.ok(out.includes(retry.id) && out.endsWith('----- 回复 -----\n最终建议\n'));
 });
+
+test('智能拆解通过主控职位的只读顾问预览，假 Claude 回复经校验才可确认', async (t) => {
+  const f = await setup(t);
+  const { C, project, finished, respond, invocation } = f;
+  const main = { ...C.loadRoles().find((r) => r.main), model: 'main-test-model' };
+  C.saveRoles(C.loadRoles().map((r) => r.main ? main : r));
+  C.addTask('甲', { title: '已有设计', who: 'sage', desc: '原定验收标准' });
+  fs.mkdirSync(path.join(f.root, '乙'));
+  const request = await api(f);
+  const url = '/api/projects/甲/tasks/plan';
+  const userText = '把已有设计做出来\n审查后给我验收';
+  const one = { key: 'p1', title: '审查', who: 'reviewer', after: ['t1', 'p2'], desc: '用实现结果核对原定标准', why: '需要实现结果' };
+  const two = { key: 'p2', title: '实现', who: 'backend', after: ['t1'], desc: '按设计实现并验证', why: '需要已有设计' };
+  const reply = (rows) => '```json\n' + JSON.stringify({ proposals: rows }) + '\n```';
+  const raw = C.readText(C.tasksFile('甲'));
+  respond([{ ...answer, result: reply([one, two]) }]);
+  const started = await request(url, 'POST', { text: userText });
+  assert.equal(started.code, 200);
+  const id = started.body.job;
+  assert.match(id, /^cc-/);
+  assert.deepEqual((await request(url + '/' + id)).body, { status: 'running', proposals: [], error: null });
+  await finished(id);
+  const job = C.getJob(id);
+  assert.deepEqual([job.project, job.kind, job.mode, job.role.id, job.model], ['甲', 'claude', 'consult', main.id, main.model]);
+  const { args, background, cwd } = invocation();
+  assert.equal(cwd, fs.realpathSync(project));
+  assert.equal(background, '1');
+  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep');
+  assert.ok(args.includes('--strict-mcp-config'));
+  for (const s of [userText, '原定验收标准', '"after":[]', '"status":"todo"', '"who":"sage"', '"id":"backend"',
+    '"engine":"codex"', path.join(project, 'CLAUDE.md'), '目标、范围、怎样算做完']) assert.ok(args[1].includes(s), s);
+  assert.deepEqual((await request(url + '/' + id)).body, { status: 'done', proposals: [one, two], error: null });
+  assert.equal((await request(url.replace('甲', '乙') + '/' + id)).code, 404);
+  assert.equal(C.readText(C.tasksFile('甲')), raw);
+
+  for (const result of [reply([{ ...two, who: '主编' }]), reply([{ ...two, after: ['t99'] }]),
+    reply([one, { ...two, after: ['p1'] }]), reply([{ ...two, desc: '' }]), reply([two, two]),
+    '解释\n' + reply([two]), '```json\n{\n```']) {
+    respond([{ ...answer, result }]);
+    const next = (await request(url, 'POST', { text: userText })).body.job;
+    await finished(next);
+    const response = (await request(url + '/' + next)).body;
+    assert.deepEqual([response.status, response.proposals], ['failed', []]);
+    assert.ok(response.error);
+    assert.equal(C.readText(C.tasksFile('甲')), raw);
+  }
+  const input = await request(url, 'POST', { text: ' ' });
+  assert.equal(input.code, 400);
+  C.removeTask('甲', 't1', 'user');
+  assert.match((await request(url + '/' + id)).body.error, /没有任务 t1/);
+  assert.equal((await request('/api/projects/甲/tasks/batch', 'POST', { tasks: [one, two], text: userText })).code, 400);
+  assert.deepEqual(C.loadTasks('甲').tasks, []);
+});

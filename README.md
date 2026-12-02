@@ -68,6 +68,7 @@
 - `gemini.planModel`：出独立方案时用的模型（默认 `gemini-4-neon-xhigh`，想得更深）
   可用的名字在终端运行 `agy models` 查看，名字后缀就是思考档位（low / medium / high / xhigh）。
 - `notify.claudeDone`：Claude 每做完一轮都弹通知（默认关）
+- 任务冻结提醒在 `watchdog` 里设置。手头的活做完后等 `freezeIdleMin` 分钟提醒（默认 10），冻结后连续 `freezeQuietMin` 分钟没改任务图也提醒（默认 30）。之后还冻着，每 `freezeRepeatMin` 分钟再提醒（默认 120）。
 - `port`：网页端口（默认 7788）
 
 改完派新的活就生效，不用重启中控（端口除外）。
@@ -93,7 +94,7 @@
 | `zk role list` | 看职位表 |
 | `zk role <职位名> <目录> "任务" [--task t3] [--skill 技能] [--model 模型] [--effort 思考档位]` | 派给某个职位（你在对话里 @ 它时 Claude 用这个；`--skill` 是你点名这一单要用的技能） |
 | `zk new <项目名> [--type code\|content]` | 新建项目 |
-| `zk task list` / `zk task add` / `zk task set` / `zk task done` | 看、改任务图 |
+| `zk task list` / `zk task add` / `zk task set` / `zk task done` | 看、改任务图。列表标出冻结和等上游解冻的任务，只有你能在中控里解冻 |
 | `agy-ask plan <目录> "原话和背景"` | 请 Gemini 独立出方案 |
 | `agy-ask copy <目录> "这一页给谁用、要做成什么、现在的文案"` | 请 Gemini 审文案和交互 |
 | `agy-ask ask <目录> "问题"` | 请 Gemini 给第二意见 |
