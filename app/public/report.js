@@ -480,7 +480,7 @@
           'aside',
           { class: 'rp-gem' },
           h('div', { class: 'rp-gem-h' }, h('i', { style: { '--c': 'var(--rp-gemini)' } }), h('b', { text: 'Gemini' })),
-          h('p', { text: 'Antigravity 暂不提供额度，只统计用量。' }),
+          h('p', { text: '报表暂不统计 Gemini 的额度，只统计用量；当前额度看右边的团队面板。' }),
           h('div', { class: 'rp-gem-n' }, g ? [`${word}用量 `, h('b', { text: fmt(g) })] : `${word}未用`),
         ),
       ),

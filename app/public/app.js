@@ -83,14 +83,6 @@ function ago(t) {
   if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
   return new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
-function until(ms) {
-  if (!ms) return '';
-  const s = Math.round((ms - Date.now()) / 1000);
-  if (s <= 0) return '马上重置';
-  if (s < 3600) return `${Math.ceil(s / 60)} 分钟后重置`;
-  if (s < 86400) return `${Math.floor(s / 3600)} 小时 ${Math.round((s % 3600) / 60)} 分后重置`;
-  return new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 重置';
-}
 const firstLine = (s, n = 90) => {
   const l = String(s || '').trim().split('\n').find((x) => x.trim()) || '';
   return l.length > n ? l.slice(0, n) + '…' : l;
@@ -818,7 +810,7 @@ function ring(usage, face, busy, glowColor) {
   };
   mk(28.5, 3.5, usage?.short?.used ?? null, !usage);
   mk(24.2, 2, usage?.long?.used ?? null, !usage);
-  const box = h('div', { class: 'ring' }, svg, face);
+  const box = h('div', { class: 'ring', title: `外圈 ${usage?.shortLabel || '5 小时'}，内圈 ${usage?.longLabel || '7 天'}` }, svg, face);
   if (glowColor) box.style.setProperty('--glow', glowColor);
   return box;
 }
@@ -835,42 +827,62 @@ function renderEngines() {
     return el;
   };
   const now = Date.now();
-  // 某个窗口的重置时间已经过了：旧的百分比不再算数，环上也不画
+  // 某个窗口的恢复时间已经过了：旧的百分比不再算数，环上也不画
   const fresh = (w) => (w?.resetsAt && w.resetsAt <= now ? { ...w, used: null, reset: true } : w);
-  // 格子窄，「已用 12% · 5 小时」放不下一行：两段各自不拆开，要换行就在「·」后面换
-  const quotaLine = (w, label) => {
-    if (w?.reset) return h('div', { class: 'eq', title: `${label}额度已过重置时间，下次使用后更新` }, h('b', { text: '已重置' }), ' · ', nowrap(label));
-    if (w?.used == null) return null;
-    const pct = Math.round(w.used) + '%';
-    return h('div', { class: 'eq', title: `${label}额度已用 ${pct}${w.resetsAt ? '，' + until(w.resetsAt) : ''}` }, nowrap('已用 ', h('b', { text: pct })), ' · ', nowrap(label));
-  };
-  // 额度数据是半小时以前读到的，写明是几点的
-  const dataTime = (t) => {
+  const hm = (d) => d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const sameDay = (a, b) => a.toDateString() === b.toDateString();
+  // 什么时候恢复：24 小时内写钟点（跨天写「明天」），更远写日期
+  const resetText = (t) => {
     const d = new Date(t);
-    const hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
-    if (d.toDateString() === new Date(now).toDateString()) return hm;
-    if (d.toDateString() === new Date(now - 86400000).toDateString()) return `昨天 ${hm}`;
-    return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+    if (t - now < 86400000) return sameDay(d, new Date(now)) ? `约 ${hm(d)} 恢复` : `明天 ${hm(d)} 恢复`;
+    return `${d.getMonth() + 1}月${d.getDate()}日 恢复`;
   };
-  // none：还没有额度数据时那一行写什么 [文字, 悬停说明]
-  const tile = (engine, raw, busy, none) => {
+  // 数据是几点的：30 分钟内写「刚刚更新」「N 分钟前」，更早的写钟点
+  const dataTime = (t) => {
+    const age = now - t;
+    if (age < 60000) return '刚刚更新';
+    if (age < 30 * 60000) return `${Math.floor(age / 60000)} 分钟前`;
+    const d = new Date(t);
+    if (sameDay(d, new Date(now))) return `${hm(d)} 的数据`;
+    if (sameDay(d, new Date(now - 86400000))) return `昨天 ${hm(d)} 的数据`;
+    return `${d.getMonth() + 1}月${d.getDate()}日 ${hm(d)} 的数据`;
+  };
+  // 一个窗口一行：「5 小时  47%  · 约 13:20 恢复」。窗口名和百分比不拆开，放不下时只在恢复时间前面换行
+  // later：已过恢复时间的窗口什么时候会有新数（Gemini 是后台定时读的，别家要用一次）
+  const quotaLine = (w, label, later) => {
+    if (w?.reset)
+      return h('div', { class: 'eq', title: `${label}额度已过恢复时间，${later}` }, nowrap(h('span', { class: 'ew', text: label }), h('b', { text: '已恢复' })), h('span', { class: 'er', text: '· ' + later }));
+    if (w?.used == null) return null;
+    const pct = h('b', { text: Math.round(w.used) + '%' });
+    pct.style.color = quotaColor(w.used);
+    return h('div', { class: 'eq' }, nowrap(h('span', { class: 'ew', text: label }), pct), w.resetsAt ? h('span', { class: 'er', text: '· ' + resetText(w.resetsAt) }) : null);
+  };
+  // how：数据怎么更新（悬停说明）；none：还没读到额度时写什么
+  const tile = (engine, raw, busy, how, none) => {
     const usage = raw && { ...raw, short: fresh(raw.short), long: fresh(raw.long) };
-    const lines = [quotaLine(usage?.short, usage?.shortLabel), quotaLine(usage?.long, usage?.longLabel)].filter(Boolean);
-    if (!lines.length) lines.push(h('div', { class: 'eq', text: none[0], title: none[1] }));
-    else if (usage.updated && now - usage.updated > 30 * 60000) lines.push(h('div', { class: 'eq old', title: '记录于上次使用时，再次使用后自动更新', text: `更新于 ${dataTime(usage.updated)}` }));
+    const later = engine === 'gemini' ? '10 分钟内自动更新' : '下次使用后更新';
+    const lines = [quotaLine(usage?.short, usage?.shortLabel || '5 小时', later), quotaLine(usage?.long, usage?.longLabel || '7 天', later)].filter(Boolean);
+    const head = [h('span', { class: 'en', text: ENGINE_NAME[engine] })];
+    if (!lines.length) lines.push(h('div', { class: 'eq none', text: raw?.error || none, title: raw?.error ? how : '' }));
+    else {
+      const old = usage.updated && now - usage.updated > 30 * 60000;
+      const time = [];
+      if (raw.error) time.push(h('span', { class: 'ewarn', text: '读取失败', title: raw.error }));
+      if (usage.updated) time.push(h('span', { class: 'et' + (old ? ' old' : ''), text: dataTime(usage.updated), title: how }));
+      if (time.length) head.push(h('span', { class: 'etime' }, ...time));
+    }
     return h(
       'div',
       { class: 'engine' + (busy ? ' busy' : ''), title: busy ? '工作中' : '' },
       ring(usage, face(engine), busy, ENGINE_COLOR[engine]),
-      h('div', { class: 'en', text: ENGINE_NAME[engine] }),
-      ...lines,
+      h('div', { class: 'eb' }, h('div', { class: 'eh' }, ...head), ...lines),
     );
   };
   fill(
     $('engines'),
-    tile('claude', u.claude, claudeBusy, ['使用后显示', '使用一次后自动显示']),
-    tile('codex', u.codex, running('codex') > 0, ['使用后显示', '使用一次后自动显示']),
-    tile('gemini', u.gemini, running('gemini') > 0, ['暂不支持', 'Gemini 暂不提供额度查询']),
+    tile('claude', u.claude, claudeBusy, '用一次 Claude 后自动更新', '还没读到额度：用一次后自动显示'),
+    tile('codex', u.codex, running('codex') > 0, '派一次外派任务后自动更新', '还没读到额度：用一次后自动显示'),
+    tile('gemini', u.gemini, running('gemini') > 0, '每 10 分钟自动读一次', '还没读到额度：每 10 分钟自动读一次'),
   );
 }
 
