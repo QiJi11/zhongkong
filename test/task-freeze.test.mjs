@@ -131,19 +131,29 @@ test('批量加入解析前向引用，只写一次任务图，失败时不占�
 
 test('主控的下一次 UserPromptSubmit 按项目各带一次冻结、解冻、智能确认，保留当时的标题和原话', async (t) => {
   const { C, zk } = await fixture(t);
+  const context = (event, session) => {
+    const out = zk(['hook', event], JSON.stringify({ session_id: session }));
+    return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
+  };
+  // 对话先开着（start 时还没有留言），之后用户在中控里操作
+  assert.equal(zk(['hook', 'start'], '{"session_id":"s"}'), '');
   C.addTask('甲', { title: '先准备' });
   C.addTask('乙', { title: '别的项目', by: 'user', frozen: true });
   C.setTasksFrozen('甲', ['t1'], true);
   C.setTasksFrozen('甲', ['t1'], false);
   C.addTaskBatch('甲', { text: '用户第一行\n第二行', tasks: [row('p1')] });
   C.updateTask('甲', 't2', { title: '改了名字' }, 'user');
-  assert.equal(zk(['hook', 'start'], '{"session_id":"s"}'), '');
   const out = JSON.parse(zk(['hook', 'prompt'], '{"session_id":"s"}')).hookSpecificOutput;
   assert.equal(out.hookEventName, 'UserPromptSubmit');
   assert.match(out.additionalContext, /冻结了 t1「先准备」\n用户在中控里解冻了 t1「先准备」/);
   assert.match(out.additionalContext, /智能加任务确认加入了 t2「任务 p1」\n用户原话：用户第一行/);
   assert.doesNotMatch(out.additionalContext, /第二行|别的项目|改了名字/);
-  assert.equal(zk(['hook', 'prompt'], '{"session_id":"other"}'), '');
+  // 同一个对话只带一次；没有 start 记录的另一个对话（升级前就开着的）也各带一次
+  assert.doesNotMatch(context('prompt', 's'), /用户在中控里|智能加任务/);
+  assert.match(context('prompt', 'other'), /冻结了 t1「先准备」/);
+  assert.doesNotMatch(context('prompt', 'other'), /用户在中控里|智能加任务/);
+  // 没有对话号：给最近的，不记进度
+  assert.equal(C.taskContext('乙').length, 1);
   assert.equal(C.taskContext('乙').length, 1);
 });
 

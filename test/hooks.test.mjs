@@ -126,8 +126,8 @@ test('技能库从有变成空时告诉主控对话一次', async (t) => {
   fs.rmSync(path.join(C.SKILLS, 'a'), { recursive: true });
   assert.match(context(send('prompt', 's')), /技能库现在是空的，之前分的技能都不在了/);
   assert.equal(send('prompt', 's'), '');
-  // 从来没收到过清单的对话，库是空的就什么都不说
-  assert.equal(send('start', 'other'), '');
+  // 从来没收到过清单的对话，库是空的就不提技能（同项目开着别的对话，会有一段别的对话在做什么的提示，那是另一回事）
+  assert.doesNotMatch(context(send('start', 'other')), /技能/);
   fs.mkdirSync(path.join(C.SKILLS, 'a'));
   fs.writeFileSync(path.join(C.SKILLS, 'a', 'SKILL.md'), '---\nname: 技能甲\n---\n');
   assert.match(context(send('prompt', 's')), /技能甲/);

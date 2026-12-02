@@ -124,7 +124,7 @@ test('没有主控对话记录、记录文件不在：照样拼出材料，写�
   assert.deepEqual(material.missing, ['主控对话（没找到这个项目的主控对话记录）', '共享上下文（还没有记录）', '任务图（还没有任务）']);
   // 记录指向的文件不在了
   C.writeSessionState({ session:'gone', project:'甲', event:'prompt', t:Date.now(), transcript:path.join(C.STATE, '不在.jsonl') });
-  assert.ok(B.findTranscript('甲').file);
+  assert.deepEqual(B.findTranscript('甲').files.map((x) => x.file), [path.join(C.STATE, '不在.jsonl')]);
   assert.equal(B.fallbackBrief({ project:'甲', topic:'议题' }).missing[0], '主控对话（主控对话记录读不到了）');
   // 共享上下文和任务图：进行中、待做、待验收、卡住的全列，完成的只带最近 5 条
   fs.mkdirSync(path.dirname(R.contextFile('甲')), { recursive:true });
@@ -212,6 +212,42 @@ test('原文摘录按块分字数：对话很长时，最近的对话、共享�
   assert.ok(brief.includes('t1 进行中') && brief.includes('t2 卡住'), '任务图');
   assert.ok(brief.includes('更早的摘要：很早的摘要'));
   assert.deepEqual(room.meta.briefMissing, []);
+});
+
+test('同项目开着几个主控对话：每个对话一小节、带各自最后一条；读不到的跳过；原文摘录仍不超过 2500 字', async (t) => {
+  const { C, B, root } = await setup(t, { brief:'exit' });
+  const write = (name, title, last) => {
+    const file = path.join(root, name + '.jsonl');
+    const rows = Array.from({ length:40 }, (_, i) => i % 2
+      ? { type:'assistant', message:{ content:[{ type:'text', text:name + '第' + i + '条' + '答'.repeat(150) }] } }
+      : { type:'user', message:{ content:name + '第' + i + '条' + '问'.repeat(150) } });
+    fs.writeFileSync(file, [{ type:'custom-title', customTitle:title }, ...rows, { type:'assistant', message:{ content:[{ type:'text', text:last }] } }].map(L).join('\n') + '\n');
+    return file;
+  };
+  const a = write('甲对话', '额度显示改进', '甲的最后一句');
+  const b = write('乙对话', '登录页重构', '乙的最后一句');
+  C.writeSessionState({ session:'aaaa1111', project:'甲', event:'prompt', t:Date.now() - 1000, transcript:a });
+  C.writeSessionState({ session:'bbbb2222', project:'甲', event:'stop', t:Date.now(), transcript:b });
+  // 已经结束的对话不算
+  C.writeSessionState({ session:'cccc3333', project:'甲', event:'end', t:Date.now(), transcript:write('丙对话', '结束了', '丙的最后一句') });
+  const found = B.findTranscript('甲');
+  assert.deepEqual(found.files.map((x) => x.label), ['登录页重构', '额度显示改进']);
+  const brief = B.fallbackBrief({ project:'甲', topic:'议题' });
+  assert.ok([...brief.brief].length <= 2500, String([...brief.brief].length));
+  assert.equal([...brief.brief.matchAll(/### 对话「/g)].length, 2);
+  for (const s of ['### 对话「额度显示改进」', '### 对话「登录页重构」', '甲的最后一句', '乙的最后一句']) assert.ok(brief.brief.includes(s), s);
+  assert.ok(!brief.brief.includes('丙的最后一句'));
+  assert.ok(!brief.missing.some((m) => m.startsWith('主控对话')));
+  const material = await B.makeBrief({ project:'甲', topic:'议题' });
+  assert.ok(material.brief.includes('甲的最后一句') && material.brief.includes('乙的最后一句'));
+  // 一个读不到：只带另一个，不加小节标题
+  fs.rmSync(b);
+  const one = B.fallbackBrief({ project:'甲', topic:'议题' });
+  assert.ok(one.brief.includes('甲的最后一句') && !one.brief.includes('### 对话「'));
+  assert.ok(!one.missing.some((m) => m.startsWith('主控对话')));
+  // 都读不到
+  fs.rmSync(a);
+  assert.equal(B.fallbackBrief({ project:'甲', topic:'议题' }).missing[0], '主控对话（主控对话记录读不到了）');
 });
 
 test('压缩超时：到点杀掉，用原文摘录', async (t) => {
