@@ -6,3 +6,4 @@ mac/zk-home.json
 .zk-worktrees/
 .DS_Store
 skills/
+/roles/

@@ -180,6 +180,8 @@ console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSO
   assert.deepEqual(C.readJSON(args[args.indexOf('--output-schema') + 1]), f.cfoSchema);
   const payload = (s) => JSON.parse(s.split('\n本期数据\n')[1]);
   const copyPrompt = C.readJSON(path.join(f.financeDir, 'copy-args.json'))[1];
+  assert.equal(args.at(-1), C.getJob(daily.jobs.cfo).task);
+  assert.equal(copyPrompt, C.getJob(text.jobs.copy).task);
   // 两个派单入口：提示词里都没有提问原话和外派任务原文，只有编号
   for (const prompt of [args.at(-1), copyPrompt]) assert.doesNotMatch(prompt, /机密/);
   assert.deepEqual(payload(args.at(-1)), f.modelInput(daily));
