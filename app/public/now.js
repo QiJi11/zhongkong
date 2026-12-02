@@ -194,13 +194,15 @@
           ? ['', '已放弃']
           : j.needsHuman
             ? ['bad', '需要人工干预']
+            : j.substitutedBy
+            ? ['wait', '已换人接着做']
             : j.status === 'failed'
             ? ['bad', '已失败']
             : j.status === 'lost'
             ? ['bad', '已中断']
             : j.status === 'stopped'
               ? ['', '已停止']
-              : j.kind === 'codex' && j.mode === 'write'
+              : j.mode === 'write'
                 ? ['wait', '等主控验收']
                 : ['done', '已提交'];
     return h(
@@ -254,6 +256,23 @@
     return items;
   }
 
+  // 团队共享上下文：每项外派任务结束记一条，谁接手（包括额度用完换上来的）都从这里接着做
+  function sharedContext() {
+    const rows = (MON.context || []).slice(-6).reverse();
+    if (!rows.length) return h('div', { class: 'hud-empty', text: '外派任务做完一项就记一条，换人接着做时从这里接上。' });
+    return h(
+      'ul',
+      { class: 'recent' },
+      rows.map((e) => {
+        const r = roleById(e.role?.id) || e.role;
+        const how = e.coveringFor ? `（${engineText(e.engine)} 接替）` : '';
+        const tail = [e.summary, e.open ? '还剩：' + e.open : ''].filter(Boolean).join('；');
+        return h('li', { title: tail }, h('span', { class: 'when', text: hhmm(e.t) }),
+          h('span', { text: `${r?.name || engineText(e.engine)}${how}「${firstLine(e.task, 24)}」${e.status === 'done' ? '' : '没做完'}${tail ? '：' + firstLine(tail, 60) : ''}` }));
+      }),
+    );
+  }
+
   function nextList() {
     const order = taskOrder(T.tasks).filter((t) => t.status === 'todo' && t.who !== 'user');
     const list = [...order.filter(isReady), ...order.filter((t) => !isReady(t))].slice(0, 4);
@@ -286,7 +305,14 @@
       h(
         'div',
         { class: 'now-cols' },
-        h('section', {}, h('div', { class: 'col-h' }, h('span', { text: '主控' })), mainBox(p)),
+        h(
+          'section',
+          {},
+          h('div', { class: 'col-h' }, h('span', { text: '主控' })),
+          mainBox(p),
+          h('div', { class: 'col-h', style: { marginTop: '14px' } }, h('span', { text: '共享上下文' }), h('span', { text: MON.context?.length ? `最近 ${Math.min(6, MON.context.length)} 件` : '' })),
+          sharedContext(),
+        ),
         h(
           'section',
           {},
@@ -319,7 +345,7 @@
     if (!visible) return;
     await loadFeed();
     const p = currentProject();
-    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix]), S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.avatarUrl, r.faceUrl, r.crop?.face])]);
+    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix]), S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.avatarUrl, r.faceUrl, r.crop?.face])]);
     if (s !== sig || force) {
       sig = s;
       render();

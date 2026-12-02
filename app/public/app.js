@@ -801,8 +801,12 @@ function memberStatus(r, p) {
   const jobs = S.jobs.filter((j) => j.project === p.name && j.status === 'running' && roleForJob(j)?.id === r.id);
   if (jobs.length) {
     const j = jobs[0];
-    return { cls: 'busy', text: `${jobs.length > 1 ? jobs.length + ' 项外派任务 · ' : ''}${firstLine(j.title || j.task, 40)} · ${dur(j.started)}`, job: j };
+    const cover = j.coveringFor ? `${S.engines?.[j.kind]?.label || j.kind} 接替 · ` : '';
+    return { cls: 'busy', text: `${cover}${jobs.length > 1 ? jobs.length + ' 项外派任务 · ' : ''}${firstLine(j.title || j.task, 40)} · ${dur(j.started)}`, job: j };
   }
+  // 这一家额度用完、在冷却：派给这个职位的活会自动换别家接替
+  const cool = S.cooldowns?.[r.engine];
+  if (cool && !r.main) return { cls: 'needs', text: `额度用完 · 约 ${Math.max(1, Math.ceil((cool.until - Date.now()) / 60000))} 分钟后恢复，派来的活由别家接替` };
   if (r.main) {
     if (p.approvals?.length) return { cls: 'needs', text: '等你批准' };
     if (p.state === 'working') return { cls: 'busy', text: '工作中' };

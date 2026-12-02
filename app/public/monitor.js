@@ -19,6 +19,7 @@ async function loadFeed(force) {
     const d = await api(`/api/projects/${enc(p.name)}/feed?limit=800`);
     if (MON.project === p.name) {
       MON.events = d.events || [];
+      MON.context = d.context || [];
       MON.fetched = Date.now();
     }
   } catch {
@@ -35,7 +36,12 @@ const jobById = (id) => (id ? S.jobs.find((j) => j.id === id) : null) || null;
 const evRole = (e) => roleRef(e.role) || roleForJob(jobById(e.job) || { kind: e.kind, mode: e.mode });
 const TASK_ST = { todo: '待开始', doing: '进行中', review: '待验收', done: '已完成', blocked: '已卡住' };
 const KIND_TEXT = { 'claude:consult': '出建议', 'codex:write': '写代码', 'codex:review': '审查', 'codex:read': '调研', 'gemini:plan': '出方案', 'gemini:copy': '看文案', 'gemini:ask': '咨询' };
-const jobKindText = (j) => (j.mode === 'review' && j.round ? `第 ${j.round} 轮审查` : KIND_TEXT[`${j.kind}:${j.mode}`] || '处理任务');
+// 按位子的干活方式说（接替的外派任务是别家坐上来，干的还是这个位子的活）
+const MODE_TEXT = { consult: '出建议', write: '写代码', review: '审查', read: '调研', plan: '出方案', copy: '看文案', ask: '咨询' };
+const engineText = (e) => S.engines?.[e]?.label || e || '';
+const jobKindText = (j) =>
+  (j.mode === 'review' && j.round ? `第 ${j.round} 轮审查` : KIND_TEXT[`${j.kind}:${j.mode}`] || MODE_TEXT[j.mode] || '处理任务') +
+  (j.coveringFor ? `（${engineText(j.kind)} 接替 ${engineText(j.coveringFor)}）` : '');
 const byText = (by) => (by === 'user' ? '你' : by === 'zk' || by === 'claude' || !by ? '主控' : whoLabel(by));
 
 // 一条动态 → { who: 职位对象 | 'user' | 'main', to?, text, cls }。不想显示的返回 null
@@ -63,6 +69,7 @@ function eventLine(e) {
     case 'return': {
       const r = evRole(e);
       if (jobById(e.job)?.needsHuman) return { who: r, text: `需要人工干预${tid}`, cls: 'bad' };
+      if (e.status === 'failed' && jobById(e.job)?.quota) return { who: r, text: `${engineText(jobById(e.job).kind)}${jobById(e.job).quota.reason}，没做完${tid}`, cls: 'bad' };
       if (e.status === 'failed') return { who: r, text: `已失败${tid}`, cls: 'bad' };
       if (e.status === 'lost') return { who: r, text: `已中断${tid}`, cls: 'bad' };
       if (e.status === 'stopped') return { who: r, text: `已停止${tid}`, cls: '' };
@@ -73,6 +80,11 @@ function eventLine(e) {
       const res = bits.length ? bits.join('，') : firstLine(e.summary || '', 70);
       return { who: r, text: `提交了结果${tid}${res ? '：' + res : ''}`, cls: e.mustFix ? 'bad' : 'good' };
     }
+    case 'failover':
+      // 有人倒下了：同一个位子换一家接着做（没人能接就先停下，进待处理）
+      return e.to
+        ? { who: evRole(e), text: `${engineText(e.from)}${e.reason || '额度用完了'}，换 ${engineText(e.to)} 接着做${tid}`, cls: 'ask' }
+        : { who: evRole(e), text: `${engineText(e.from)}${e.reason || '额度用完了'}，别家也接不了，先停下${tid}`, cls: 'bad' };
     case 'adopt':
       return { who: main, text: `采纳了${evRole(e)?.name || ''}的改动${tid}`, cls: 'good' };
     case 'discard':
@@ -290,7 +302,7 @@ function processSteps(t) {
     steps.push({
       t: end,
       cls: bad || j.mustFix ? 'warn' : 'done',
-      what: j.needsHuman ? `${name}的外派任务需要人工干预` : j.status === 'failed' ? `${name}的外派任务已失败` : j.status === 'lost' ? `${name}的外派任务已中断` : j.status === 'stopped' ? `${name}已停止` : `${name}提交了结果`,
+      what: j.needsHuman ? `${name}的外派任务需要人工干预` : j.quota ? `${engineText(j.kind)}${j.quota.reason}，${j.substitutedBy ? '换人接着做' : '没人能接，先停下'}` : j.status === 'failed' ? `${name}的外派任务已失败` : j.status === 'lost' ? `${name}的外派任务已中断` : j.status === 'stopped' ? `${name}已停止` : `${name}提交了结果`,
       span: [start, end],
       res: bits.length ? bits.join('，') : j.summary ? firstLine(j.summary, 90) : '',
       bad: bad || !!j.mustFix,

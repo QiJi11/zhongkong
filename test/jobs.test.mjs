@@ -73,7 +73,8 @@ test('Gemini 动了文件先自己核对：没改成的只记一句，改了、�
     "const fs = require('node:fs');",
     "const prompt = process.argv[process.argv.indexOf('-p') + 1];",
     'const out = (o) => console.log(JSON.stringify(o));',
-    "if (prompt.includes('都改')) {",
+    // 派活单在提示词最后；前面的共享上下文里会出现上一单的「都改」，不能拿它认
+    "if (prompt.trimEnd().endsWith('都改')) {",
     `  fs.writeFileSync(${JSON.stringify(path.join(dir, '新.md'))}, '新');`,
     `  fs.writeFileSync(${JSON.stringify(path.join(repo, 'a.md'))}, 'a.md');`,
     `  fs.writeFileSync(${JSON.stringify(path.join(repo, 'b.md'))}, '改了');`,

@@ -117,7 +117,10 @@ test('Claude 首单和追加要求都带技能，续接沿用会话号、指回�
   assert.deepEqual([next.parent, next.resumeSession, next.status], [child, 'session-result', 'done']);
   const brief = zk(['hook', 'start'], '{"session_id":"main"}');
   assert.match(brief, /项目经理/);
-  assert.doesNotMatch(brief, /大贤者|own\/SKILL\.md/);
+  // 技能那一节只列主控兼任的职位；后面的共享上下文会写到大贤者做过的事，那是该有的
+  const [skillBrief, shared] = brief.split('（中控记下的团队共享上下文');
+  assert.doesNotMatch(skillBrief, /大贤者|own\/SKILL\.md/);
+  assert.match(shared, /大贤者（Claude）「原问题」完成：最终建议/);
 });
 
 test('Claude 未填模型时取配置，缺 result 时取最后的助手正文，报错或空回复都记失败', async (t) => {

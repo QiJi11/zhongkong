@@ -1,0 +1,164 @@
+// 接力：有人额度用完了换一家接着做；团队共享上下文
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { fixture, until } from './fixture.mjs';
+
+// 假的 Codex：写代码时先在副本里留一个半成品，然后报额度用完退出
+const FAKE_CODEX = [
+  '#!/usr/bin/env node',
+  "const fs = require('node:fs');",
+  'const args = process.argv.slice(2);',
+  "console.log(JSON.stringify({ type: 'thread.started', thread_id: 'codex-session' }));",
+  "if (args.some((a) => a.includes('workspace-write'))) fs.writeFileSync('half.txt', 'Codex 写了一半');",
+  "console.log(JSON.stringify({ type: 'error', message: \"You've hit your usage limit. Try again in 2 hours.\" }));",
+  'process.exit(1);',
+].join('\n');
+
+// 假的 Claude：每次调用记下参数；能改文件时在副本里接着写；审查时交回 json 代码块
+const fakeClaude = (calls) => [
+  '#!/usr/bin/env node',
+  "const fs = require('node:fs');",
+  'const args = process.argv.slice(2);',
+  "const prompt = args[args.indexOf('-p') + 1];",
+  `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+  "if (args.includes('acceptEdits')) fs.writeFileSync('rest.txt', 'Claude 接着写完');",
+  "const review = '```json\\n' + JSON.stringify({ summary: '看过了', must_fix: [{ file: 'a.txt', line: 1, problem: '有问题', why: '会出错', fix: '改掉' }], suggestions: [] }) + '\\n```';",
+  "const text = prompt.includes('只交回一个 json 代码块') ? review : '## 改了什么\\n- rest.txt：写完了\\n## 测试结果\\n没跑，验收时请跑：node --test\\n## 没做完 / 拿不准的地方\\n还差文档';",
+  "console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'claude-session' }));",
+  "console.log(JSON.stringify({ type: 'result', result: text, is_error: false, usage: { input_tokens: 1, output_tokens: 1 } }));",
+].join('\n');
+
+async function setup(t) {
+  const f = await fixture(t);
+  const { C, home, project } = f;
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: project, encoding: 'utf8' });
+  git('init', '-q');
+  fs.writeFileSync(path.join(project, 'a.txt'), '原来的');
+  git('add', '-A');
+  git('commit', '-qm', '起点');
+  const codex = path.join(home, 'fake-codex');
+  const claude = path.join(home, 'fake-claude');
+  const calls = path.join(home, 'claude-calls.jsonl');
+  fs.writeFileSync(codex, FAKE_CODEX, { mode: 0o755 });
+  fs.writeFileSync(claude, fakeClaude(calls), { mode: 0o755 });
+  f.config({ failover: { enabled: true }, codex: { command: codex }, claude: { command: claude, model: 'claude-test' } });
+  const R = await import(pathToFileURL(path.join(home, 'lib/relay.mjs')));
+  const claudeCalls = () => C.readText(calls).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const settled = async (id) => {
+    assert.ok(await until(() => C.getJob(id) && C.getJob(id).status !== 'running', 8000), '未结束：' + id);
+    return C.getJob(id);
+  };
+  return { ...f, git, R, claudeCalls, settled };
+}
+
+test('认出额度用完、挑接替的人、取出还剩什么', async (t) => {
+  const { R } = await setup(t);
+  const q = (s) => R.detectQuota(s);
+  assert.deepEqual(q("You've hit your usage limit. Try again in 2 hours."), { reason: '套餐额度用完了', minutes: 120, until: null });
+  assert.equal(q('Claude AI usage limit reached|1764633600').until, 1764633600000);
+  assert.equal(q('{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}').reason, '账号额度用完了');
+  assert.equal(q('API Error: 402 insufficient balance').reason, '余额不足');
+  assert.equal(q('Error: 额度不足，请充值').reason, '额度用完了');
+  assert.equal(q('Too Many Requests, retry in 30 minutes').minutes, 30);
+  assert.equal(q('TypeError: cannot read properties of undefined'), null);
+  // 写代码的位子只有 Claude 能接；只读的按顺序找没在冷却、没试过的
+  const until = Date.now() + 60000;
+  assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'write' }, { cool: {} }), 'claude');
+  assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'write' }, { cool: { claude: { until } } }), null);
+  assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'review' }, { cool: {}, order: ['claude', 'codex', 'gemini'] }), 'claude');
+  assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'review' }, { cool: { claude: { until } }, order: ['claude', 'codex', 'gemini'] }), 'gemini');
+  assert.equal(R.pickSubstitute({ kind: 'claude', mode: 'review', coveringFor: 'codex', failoverTried: ['codex', 'claude'] }, { cool: {}, order: ['claude', 'codex', 'gemini'] }), 'gemini');
+  assert.equal(R.openItems('## 改了什么\n- x\n## 没做完 / 拿不准的地方\n无'), '');
+  assert.equal(R.openItems('## 没做完 / 拿不准的地方\n还差文档\n和测试'), '还差文档 和测试');
+});
+
+test('写代码的额度用完：Claude 在同一个副本里接着写，任务图、共享上下文、zk wait 都接上；冷却期间新派的活直接换人', async (t) => {
+  const { C, R, zk, project, claudeCalls, settled } = await setup(t);
+  C.addTask('甲', { title: '做个功能', who: 'backend' });
+  const out = zk(['codex', 'write', project, '做个功能：写两个文件', '--task', 't1']);
+  const id = out.match(/工单号：(\S+)/)[1];
+  assert.ok(await until(() => C.getJob(id)?.substitutedBy, 8000), '没换人');
+  const orig = C.getJob(id);
+  const sub = await settled(orig.substitutedBy);
+  assert.deepEqual([orig.status, orig.quota.reason, orig.failingOver], ['failed', '套餐额度用完了', undefined]);
+  assert.deepEqual([sub.kind, sub.mode, sub.coveringFor, sub.substituteFor, sub.worktree, sub.role.id, sub.status, sub.model],
+    ['claude', 'write', 'codex', id, orig.worktree, 'backend', 'done', 'claude-test']);
+  assert.deepEqual(sub.changes.sort(), ['?? half.txt', '?? rest.txt']);
+  // 接替的 Claude：只能在副本里改文件、不能跑命令；看得到接替说明、前一位留下的改动和原派活单
+  const [call] = claudeCalls();
+  assert.equal(fs.realpathSync(call.cwd), fs.realpathSync(orig.worktree));
+  assert.equal(call.args[call.args.indexOf('--permission-mode') + 1], 'acceptEdits');
+  assert.equal(call.args[call.args.indexOf('--tools') + 1], 'Read,Glob,Grep,Edit,Write,MultiEdit');
+  assert.equal(call.args[call.args.indexOf('--disallowedTools') + 1], 'Bash');
+  assert.ok(!call.args.includes('--add-dir'));
+  const prompt = call.args[call.args.indexOf('-p') + 1];
+  for (const s of ['接替写代码的规矩', '# 接替说明', '「后端大师」这个位子原来由 Codex 在做', '?? half.txt', '# 本次：写代码（接替）', '做个功能：写两个文件'])
+    assert.ok(prompt.includes(s), '提示词里没有：' + s);
+  // 任务图：两单都挂在 t1 上，接替的做完就待验收
+  const task = C.loadTasks('甲').tasks.find((x) => x.id === 't1');
+  assert.deepEqual([task.status, task.who, task.jobs], ['review', 'backend', [id, sub.id]]);
+  // Codex 冷却到报错里说的两小时后
+  const cool = R.cooldowns().codex;
+  assert.equal(cool.reason, '套餐额度用完了');
+  assert.ok(Math.abs(cool.until - Date.now() - 2 * 3600000) < 60000);
+  const ev = C.recentEvents().find((e) => e.event === 'failover');
+  assert.deepEqual([ev.job, ev.from, ev.to, ev.newJob, ev.taskId], [id, 'codex', 'claude', sub.id, 't1']);
+  // 共享上下文：两条都记下了，接替那条带着还剩什么
+  const ctx = R.readContext('甲');
+  assert.deepEqual(ctx.map((e) => [e.job, e.status, e.engine, e.coveringFor, e.summary, e.open, e.changes]), [
+    [id, 'failed', 'codex', undefined, 'Codex套餐额度用完了', undefined, 1],
+    [sub.id, 'done', 'claude', 'codex', 'rest.txt：写完了', '还差文档', 2],
+  ]);
+  // zk wait 原单：跟到接替那一单，说明换过人
+  const waited = zk(['wait', id]);
+  assert.match(waited, new RegExp(`^注意：${id} 中途换过人（${id} → ${sub.id}）：Codex套餐额度用完了，换 Claude 接着做。`));
+  assert.match(waited, /还差文档/);
+  assert.match(zk(['result', id]), new RegExp(`Codex套餐额度用完了，换人接着做了：${sub.id}`));
+  assert.match(zk(['result', sub.id]), /接替：Claude 替 Codex 坐「后端大师」/);
+  // 冷却期间再派写代码：直接换 Claude，并且带上共享上下文
+  const second = zk(['codex', 'write', project, '第二件事']);
+  assert.match(second, /注意：Codex套餐额度用完了（约 1\d\d 分钟后恢复），这一单换 Claude 接替来做。/);
+  assert.match(second, /已派出：后端大师（Claude 写代码（接替 Codex））/);
+  const j2 = await settled(second.match(/工单号：(\S+)/)[1]);
+  assert.deepEqual([j2.kind, j2.coveringFor, j2.status], ['claude', 'codex', 'done']);
+  const p2 = claudeCalls()[1].args[claudeCalls()[1].args.indexOf('-p') + 1];
+  assert.match(p2, /# 团队共享上下文（这个项目最近 2 件事/);
+  assert.match(p2, /后端大师（Claude 替 Codex 顶上）「做个功能：写两个文件」完成：rest\.txt：写完了（改了 2 个文件）；还剩：还差文档/);
+  // 接替写的也能采纳
+  zk(['adopt', sub.id, '接替写完的功能']);
+  for (const n of ['half.txt', 'rest.txt']) assert.ok(fs.existsSync(path.join(project, n)), n);
+  // 手动解除冷却
+  assert.match(zk(['cooldown']), /Codex：套餐额度用完了，约 1\d\d 分钟后恢复/);
+  assert.match(zk(['cooldown', 'clear', 'codex']), /已解除 Codex 的冷却/);
+  assert.deepEqual(R.cooldowns(), {});
+  // 新开的主控对话：开头带上共享上下文
+  const start = JSON.parse(zk(['hook', 'start'], '{"session_id":"main"}'));
+  assert.match(start.hookSpecificOutput.additionalContext, /团队共享上下文[\s\S]*后端大师（Claude 替 Codex 顶上）/);
+});
+
+test('只读的位子：审查由 Claude 接着审，结果照常解析；谁都接不了就放进待处理，任务标卡住', async (t) => {
+  const { C, R, zk, project, claudeCalls, settled, config } = await setup(t);
+  fs.writeFileSync(path.join(project, 'a.txt'), '改过的');
+  const id = zk(['codex', 'review', project, '看看这次改动']).match(/工单号：(\S+)/)[1];
+  assert.ok(await until(() => C.getJob(id)?.substitutedBy, 8000), '没换人');
+  const sub = await settled(C.getJob(id).substitutedBy);
+  assert.deepEqual([sub.kind, sub.mode, sub.coveringFor, sub.role.id, sub.status, sub.mustFix, sub.suggestions], ['claude', 'review', 'codex', 'reviewer', 'done', 1, 0]);
+  const call = claudeCalls()[0];
+  assert.ok(call.args.includes('--add-dir') && !call.args.includes('acceptEdits'));
+  assert.equal(call.args[call.args.indexOf('--disallowedTools') + 1], 'Edit');
+  assert.match(C.readText(C.jobResult(sub.id)), /有问题/);
+  // Claude 也在冷却、只许 Claude 接：没人能接
+  R.setCooldown('claude', { until: Date.now() + 3600000, reason: '套餐额度用完了' });
+  R.clearCooldown('codex');
+  config({ failover: { enabled: true, order: ['claude'] }, codex: { command: C.loadConfig().codex.command }, claude: C.loadConfig().claude });
+  C.addTask('甲', { title: '查资料', who: 'research' });
+  const lone = zk(['role', 'research', project, '查一下', '--task', 't1']).match(/工单号：(\S+)/)[1];
+  const j = await settled(lone);
+  assert.ok(await until(() => C.listInbox().some((i) => i.key === `failover:${lone}`), 5000), '没进待处理');
+  assert.deepEqual([j.status, j.substitutedBy, C.loadTasks('甲').tasks[0].status], ['failed', undefined, 'blocked']);
+  assert.equal(C.listInbox().find((i) => i.key === `failover:${lone}`).title, '调研员套餐额度用完了，没人能接着做');
+});
