@@ -515,7 +515,7 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 }
 .flow-panel h3 { margin: 0 0 12px; font-size: 14px; display: flex; align-items: center; justify-content: space-between; }
 .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
-.field > span { font-size: 12px; color: var(--ink2); font-weight: 500; }
+.field > span, .role-doc > label { font-size: 12px; color: var(--ink2); font-weight: 500; }
 .field input, .field textarea, .field select {
   width: 100%;
   padding: 7px 10px;
@@ -870,6 +870,8 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .badge.add .i { width: 30px; height: 30px; }
 
 /* 职位编辑 */
+.role-doc textarea { font-family: var(--mono); }
+.role-doc-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; color: var(--ink3); overflow-wrap: anywhere; }
 .role-form { display: grid; grid-template-columns: 220px 1fr; gap: 0 24px; }
 .role-form h3 { grid-column: 1 / -1; }
 .role-form .preview { display: flex; flex-direction: column; gap: 10px; }

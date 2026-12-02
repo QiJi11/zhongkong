@@ -140,14 +140,16 @@ test('Claude 未填模型时取配置，缺 result 时取最后的助手正文�
   }
 });
 
-test('后台钩子无输出、无事件和对话状态，self 职位仍只打印原提示', async (t) => {
+test('后台钩子无输出、无事件和对话状态，self 职位只打印提示和它的职责说明', async (t) => {
   const { C, zk, project, home } = await setup(t);
   assert.deepEqual(C.ENGINES.claude.modes, ['self', 'consult']);
   assert.equal(C.MODE_LABEL.consult, '后台顾问（只读）');
   assert.equal(C.roleReadOnly(C.findRole(sage.name)), true);
   const editor = C.findRole('主编');
   assert.equal(C.roleReadOnly(editor), false);
-  assert.equal(zk(['role', '主编', project, '看稿']), '「主编」是 Claude Code 上的职位，就是你自己。直接以主编的身份做：' + editor.desc + '\n');
+  const editorDoc = C.roleDoc(editor).text;
+  assert.match(editorDoc, /^# 主编\n/);
+  assert.equal(zk(['role', '主编', project, '看稿']), '「主编」是 Claude Code 上的职位，就是你自己。直接以主编的身份做：' + editor.desc + '\n\n' + editorDoc + '\n');
   assert.deepEqual(C.readJobs(), []);
   const envFile = path.join(home, 'hook-env');
   for (const event of ['start', 'prompt', 'permission', 'stop', 'end']) {

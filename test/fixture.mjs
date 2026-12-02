@@ -18,6 +18,8 @@ export async function fixture(t) {
     fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });
     fs.copyFileSync(path.join(repo, f), path.join(home, f));
   }
+  const roleDocs = path.join(repo, 'rules/roles');
+  if (fs.existsSync(roleDocs)) fs.cpSync(roleDocs, path.join(home, 'rules/roles'), { recursive: true });
   const cli = path.join(home, 'lib/zk.mjs');
   const C = await import(pathToFileURL(path.join(home,'lib/core.mjs')));
   const H = await import(pathToFileURL(path.join(home,'lib/history.mjs')));

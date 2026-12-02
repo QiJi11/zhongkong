@@ -369,6 +369,40 @@
     const name = h('input', { value: r.name, maxlength: '12', placeholder: '比如：测试员', required: true });
     const desc = h('textarea', { placeholder: '这个职位负责什么、完成后需要提交什么。主控给它外派任务时会一并告诉它。' });
     desc.value = r.desc || '';
+    const docUrl = `/api/roles/${enc(r.id)}/doc`;
+    const docInput = h('textarea', { id: 'roleDocText', rows: 14, disabled: !isNew, placeholder: `# 职位名
+## 一句话
+## 负责什么
+## 不负责什么
+## 什么时候派给我
+## 派活时要给我什么
+## 怎么干活
+## 提交什么
+## 做完的标准` });
+    const noDoc = `尚无说明，保存后写入 roles/${r.id}.md`;
+    const docNote = h('small', { text: isNew ? noDoc : '正在读取职责说明…' });
+    let savedDoc = isNew ? '' : null;
+    const showDoc = (doc) => {
+      docInput.value = doc.text;
+      savedDoc = docInput.value;
+      docInput.disabled = saveButton.disabled;
+      docNote.textContent = doc.file ? `${doc.custom ? '你改过的' : '默认说明'} · ${doc.file}` : noDoc;
+      docReset.hidden = !(doc.custom && doc.hasDefault);
+    };
+    const docReset = h('button', {
+      type: 'button', class: 'link', text: '恢复默认', hidden: true,
+      onclick: async () => {
+        if (!(await confirmDlg('恢复默认职责说明？', '你保存的说明和当前输入的修改都会被默认说明替换。', '恢复默认', true))) return;
+        docInput.disabled = docReset.disabled = saveButton.disabled = true;
+        try {
+          showDoc(await api(docUrl, { method: 'POST', body: { reset: true } }));
+        } catch (e) {
+          err.textContent = '恢复职责说明失败：' + e.message;
+        } finally {
+          docInput.disabled = docReset.disabled = saveButton.disabled = false;
+        }
+      },
+    });
     const engine = h('select', {}, Object.entries(ENGINE_NAME).map(([k, v]) => h('option', { value: k, text: v })));
     engine.value = r.engine;
     const mode = h('select');
@@ -529,13 +563,13 @@
     );
     const err = h('p', { class: 'form-error' });
 
-    const save = async () => {
-      err.textContent = '';
+    let roleSaved = !isNew;
+    const saveRole = async () => {
       r.name = name.value.trim();
       r.desc = desc.value.trim();
       // 模型那一项藏起来的（主控、会议席位的 Claude 职位）照旧用职位上原来的
       if (!model.hidden) r.model = modelSel.value === OWN ? modelOwn.value.trim() : modelSel.value;
-      if (!model.hidden && !r.model) return (err.textContent = '请选一个模型，或者在「自己填…」里写上模型名');
+      if (!model.hidden && !r.model) throw new Error('请选一个模型，或者在「自己填…」里写上模型名');
       r.mode = mode.value;
       if (hasEffort()) r.effort = effort.value;
       else delete r.effort;
@@ -544,23 +578,52 @@
       const skills = skillBoxes.map((l) => l.querySelector('input')).filter((c) => c.checked).map((c) => c.value);
       if (skills.length) r.skills = skills;
       else delete r.skills;
-      if (!r.name) return (err.textContent = '请填写职位名称');
+      if (!r.name) throw new Error('请填写职位名称');
       let list = S.roles.map(clean);
       if (r.main) list = list.map((x) => ({ ...x, main: false }));
-      if (isNew) list.push(r);
+      if (isNew && (!roleSaved || !list.some((x) => x.id === r.id))) list.push(r);
       else list = list.map((x) => (x.id === r.id ? r : x));
+      await api('/api/roles', { method: 'POST', body: { roles: list } });
+      roleSaved = true;
+    };
+    const saveAvatar = async () => {
+      if (av.reset || av.library || av.dataUrl) await api(`/api/roles/${enc(r.id)}/avatar`, { method: 'POST', body: av.reset ? { reset: true } : av.library ? { library: av.library } : { dataUrl: av.dataUrl, focus: av.focus } });
+      else if (!focusRow.hidden && av.focus !== role?.focus) await api(`/api/roles/${enc(r.id)}/avatar`, { method: 'POST', body: { focus: av.focus } });
+    };
+    let docOnly = false;
+    const save = async () => {
+      if (saveButton.disabled) return;
+      err.textContent = '';
+      docInput.disabled = saveButton.disabled = docReset.disabled = true;
       try {
-        await api('/api/roles', { method: 'POST', body: { roles: list } });
-        if (av.reset || av.library || av.dataUrl) await api(`/api/roles/${enc(r.id)}/avatar`, { method: 'POST', body: av.reset ? { reset: true } : av.library ? { library: av.library } : { dataUrl: av.dataUrl, focus: av.focus } });
-        else if (!focusRow.hidden && av.focus !== role?.focus) await api(`/api/roles/${enc(r.id)}/avatar`, { method: 'POST', body: { focus: av.focus } });
-        $('roleDlg').close();
+        if (!docOnly) {
+          await saveRole();
+          if (isNew) {
+            await saveAvatar();
+            docOnly = true;
+          }
+        }
+        if (savedDoc !== null && docInput.value !== savedDoc) showDoc(await api(docUrl, { method: 'POST', body: { text: docInput.value } }));
+        if (!isNew) await saveAvatar();
+        // 保存期间点了取消、又打开了别的职位：弹框里已经是别人的表单，不能替它关掉（会丢它的草稿）
+        if (form.contains(docInput)) $('roleDlg').close();
         toast(isNew ? `已新建「${r.name}」` : `已保存「${r.name}」`);
         sig = '';
         refresh();
       } catch (e) {
-        err.textContent = e.message;
+        err.textContent = docOnly ? '职位已经建好了，职责说明没保存：' + e.message : e.message;
+        if (docOnly && form.contains(docInput)) {
+          saveButton.textContent = '保存说明';
+          for (const group of form.querySelectorAll('.preview, .field, .role-skills')) {
+            if (!group.contains(docInput)) group.inert = true;
+          }
+        }
+      } finally {
+        saveButton.disabled = docReset.disabled = false;
+        docInput.disabled = savedDoc === null;
       }
     };
+    const saveButton = h('button', { class: 'btn primary', type: 'button', text: isNew ? '新建' : '保存', onclick: save });
     const del = async () => {
       if (r.main) return (err.textContent = '主控不能删。先把别的 Claude 职位设为主控。');
       if (!(await confirmDlg(`删除职位「${r.name}」？`, '任务图中分配给它的任务会保留，并显示为「原职位已删除」，请记得改派给其他职位。', '删除', true))) return;
@@ -593,6 +656,8 @@
         {},
         h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '职位名称' }), name), h('div', { class: 'field' }, h('span', { text: '工牌颜色' }), colorBox)),
         h('label', { class: 'field' }, h('span', { text: '职责' }), desc),
+        h('div', { class: 'field role-doc' }, h('label', { for: 'roleDocText', text: '详细职责说明' }), docInput,
+          h('div', { class: 'role-doc-note' }, docNote, docReset)),
         h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '使用工具' }), engine), h('label', { class: 'field' }, h('span', { text: '工作方式' }), mode)),
         h('div', { class: 'row2' }, h('div', { class: 'field' }, h('span', { text: '模型' }), model, modelHint), effortRow),
         mainRow,
@@ -605,7 +670,7 @@
         { class: 'dlg-actions' },
         !isNew ? h('button', { class: 'btn danger', type: 'button', text: '删除职位', style: { marginRight: 'auto' }, onclick: del }) : null,
         h('button', { class: 'btn', type: 'button', text: '取消', 'data-close': '' }),
-        h('button', { class: 'btn primary', type: 'button', text: isNew ? '新建' : '保存', onclick: save }),
+        saveButton,
       ),
     );
     form.onsubmit = (e) => {
@@ -614,6 +679,7 @@
     };
     syncEngine();
     $('roleDlg').showModal();
+    if (!isNew) api(docUrl).then(showDoc).catch((e) => { docNote.textContent = '读取职责说明失败：' + e.message; });
     // 模型列表还没拿到：拿到后把下拉框换成真的列表（对话框还开着、还是这个职位时）
     if (!catalog)
       loadCatalog().then(() => {
