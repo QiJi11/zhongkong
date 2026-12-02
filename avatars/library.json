@@ -19,5 +19,7 @@
   "ai-chatgpt-reviewer.webp": { "name": "ChatGPT · 审查官", "face": [278, 36.1, 5], "card": [132, 13.2, 6.8] },
   "ai-chatgpt-research.webp": { "name": "ChatGPT · 调研员", "face": [308, 45.9, 4.6], "card": [146, 41.1, 6.4] },
   "ai-chatgpt-checker.webp": { "name": "ChatGPT · 核查员", "face": [255, 46.5, 4.7], "card": [121, 37.9, 7.2] },
-  "ai-chatgpt-cfo.webp": { "name": "ChatGPT · 首席财务官", "face": [255, 48.8, 3.9], "card": [121, 46, 5.8] }
+  "ai-chatgpt-cfo.webp": { "name": "ChatGPT · 首席财务官", "face": [255, 48.8, 3.9], "card": [121, 46, 5.8] },
+  "ai-gemini-ideas.webp": { "name": "Gemini · 点子王", "face": [301, 49.9, 8.8], "card": [120, 49.4, 1.2] },
+  "ai-gemini-copywriter.webp": { "name": "Gemini · 文案高手", "face": [294, 52.6, 4.8], "card": [140, 56, 6.8] }
 }
