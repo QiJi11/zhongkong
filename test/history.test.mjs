@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   parseCodex, parseGemini, parseClaude, skillUses, problemCodes, copyText,
-  contextWindow, latestClaudeContext, watchdogSessions,
+  contextWindow, latestClaudeContext, watchdogSessions, sessionTitle,
 } from '../lib/history.mjs';
 import * as C from '../lib/core.mjs';
 import { fixture, lines } from './fixture.mjs';
@@ -412,4 +413,23 @@ test('历史：报表的文字解读失败算出问题，「仅看异常」和�
   C.appendEvent({ event: 'report', t: 110, project: null, kind: 'daily', id: '2026-11-29', status: 'text-failed' });
   C.appendEvent({ event: 'report', t: 120, project: null, kind: 'daily', id: '2026-11-28', status: 'closed' });
   assert.deepEqual(H.eventPage(q('problems=1&type=report')).events.map((e) => e.id), ['2026-11-29']);
+});
+
+test('sessionTitle：取最后一条 custom-title，文件变长只读新加的，没有标题给 null', (t) => {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'zk-title-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 's.jsonl');
+  const row = (o) => JSON.stringify(o) + '\n';
+  assert.equal(sessionTitle(path.join(dir, '不在.jsonl')), null);
+  assert.equal(sessionTitle(null), null);
+  fs.writeFileSync(file, row({ type:'user', message:{ content:'"custom-title" 只是用户说的话' } }));
+  assert.equal(sessionTitle(file), null);
+  fs.appendFileSync(file, row({ type:'custom-title', customTitle:'额度显示改进' }) + 'x'.repeat(200000) + '\n');
+  assert.equal(sessionTitle(file), '额度显示改进');
+  fs.appendFileSync(file, row({ type:'assistant', message:{ content:[] } }));
+  assert.equal(sessionTitle(file), '额度显示改进');
+  fs.appendFileSync(file, row({ type:'custom-title', customTitle:'  改过的标题 ' }) + row({ type:'custom-title', customTitle:'' }));
+  assert.equal(sessionTitle(file), '改过的标题');
+  fs.writeFileSync(file, row({ type:'custom-title', customTitle:'换了文件' }));
+  assert.equal(sessionTitle(file), '换了文件');
 });
