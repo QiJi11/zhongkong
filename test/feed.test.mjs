@@ -45,6 +45,10 @@ test('主控动作按工具取描述、文件名或模式，命令只取首行�
   for (const name of ['Agent', 'Task']) assert.equal(describe(name, { description: '核对计数', prompt: '详细要求' }), '派子任务：核对计数');
   for (const name of ['WebSearch', 'WebFetch']) assert.equal(describe(name, { url: '网页地址' }), '查网页');
   assert.equal(describe('KillShell', { shell_id: '对话内容' }), '用 KillShell');
+  // 主控写的描述是英文时，页面那句中文里换成笼统的说法
+  assert.equal(describe('Bash', { description: 'Read the notification text tab', command: 'cat 通知.txt' }), '运行命令');
+  assert.equal(describe('Bash', { description: 'Run 测试', command: 'node --test' }), 'Run 测试');
+  for (const name of ['Agent', 'Task']) assert.equal(describe(name, { description: 'Check counts' }), '派子任务');
 });
 
 test('工具缺字段时仍有简短动作，缺工具名时返回空', () => {

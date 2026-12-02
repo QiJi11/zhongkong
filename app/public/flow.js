@@ -85,9 +85,7 @@
   // 卡片上的实时信息：派出去的活（最近 3 个）、主控正在做的那一步（只放在主控最近在做的那张卡上）
   function liveTaskId(tasks) {
     if (!mainAction(currentProject())) return null;
-    const mine = tasks.filter((t) => t.status === 'doing' && isMainHat(t.who));
-    mine.sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
-    return mine[0]?.id || null;
+    return mainDoing(tasks)?.id || null;
   }
   function extrasOf(t, liveId) {
     const chips = t.status === 'done' ? [] : taskJobs(t).slice(-3);

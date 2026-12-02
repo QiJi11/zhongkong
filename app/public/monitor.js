@@ -185,6 +185,11 @@ const isClaudeWho = (who) => who !== 'user' && roleForWho(who)?.engine === 'clau
 const HELPER_ROLES = new Set(['temp', 'secretary']);
 const isHelperWho = (who) => HELPER_ROLES.has(roleForWho(who)?.id);
 const isMainHat = (who) => isClaudeWho(who) && !isHelperWho(who);
+// 主控这会儿在做的那件事：主控自己名下进行中的、最近动过的那个；没有就看小时工、秘书名下的（主控兼任它们时也是在这个对话里做）
+function mainDoing(tasks) {
+  const latest = (pick) => tasks.filter((t) => t.status === 'doing' && pick(t.who)).sort((a, b) => String(b.updated).localeCompare(String(a.updated)))[0];
+  return latest(isMainHat) || latest(isHelperWho) || null;
+}
 
 // 每个任务在第几层（第几列，从 0 数）：前置里最深的那个再往后一层
 function taskLevels(tasks) {
@@ -335,7 +340,7 @@ function processSteps(t) {
     else if (t.status === 'todo' && thawWait(t)) steps.push({ cls: 'next frozen', what: thawText(thawWait(t)) });
     else if (t.status === 'todo') steps.push({ cls: 'next', what: wait.length ? `等 ${wait.join('、')} 做完` : '可以开始了' });
     else if (t.status === 'doing' && isClaudeWho(t.who)) {
-      const act = isMainHat(t.who) ? mainAction(currentProject()) : '';
+      const act = mainDoing(T.tasks)?.id === t.id ? mainAction(currentProject()) : '';
       steps.push({ cls: 'doing', what: `${whoLabel(t.who)}在做`, res: act ? `正在：${act}` : '' });
     } else if (t.status === 'blocked') steps.push({ cls: 'warn', what: '已卡住', res: t.note || '', bad: true });
   }

@@ -72,6 +72,8 @@
     const tags = [];
     if (r.main) tags.push(h('span', { class: 'tag main', text: '主控' }));
     if (r.readOnly) tags.push(h('span', { class: 'tag', text: '只读' }));
+    const cov = S.covers?.[r.id];
+    if (cov) tags.push(h('span', { class: 'tag cover', text: `${S.engines?.[cov.engine]?.label || cov.engine} 顶班` }));
     const el = h(
       'div',
       { class: 'badge' },
@@ -94,7 +96,7 @@
     // 技能库里的开关还在保存时先不重画，免得刚点的开关闪回去；存完会再刷新一次
     if (tab === 'skills' && pending) return;
     const box = tab === 'roles' ? $('badgeGrid') : $('skillLib');
-    const s = JSON.stringify([tab, S.roles, S.skills, S.skillsMissing]);
+    const s = JSON.stringify([tab, S.roles, S.skills, S.skillsMissing, S.covers]);
     if (s === sig && box.childElementCount) return;
     sig = s;
     if (tab === 'roles') loadCatalog(); // 先在后台把模型列表拿好，点开职位时就不用等
@@ -505,6 +507,52 @@
             : '派给它时，中控在后台用 Gemini 跑，只读：按规矩不改文件，万一改了会在「待处理」里提醒你。';
     };
     mainBox.addEventListener('change', syncModel);
+    // 额度快用完时：自动交给谁顶班、先问我、不换；也能现在就让别家顶班或提前还回去。主控兼任的 Claude 职位换不了人，不显示
+    const engineName = (e) => S.engines?.[e]?.label || e;
+    const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const onLow = h('select');
+    const coverInfo = h('small', { class: 'model-note' });
+    const coverRow = h('div', { class: 'field' }, h('span', { text: '额度快用完时' }), onLow, coverInfo);
+    const coverTargets = () => (r.mode === 'write' ? ['claude'] : ['claude', 'codex', 'gemini']).filter((e) => e !== r.engine);
+    const coverAct = (text, body) =>
+      h('button', {
+        class: 'link',
+        type: 'button',
+        text,
+        onclick: async () => {
+          try {
+            S.covers = (await api('/api/cover', { method: 'POST', body: { role: r.id, ...body } })).covers;
+            syncCover();
+            sig = '';
+            refresh();
+          } catch (e) {
+            err.textContent = e.message;
+          }
+        },
+      });
+    const syncCover = () => {
+      coverRow.hidden = r.engine === 'claude' && r.mode !== 'consult';
+      if (coverRow.hidden) return;
+      const cur = onLow.dataset.touched ? onLow.value : r.onLow || '';
+      fill(
+        onLow,
+        h('option', { value: '', text: '先问我（进「待处理」，我来选谁顶班）' }),
+        coverTargets().map((e) => h('option', { value: e, text: `自动交给 ${engineName(e)} 顶班` })),
+        h('option', { value: 'none', text: '不换，用到额度用完为止' }),
+      );
+      onLow.value = [...onLow.options].some((o) => o.value === cur) ? cur : '';
+      const cov = !isNew && S.covers?.[r.id];
+      if (cov) return fill(coverInfo, `现在由 ${engineName(cov.engine)} 顶班，约 ${hhmm(cov.until)} 还给 ${engineName(cov.from)}。`, ' ', coverAct('现在就还回去', { off: true }));
+      const low = S.lowQuota?.[r.engine];
+      const now = !isNew && r.engine === startEngine ? coverTargets().flatMap((e) => [' ', coverAct(`现在就交给 ${engineName(e)}`, { engine: e })]) : [];
+      fill(
+        coverInfo,
+        `${engineName(r.engine)} 的 5 小时额度用到 ${S.warnAt ?? 85}% 算快用完了：派给它的活会让它先留交接，再按这里的选择换人，额度恢复后自动还回去。` +
+          (low ? `现在已用 ${low.used}%。` : ''),
+        ...now,
+      );
+    };
+    onLow.addEventListener('change', () => (onLow.dataset.touched = '1'));
     const startEngine = r.engine;
     const syncEngine = () => {
       r.engine = engine.value;
@@ -518,6 +566,7 @@
       modelOwn.hidden = true;
       syncModels();
       syncModel();
+      syncCover();
       paint();
     };
     engine.addEventListener('change', syncEngine);
@@ -526,6 +575,7 @@
       if (r.mode === 'consult') mainBox.checked = false;
       syncEffort();
       syncModel();
+      syncCover();
     });
     const colorBox = h('div', { class: 'colors' });
     const drawColors = () =>
@@ -578,6 +628,8 @@
       const skills = skillBoxes.map((l) => l.querySelector('input')).filter((c) => c.checked).map((c) => c.value);
       if (skills.length) r.skills = skills;
       else delete r.skills;
+      if (!coverRow.hidden && onLow.value) r.onLow = onLow.value;
+      else delete r.onLow;
       if (!r.name) throw new Error('请填写职位名称');
       let list = S.roles.map(clean);
       if (r.main) list = list.map((x) => ({ ...x, main: false }));
@@ -660,6 +712,7 @@
           h('div', { class: 'role-doc-note' }, docNote, docReset)),
         h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '使用工具' }), engine), h('label', { class: 'field' }, h('span', { text: '工作方式' }), mode)),
         h('div', { class: 'row2' }, h('div', { class: 'field' }, h('span', { text: '模型' }), model, modelHint), effortRow),
+        coverRow,
         mainRow,
         note,
       ),

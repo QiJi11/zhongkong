@@ -7,12 +7,12 @@
   function sentence(p, running, waitCount) {
     const main = mainRole();
     const parts = [];
-    const doingMine = T.tasks.filter((t) => t.status === 'doing' && isMainHat(t.who));
+    const cur = mainDoing(T.tasks);
     const asks = p.approvals || [];
     if (asks.length) parts.push(h('span', { class: 'wt', text: `主控在 Claude 桌面软件里等你批准${asks.length > 1 ? `（${asks.length} 处）` : ''}` }));
     else if (p.state === 'working') {
-      parts.push('主控在');
-      parts.push(doingMine.length ? h('span', { class: 'hi', text: `做「${firstLine(doingMine[0].title, 24)}」` }) : h('span', { class: 'hi', text: '工作' }));
+      parts.push(cur && isHelperWho(cur.who) ? `主控以${whoLabel(cur.who)}的身份在` : '主控在');
+      parts.push(cur ? h('span', { class: 'hi', text: `做「${firstLine(cur.title, 24)}」` }) : h('span', { class: 'hi', text: '工作' }));
       const act = mainAction(p);
       if (act) parts.push(`，正在${firstLine(act, 30)}`);
     } else if (p.state === 'idle') parts.push('主控当前空闲');
@@ -128,7 +128,9 @@
 
   function mainBox(p) {
     const main = mainRole();
-    const doingMine = T.tasks.filter((t) => t.status === 'doing' && isMainHat(t.who));
+    // 主控自己名下进行中的；没有、而主控正在干活时，列它兼任小时工、秘书在做的那件
+    const mineDoing = T.tasks.filter((t) => t.status === 'doing' && isMainHat(t.who));
+    const doingMine = mineDoing.length ? mineDoing : p.state === 'working' ? [mainDoing(T.tasks)].filter(Boolean) : [];
     const act = mainAction(p);
     const asks = p.approvals || [];
     const stText = asks.length ? '待批准' : { working: '工作中', idle: '空闲', off: '未运行' }[p.state] || p.state;
@@ -140,7 +142,7 @@
       'div',
       { class: 'box2' + (asks.length ? ' ask' : p.state === 'working' ? ' live' : '') },
       h('div', { class: 'who' }, avatar(main), h('div', {}, h('b', { text: main?.name || '主控' }), h('small', { text: `主控 · ${prettyModel(main?.model || '')}` })), h('span', { class: `pill2 ${asks.length ? 'needs' : p.state}`, text: stText })),
-      ...doingMine.slice(0, 3).map((t) => h('button', { class: 'ttl', type: 'button', onclick: () => openProcess(t.id) }, h('span', { class: 'id', text: t.id }), t.title)),
+      ...doingMine.slice(0, 3).map((t) => h('button', { class: 'ttl', type: 'button', onclick: () => openProcess(t.id) }, h('span', { class: 'id', text: t.id }), t.title, isHelperWho(t.who) ? `（${whoLabel(t.who)}）` : '')),
       act ? h('div', { class: 'act' }, h('span', { class: 'spin' }), h('span', { text: act })) : null,
       mine.length
         ? h(

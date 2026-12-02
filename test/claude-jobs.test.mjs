@@ -140,6 +140,20 @@ test('Claude 未填模型时取配置，缺 result 时取最后的助手正文�
   }
 });
 
+test('Claude 上的职位带 --task：任务标成进行中、记在这个职位名下；冻着的不动', async (t) => {
+  const { C, zk, project } = await setup(t);
+  // 带 --task：没有外派任务可挂，任务直接标成进行中、记在这个职位名下
+  const task = C.addTask('甲', { title: '整理文档' });
+  const marked = zk(['role', '小时工', project, '整理文档', '--task', task.id]);
+  assert.ok(marked.startsWith(`已把 ${task.id} 标成进行中（小时工）。做完 zk task done ${task.id}`));
+  assert.ok(marked.includes('直接以小时工的身份做：'));
+  assert.deepEqual([C.loadTasks('甲').tasks[0].status, C.loadTasks('甲').tasks[0].who], ['doing', 'temp']);
+  assert.match(zk(['role', '小时工', project, '再做', '--task', 't99']), /^任务 t99：没有任务 t99\n/);
+  const later = C.addTask('甲', { title: '冻着的', frozen: true, by: 'user' });
+  assert.throws(() => zk(['role', '小时工', project, '做', '--task', later.id]), /冻结/);
+  assert.equal(C.loadTasks('甲').tasks.find((x) => x.id === later.id).status, 'todo');
+});
+
 test('后台钩子无输出、无事件和对话状态，self 职位只打印提示和它的职责说明', async (t) => {
   const { C, zk, project, home } = await setup(t);
   assert.deepEqual(C.ENGINES.claude.modes, ['self', 'consult']);

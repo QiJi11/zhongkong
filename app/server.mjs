@@ -3,7 +3,6 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import zlib from 'node:zlib';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as C from '../lib/core.mjs';
@@ -13,8 +12,10 @@ import * as history from '../lib/history.mjs';
 import { runFreezeReminders } from '../lib/freeze.mjs';
 import { startTaskPlan, taskPlanResult } from '../lib/task-plan.mjs';
 import { financeDir, getReport, listReports, quotaSampler, reportScheduler } from '../lib/finance.mjs';
-import { cooldowns, readContext } from '../lib/relay.mjs';
+import { chooseCover, covers, cooldowns, readContext, releaseCover, startCover, watchQuota } from '../lib/relay.mjs';
+import { span } from '../lib/voices.mjs';
 import { modelCatalog, modelLabels } from '../lib/models.mjs';
+import { claudeUsage, codexUsage, lowQuota } from '../lib/usage.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -58,7 +59,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '31';
+export const ZK_VERSION = '32';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -75,6 +76,7 @@ function projectStates() {
 }
 
 function snapshotState() {
+  const usage = { claude: claudeUsage(), codex: codexUsage(), gemini: null };
   cfg = C.loadConfig();
   const states = projectStates();
   const jobs = C.listJobs(200);
@@ -118,7 +120,11 @@ function snapshotState() {
     ...skillsState(),
     engines: C.ENGINES,
     cooldowns: cooldowns(),
-    usage: { claude: claudeUsage(), codex: codexUsage(), gemini: null },
+    usage,
+    // 额度快用完的（过了 failover.warnAt）和正在顶班的职位：成员栏、职位页标出来
+    lowQuota: Object.fromEntries(Object.keys(C.ENGINES).map((e) => [e, lowQuota(e, { usage, cfg })]).filter(([, l]) => l)),
+    covers: covers(),
+    warnAt: cfg.failover?.warnAt ?? 85,
     modelLabels: modelLabels(),
     models: {
       claude: cfg.claude.model,
@@ -164,13 +170,6 @@ function jobDiff(job) {
 const HOME = process.env.HOME || '';
 
 // ---------- 额度 ----------
-// Claude：状态栏或最近一次活跃时的每小时采样更新这两个窗口
-function claudeUsage() {
-  const u = C.readJSON(path.join(C.STATE, 'usage-claude.json'), null);
-  if (!u?.rate_limits) return null;
-  const win = (w) => (w && w.used_percentage != null ? { used: w.used_percentage, resetsAt: w.resets_at ? w.resets_at * 1000 : null } : null);
-  return { updated: u.updated || u.t, short: win(u.rate_limits.five_hour), long: win(u.rate_limits.seven_day), shortLabel: '5 小时', longLabel: '7 天' };
-}
 function claudeContexts() {
   return C.readJSON(path.join(C.STATE, 'usage-claude.json'), {})?.contexts || {};
 }
@@ -182,66 +181,6 @@ function projectContext(project, s, contexts) {
   return { used: Math.round((1000 * c.used) / c.window) / 10, tokens: c.used, size: c.window };
 }
 
-// Codex：它在本地会话记录里记的额度（token_count 事件里的 rate_limits）
-let codexCache = { t: 0, v: null };
-function codexRolloutFiles() {
-  const base = path.join(HOME, '.codex', 'sessions');
-  const files = [];
-  const dirs = (d) => {
-    try {
-      return fs.readdirSync(d).filter((x) => /^\d+$/.test(x)).sort().reverse();
-    } catch {
-      return [];
-    }
-  };
-  for (const y of dirs(base).slice(0, 2))
-    for (const m of dirs(path.join(base, y)).slice(0, 2))
-      for (const d of dirs(path.join(base, y, m)).slice(0, 3)) {
-        const dir = path.join(base, y, m, d);
-        try {
-          for (const f of fs.readdirSync(dir))
-            if (/^rollout-.*\.jsonl(\.zst)?$/.test(f)) files.push({ f: path.join(dir, f), m: fs.statSync(path.join(dir, f)).mtimeMs });
-        } catch {}
-      }
-  return files.sort((a, b) => b.m - a.m).slice(0, 6);
-}
-function readRollout(file) {
-  const raw = fs.readFileSync(file);
-  if (!file.endsWith('.zst')) return raw.toString('utf8');
-  // 新版 Codex 会把记录压缩成 .zst；较新的 Node 自带解压
-  if (zlib.zstdDecompressSync) return zlib.zstdDecompressSync(raw).toString('utf8');
-  return '';
-}
-function codexUsage() {
-  if (Date.now() - codexCache.t < 15000) return codexCache.v;
-  let v = null;
-  try {
-    for (const { f, m } of codexRolloutFiles()) {
-      const lines = readRollout(f).split('\n');
-      for (let i = lines.length - 1; i >= 0 && !v; i--) {
-        if (!lines[i].includes('rate_limits')) continue;
-        try {
-          const o = JSON.parse(lines[i]);
-          const rl = o.payload?.rate_limits || o.rate_limits || o.msg?.rate_limits;
-          if (rl?.primary || rl?.secondary) {
-            const win = (w) => (w && w.used_percent != null ? { used: w.used_percent, resetsAt: w.resets_at ? w.resets_at * 1000 : null, minutes: w.window_minutes } : null);
-            const label = (w, d) => (w?.window_minutes ? (w.window_minutes >= 1440 ? `${Math.round(w.window_minutes / 1440)} 天` : `${Math.round(w.window_minutes / 60)} 小时`) : d);
-            v = {
-              updated: o.timestamp ? new Date(o.timestamp).getTime() : m,
-              short: win(rl.primary),
-              long: win(rl.secondary),
-              shortLabel: label(rl.primary, '5 小时'),
-              longLabel: label(rl.secondary, '每周'),
-            };
-          }
-        } catch {}
-      }
-      if (v) break;
-    }
-  } catch {}
-  codexCache = { t: Date.now(), v };
-  return v;
-}
 
 // ---------- 主控现在在做什么：读 Claude Code 的会话记录 ----------
 // fromHook：决定项目状态的那个对话的记录文件
@@ -592,6 +531,32 @@ async function handleApi(req, res, url) {
     }
   }
 
+  // 待处理里点了选项（比如额度快用完时「交给 Claude」）：照选的做，再把这一条标成已处理
+  if (parts[1] === 'inbox' && parts[2] && parts[3] === 'choose' && method === 'POST') {
+    const item = C.listInbox().find((i) => i.id === parts[2]);
+    if (!item) return send(res, 404, { error: '这一条已经处理过了' });
+    const choice = item.choices?.[Number(body?.index)];
+    if (!choice) return send(res, 400, { error: '没有这个选项' });
+    try {
+      if (choice.action === 'cover') chooseCover(choice);
+    } catch (e) {
+      return send(res, 400, { error: e.message });
+    }
+    C.resolveInbox(item.id);
+    return send(res, 200, { ok: true, covers: covers() });
+  }
+  // 顶班：{ role, engine } 让这一家临时坐这个职位；{ role, off: true } 提前还回去
+  if (parts[1] === 'cover' && method === 'POST' && !parts[2]) {
+    try {
+      const role = C.findRole(String(body?.role || ''));
+      if (!role) throw new Error('没有这个职位');
+      if (body.off === true) releaseCover(role.id);
+      else startCover(role, String(body.engine || ''), { usage: { claude: claudeUsage(), codex: codexUsage(), gemini: null } });
+      return send(res, 200, { covers: covers() });
+    } catch (e) {
+      return send(res, 400, { error: e.message });
+    }
+  }
   if (parts[1] === 'inbox' && parts[2] && parts[3] === 'resolve' && method === 'POST') {
     C.resolveInbox(parts[2]);
     return send(res, 200, { ok: true });
@@ -648,12 +613,23 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   // 定时的活（出报表、读额度、进度监控、冻结提醒、会议落实提醒）只在用户正在用的那个中控（配置里的端口）上跑：
   // 开发时另起的测试后台（ZK_PORT 换了端口）和它共用数据，一起跑会重复派单、重复花额度、重复提醒
   const primary = PORT === Number(cfg.port || 7788);
+  // 额度快用完：按职位的预设换人顶班，没预设的进待处理让用户选；到点的顶班还回去。每件事发一条通知
+  function quotaTick() {
+    for (const ev of watchQuota({ usage: { claude: claudeUsage(), codex: codexUsage(), gemini: null } })) {
+      // 通知里不写工具名，只说职位（文字在 lib/voices.mjs）
+      const 职位 = ev.role.name;
+      if (ev.kind === 'start') C.macNotify(...C.noticeArgs('cover-start', { 职位, 时长: span(ev.rec.until - Date.now()) }));
+      else if (ev.kind === 'ask') C.macNotify(...C.noticeArgs('cover-ask', { 职位, 比例: ev.low.used }, { link: C.pageLink({ inbox: ev.item.id }) }));
+      else if (ev.kind === 'end') C.macNotify(...C.noticeArgs('cover-end', { 职位 }));
+    }
+  }
   if (primary) setInterval(() => {
     financeTick();
     try {
       history.runMainWatchdog();
       runFreezeReminders();
       followUp();
+      quotaTick();
     } catch (e) { console.error('看门狗检查失败', e.message); }
   }, 60000).unref();
   const shutdown = async () => {

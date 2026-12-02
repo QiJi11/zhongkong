@@ -41,6 +41,13 @@ test('钩子给每个对话写最新状态；两个对话时旧的结束不影�
   assert.deepEqual(Object.keys(latest).sort(), ['event', 'project', 'session', 't', 'transcript']);
   assert.equal(latest.transcript, '/对话/new-session.jsonl');
   assert.equal(projectSessionStates(records).get('甲').state, 'working');
+  // 干活中途压缩上下文（SessionStart，source 是 compact）：还在干活；空闲时手动压缩的照常算空闲
+  hook('start', 'new-session', { source: 'compact' });
+  assert.deepEqual([C.readSessionState('new-session').event, C.readSessionState('new-session').t], ['prompt', latest.t]);
+  hook('stop', 'new-session');
+  hook('start', 'new-session', { source: 'compact' });
+  assert.equal(C.readSessionState('new-session').event, 'start');
+  hook('prompt', 'new-session');
   // 太久没动的不算
   const old = C.sessionStateFile('new-session');
   fs.utimesSync(old, new Date(Date.now() - 8 * 86400000), new Date(Date.now() - 8 * 86400000));

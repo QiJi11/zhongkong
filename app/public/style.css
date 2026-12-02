@@ -360,6 +360,7 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
   white-space: nowrap;
 }
 .tag.main { background: color-mix(in srgb, var(--claude) 15%, transparent); color: color-mix(in srgb, var(--claude) 80%, var(--ink)); }
+.tag.cover { background: color-mix(in srgb, var(--st-review) 14%, transparent); color: var(--st-review); }
 
 .view { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .card-empty { flex: 1; display: grid; place-items: center; padding: 40px; }
