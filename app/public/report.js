@@ -214,8 +214,11 @@
   // ---------- 图 4：额度变化（两条折线） ----------
   function quotaLines(r) {
     const q = r.quota || {};
+    // 平时画短窗口（5 小时）；这一期只有长窗口（比如 7 天）的数据时就画长窗口，不当成没记录
     const mk = (key, name, src, lab, lab2, a, b) => {
-      const pts = (src?.samples || []).filter((s) => s[a] != null).map((s) => ({ t: s.t, v: s[a], v2: s[b] })).sort((x, z) => x.t - z.t);
+      const samples = src?.samples || [];
+      if (!samples.some((s) => s[a] != null) && samples.some((s) => s[b] != null)) [a, b, lab, lab2] = [b, a, lab2, lab];
+      const pts = samples.filter((s) => s[a] != null).map((s) => ({ t: s.t, v: s[a], v2: s[b] })).sort((x, z) => x.t - z.t);
       return { key, name, lab, lab2, pts };
     };
     return [mk('claude', 'Claude', q.claude, '5 小时', '7 天', 'five', 'seven'), mk('codex', 'Codex', q.codex, q.codex?.shortLabel || '5 小时', q.codex?.longLabel || '', 'short', 'long')];
