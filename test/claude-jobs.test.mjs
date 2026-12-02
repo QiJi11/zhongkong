@@ -56,8 +56,9 @@ test('Claude 顾问用职位模型和只读工具，任务图、结果、事件�
   const job = await finished(id);
   const { args, cwd, background } = invocation();
   assert.deepEqual([background, cwd, args[0]], ['1', fs.realpathSync(project), '-p']);
+  // --settings 关掉项目和用户配置里的钩子：JSON 是单独一个参数
   assert.deepEqual(args.slice(2), ['--output-format', 'stream-json', '--verbose', '--model', sage.model, '--strict-mcp-config',
-    '--add-dir', C.ROOT, '--tools', 'Read,Glob,Grep', '--allowedTools', 'Read', 'Glob', 'Grep',
+    '--settings', '{"disableAllHooks":true}', '--add-dir', C.ROOT, '--tools', 'Read,Glob,Grep', '--allowedTools', 'Read', 'Glob', 'Grep',
     '--disallowedTools', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', '--effort', 'high']);
   assert.ok(args[1].startsWith(C.readText(path.join(C.RULES, 'CLAUDE-BG.md')) + '\n\n---\n# 你在团队里的职位：大贤者'));
   assert.ok(args[1].endsWith('# 本次：顾问（只读）\n当前目录：' + project + '\n\n问题'));
@@ -106,6 +107,7 @@ test('Claude 首单和追加要求都带技能，续接沿用会话号、指回�
   const { args } = invocation();
   assert.equal(args[args.indexOf('--model') + 1], '指定模型');
   assert.deepEqual(args.slice(-4), ['--effort', 'high', '--resume', 'session-result']);
+  assert.equal(args[args.indexOf('--settings') + 1], '{"disableAllHooks":true}');
   assert.ok(args[1].startsWith('追加\n\n（规矩同前：只读，不改任何文件；交回格式同前。）\n\n# 技能\n'));
   assert.ok(args[1].includes(path.join(C.SKILLS, 'own', 'SKILL.md')) && args[1].includes(path.join(C.SKILLS, 'asked', 'SKILL.md')));
   const request = await api(f);

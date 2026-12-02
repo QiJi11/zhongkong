@@ -1318,7 +1318,7 @@
             h(
               'div',
               { class: 'mt-sum-err' },
-              h('span', { text: `任务没能写进任务图：${R.taskErr}。勾选内容已保留，请再试一次。` }),
+              h('span', { text: `任务没能写进任务图：${R.taskErr}。勾选内容已保留。` }),
               h('button', { class: 'btn small', type: 'button', text: '重新加入', disabled: !!gap || R.taskBusy, onclick: () => acceptTasks(keys()) }),
             ),
           );

@@ -11,7 +11,9 @@ import { parseFront, parseManager, parseNotes, parseSummary, visibleMessages } f
 const speech = (who, next = '按顺序') => '[轻重] 建议\n[正文]\n' + who + '发言\n[下一位] ' + next;
 const note = '[纸条]\n[类型] 潜在风险\n[对象] 后端\n[依据] 项目说明\n[内容] 后台专用消息\n[/纸条]';
 const summary = '[会议纪要]\n[已经定下的事]\n- 用户拍板甲\n[还有分歧的地方]\n无\n[建议任务]\n' +
-  '- 标题：发布 | 交给：你 | 等待：整理\n- 标题：整理 | 交给：后端大师 | 等待：前置\n- 标题：备选 | 交给：主编 | 等待：找不到\n[/会议纪要]';
+  '- 标题：发布 | 交给：你 | 等待：整理\n- 标题：整理 | 交给：后端大师 | 等待：无\n- 标题：备选 | 交给：主编 | 等待：无\n[/会议纪要]';
+// 「整理」要等任务图里已有的「前置」
+const withExisting = summary.replace('整理 | 交给：后端大师 | 等待：无', '整理 | 交给：后端大师 | 等待：前置');
 
 test('识别台前标记、纸条、核实、纪要和漏写标记的回复', () => {
   assert.deepEqual(parseFront('[跳过]'), { pass: true });
@@ -32,9 +34,17 @@ test('识别台前标记、纸条、核实、纪要和漏写标记的回复', ()
   }
   assert.equal(parseManager('[对用户说]\n' + speech('经理')).speech.text, '经理发言');
   assert.deepEqual(parseManager('旁听文字'), { recognized: false, checks: [], speech: null });
-  const { proposals } = parseSummary(summary, [{ name:'后端大师', id:'backend' }, { name:'主编', id:'editor' }], [{ title:'前置', id:'t9' }]);
+  const { proposals } = parseSummary(withExisting, [{ name:'后端大师', id:'backend' }, { name:'主编', id:'editor' }], [{ title:'前置', id:'t9' }]);
   assert.deepEqual(proposals.map((p) => [p.who, p.after]), [['user',['p2']],['backend',['t9']],['editor',[]]]);
   assert.throws(() => parseSummary('半份纪要', []), /完整/);
+  // 等待里写了、却找不到对应任务或建议的，不悄悄丢掉：整份纪要算没写成
+  const roles = [{ name:'后端大师', id:'backend' }, { name:'主编', id:'editor' }];
+  const lost = (wait) => withExisting.replace('等待：前置', '等待：' + wait);
+  assert.deepEqual(parseSummary(lost('发布、前置'), roles, [{ title:'前置', id:'t9' }]).proposals[1].after, ['p1','t9']);
+  for (const wait of ['找不到', '前置、找不到', '整理']) {
+    assert.throws(() => parseSummary(lost(wait), roles, [{ title:'前置', id:'t9' }]),
+      { status:422, message:'「整理」要等的「' + (wait === '整理' ? '整理' : '找不到') + '」找不到对应的任务或建议' });
+  }
 });
 
 // 临时目录中的三家可执行命令。只输出预设的 CLI 事件，并保存实际收到的参数。
@@ -49,6 +59,8 @@ function fakeCommand() {
   const seat = config.models[model];
   const text = codex ? args.at(-1) : option('-p');
   const dir = path.join(__dirname, 'calls.jsonl');
+  // 这一席之前已经调用过几次：Codex 按它取 usage 里预设的会话累计，Gemini 的 result 按它算会话累计
+  const n = fs.existsSync(dir) ? fs.readFileSync(dir, 'utf8').split('\n').filter((l) => l && JSON.parse(l).seat === seat).length : 0;
   fs.appendFileSync(dir, JSON.stringify({ args, seat, text, cwd:process.cwd(), meeting:process.env.ZK_MEETING }) + '\n');
   const answer = text.includes('现在散会，请') ? config.summary : config.answers[seat] || '[跳过]';
   const out = (v) => console.log(JSON.stringify(v));
@@ -61,12 +73,14 @@ function fakeCommand() {
       out({ type:'thread.started', thread_id:'thread-' + seat });
       out({ type:'item.completed', item:{ type:'reasoning', text:'私有思考' } });
       out({ type:'item.completed', item:{ type:'agent_message', text:answer } });
-      out({ type:'turn.completed', usage:{ input_tokens:3, cached_input_tokens:1, output_tokens:2 } });
+      out({ type:'turn.completed', usage:config.usage?.[seat]?.[n] || { input_tokens:3, cached_input_tokens:1, output_tokens:2 } });
     } else if (agy) {
       out({ event:'init', init:{ model }, conversation_id:'agy-' + seat });
       out({ step_update:{ step_type:'thinking', text_delta:'私有思考' } });
       out({ step_update:{ step_type:'agent_response', text_delta:answer } });
-      out({ event:'result', result:{ response:answer, usage:{ input_tokens:5, output_tokens:3 } } });
+      out({ step_update:{ step_index:0, step_type:'agent_response', state:'DONE', usage:{ input_tokens:5, output_tokens:3 } } });
+      // 和真实的一样：逐步的是这一次的，result 是整个会话到现在的累计
+      out({ event:'result', result:{ response:answer, usage:{ input_tokens:5 * (n + 1), output_tokens:3 * (n + 1) } } });
     } else {
       out({ type:'system', subtype:'init', session_id:'claude-' + seat });
       out({ type:'assistant', message:{ content:[{ type:'tool_use', name:'Read', input:{ file_path:'/项目/入口.js' } }] } });
@@ -75,6 +89,8 @@ function fakeCommand() {
       }
       out({ type:'result', result:answer, usage:{ input_tokens:10, cache_read_input_tokens:4, output_tokens:3 } });
     }
+    // 说完了（计量也交了）却出错退出
+    if (config.fail?.[seat] === 'metered') process.exitCode = 3;
   }, config.delay?.[seat] || 0);
 }
 
@@ -168,7 +184,8 @@ test('打断旧轮、跳过、发言超时与只请经理收口', async (t) => {
 });
 
 test('同项目暂停两张真实运行的假工单，散会续接或重派，勾选入图与提醒去重', async (t) => {
-  const { C, M, zk, open, home, project, config, fake } = await setup(t);
+  const { C, M, zk, open, plan, home, project, config, fake } = await setup(t);
+  plan({}, {}, { summary:withExisting });
   const cmd = path.join(home, 'worker.cjs');
   fs.writeFileSync(cmd, [
     '#!/usr/bin/env node', "const fs = require('node:fs');",
@@ -535,7 +552,12 @@ test('Claude 代表不带外接工具；每次发言第一段带轻重；没回�
   await room.run.done;
   const content = calls().find((c) => c.seat === 'content');
   assert.doesNotMatch(content.text, /seat-error|程序意外退出/);
-  for (const c of calls().filter((c) => ['content','pm'].includes(c.seat))) assert.ok(c.args.includes('--strict-mcp-config'));
+  // Claude 席位（首次和续接）都关掉 Claude 自己配置里的钩子
+  for (const c of calls().filter((c) => ['content','pm'].includes(c.seat))) {
+    assert.ok(c.args.includes('--strict-mcp-config'));
+    assert.equal(c.args[c.args.indexOf('--settings') + 1], '{"disableAllHooks":true}');
+  }
+  assert.ok(calls().some((c) => c.seat === 'content' && c.args.includes('--resume')));
   const deltas = events.filter(([e, d]) => e === 'delta' && d.seat === 'content').map(([, d]) => d);
   // 这一轮内容代表说了两次：每次的第一段都带轻重，后面的只有席位和文字
   const first = { seat:'content', text:'先', importance:'key', why:'要先定', replyTo:'后端代表' };
@@ -625,4 +647,59 @@ test('会议接口：retry、summary、skip 带席位，列表认出上次没走
   C.writeJSON(path.join(C.STATE, 'meetings', id, 'meta.json'), { ...meta, id, status:'open', ending:true });
   const listed = (await request('/api/meetings?status=open')).body.meetings.find((m) => m.id === id);
   assert.deepEqual([listed.ending, listed.endError], [false, '中控后台重启了，散会没走完，请再点一次「散会」']);
+});
+
+test('会议用量按每次发言记明细：Codex 续接只记这一次的，跨午夜各记各的时间，失败但有计量的也入账', async (t) => {
+  const { C, open, plan, calls } = await setup(t);
+  const room = open({ seats:['backend','pm'] });
+  // Codex 每次交的是整个会话到现在的累计
+  const totals = [[100, 40, 10], [250, 90, 30], [400, 150, 45]]
+    .map(([input_tokens, cached_input_tokens, output_tokens]) => ({ input_tokens, cached_input_tokens, output_tokens }));
+  const now = Date.now;
+  t.after(() => { Date.now = now; });
+  const times = [new Date(2026, 10, 30, 23, 59, 30).getTime(), new Date(2026, 11, 1, 0, 0, 30).getTime(), new Date(2026, 11, 1, 9, 0, 0).getTime()];
+  for (const [i, at] of times.entries()) {
+    plan({ backend:'[跳过]' }, {}, { usage:{ backend:totals }, fail:i === 2 ? { backend:'metered' } : {} });
+    Date.now = () => at;
+    room.startRound('say', { text:'第' + (i + 1) + '轮', mentions:['backend'] });
+    await room.run.done;
+    Date.now = now;
+  }
+  const backend = room.meta.seats.find((s) => s.seat === 'backend');
+  assert.deepEqual(calls().filter((c) => c.seat === 'backend').map((c) => c.args.includes('resume')), [false, true, true]);
+  assert.deepEqual(backend.usageLog, [
+    { t:times[0], ok:true, input:100, cached:40, output:10 },
+    { t:times[1], ok:true, input:150, cached:50, output:20 },
+    { t:times[2], ok:false, input:150, cached:60, output:15 },
+  ]);
+  assert.notEqual(new Date(times[0]).toDateString(), new Date(times[1]).toDateString());
+  // 席位累计由明细加总，等于会话最后的累计，不重复计
+  assert.deepEqual(backend.usage, { input:400, cached:150, output:45 });
+  assert.equal(backend.calls, 3);
+  assert.deepEqual([backend.state, room.messages.findLast((m) => m.kind === 'seat-error')?.reason], ['error', '程序意外退出']);
+  assert.deepEqual(room.usage().seats.find((s) => s.seat === 'backend'), { seat:'backend', calls:3, input:400, cached:150, output:45 });
+  const pm = room.meta.seats.find((s) => s.seat === 'pm');
+  assert.deepEqual(pm.usageLog.map((r) => [r.t, r.input, r.cached, r.output]), times.map((at) => [at, 10, 4, 3]));
+  assert.deepEqual(pm.usage, { input:30, cached:12, output:9 });
+  const saved = C.readJSON(path.join(room.dir, 'meta.json')).seats.find((s) => s.seat === 'backend');
+  assert.deepEqual([saved.usageLog, saved.usage], [backend.usageLog, backend.usage]);
+});
+
+test('前置对不上：纪要里等的任务找不到算纪要没写成，可以重新生成；纪要之后前置被删掉的，确认前就拒绝', async (t) => {
+  const { C, open, plan } = await setup(t);
+  plan({}, {}, { summary:withExisting });
+  const room = open();
+  await room.end();
+  assert.deepEqual([room.meta.status, room.meta.summaryPath, room.meta.summaryError],
+    ['ended', undefined, '「整理」要等的「前置」找不到对应的任务或建议']);
+  const first = C.addTask('甲', { title:'前置' });
+  await room.regenerateSummary();
+  assert.equal(room.meta.summaryError, null);
+  assert.deepEqual(room.meta.proposals.map((p) => p.after), [['p2'], [first.id], []]);
+  C.removeTask('甲', first.id);
+  assert.throws(() => room.accept(['p1','p2']), { status:400, message:'「整理」要等的任务 ' + first.id + ' 已经从任务图里删掉了，请取消勾选「整理」' });
+  assert.deepEqual([room.meta.decision, C.readJSON(path.join(room.dir, 'meta.json')).decision, C.loadTasks('甲').tasks.length], [null, null, 0]);
+  // 不勾它的照常确认
+  room.accept(['p3']);
+  assert.deepEqual(C.loadTasks('甲').tasks.map((t) => [t.title, t.after]), [['备选', []]]);
 });
