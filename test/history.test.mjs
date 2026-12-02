@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   parseCodex, parseGemini, parseClaude, skillUses, problemCodes, copyText,
-  contextWindow, latestClaudeContext, watchdogSessions, sessionTitle,
+  contextWindow, latestClaudeContext, watchdogSessions, sessionTitle, transcriptAction,
 } from '../lib/history.mjs';
+import { projectSessionList } from '../lib/feed.mjs';
 import * as C from '../lib/core.mjs';
 import { fixture, lines } from './fixture.mjs';
 const library = ['a', 'b', 'c', 'd'].map((id) => ({ id, name: '技能' + id, file: '/team/skills/' + id + '/SKILL.md' }));
@@ -432,4 +433,71 @@ test('sessionTitle：取最后一条 custom-title，文件变长只读新加的�
   assert.equal(sessionTitle(file), '改过的标题');
   fs.writeFileSync(file, row({ type:'custom-title', customTitle:'换了文件' }));
   assert.equal(sessionTitle(file), '换了文件');
+});
+
+test('transcriptAction：按记录文件缓存，同一项目两个对话的那一步各是各的', (t) => {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'zk-action-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const step = (name, input) => JSON.stringify({ type: 'assistant', timestamp: '2026-12-02T10:00:00Z', message: { content: [{ type: 'tool_use', name, input }] } }) + '\n';
+  const a = path.join(dir, 'a.jsonl');
+  const b = path.join(dir, 'b.jsonl');
+  const t0 = new Date(1764669600000);
+  fs.writeFileSync(a, step('Read', { file_path: '/x/甲.js' }));
+  fs.utimesSync(a, t0, t0);
+  fs.writeFileSync(b, step('Bash', { description: '运行测试', command: 'node --test' }));
+  assert.equal(transcriptAction(a).text, '看 甲.js');
+  assert.equal(transcriptAction(b).text, '运行测试');
+  // 大小和修改时间都没变：用 a 自己的缓存，不受 b 影响
+  fs.writeFileSync(a, step('Read', { file_path: '/x/乙.js' }));
+  fs.utimesSync(a, t0, t0);
+  assert.equal(transcriptAction(a).text, '看 甲.js');
+  assert.equal(transcriptAction(b).text, '运行测试');
+  fs.appendFileSync(a, step('Edit', { file_path: '/x/丙.js' }));
+  assert.equal(transcriptAction(a).text, '改 丙.js');
+  assert.equal(transcriptAction(b).text, '运行测试');
+  assert.equal(transcriptAction(path.join(dir, '不在.jsonl')), null);
+  assert.equal(transcriptAction(null), null);
+});
+
+test('projectSessionList：只列这个项目在线的对话，干活中的在前，doing 按任务上的对话号分，标题来自 custom-title', (t) => {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'zk-sessions-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const titled = path.join(dir, 'titled.jsonl');
+  const plain = path.join(dir, 'plain.jsonl');
+  fs.writeFileSync(titled, JSON.stringify({ type: 'custom-title', customTitle: '额度显示改进' }) + '\n');
+  fs.writeFileSync(plain, JSON.stringify({ type: 'user', message: { content: '你好' } }) + '\n');
+  const now = 1764669600000;
+  const records = [
+    { session: 'aaaaaaaa-1111', project: '甲', event: 'prompt', t: now - 60000, transcript: titled, approval: { since: now - 30000, message: '运行 rm' } },
+    { session: 'bbbbbbbb-2222', project: '甲', event: 'stop', t: now - 1000, transcript: plain },
+    { session: 'cccccccc-3333', project: '甲', event: 'resume', t: now - 120000, transcript: plain },
+    { session: 'dddddddd-4444', project: '甲', event: 'end', t: now - 500, transcript: plain },
+    { session: 'eeeeeeee-5555', project: '甲', event: 'stop', t: now - 5 * 3600000, transcript: plain },
+    { session: 'ffffffff-6666', project: '乙', event: 'prompt', t: now - 1000, transcript: plain },
+  ];
+  const tasks = [
+    { id: 't1', status: 'doing', session: 'aaaaaaaa-1111' },
+    { id: 't2', status: 'doing', session: 'bbbbbbbb-2222' },
+    { id: 't3', status: 'done', session: 'aaaaaaaa-1111' },
+    { id: 't4', status: 'doing' },
+    { id: 't5', status: 'doing', session: 'aaaaaaaa-1111' },
+  ];
+  const list = projectSessionList(records, {
+    project: '甲', tasks, nowMs: now, staleHours: 4,
+    detail: (r, state) => ({ title: sessionTitle(r.transcript), action: state === 'working' ? { text: '运行测试' } : null, context: { used: 12.5, tokens: 25000, size: 200000 } }),
+  });
+  assert.deepEqual(list.map((s) => [s.session, s.short, s.state, s.title]), [
+    ['aaaaaaaa-1111', 'aaaaaaaa', 'working', '额度显示改进'],
+    ['cccccccc-3333', 'cccccccc', 'working', null],
+    ['bbbbbbbb-2222', 'bbbbbbbb', 'idle', null],
+  ]);
+  assert.deepEqual(list.map((s) => s.doing), [['t1', 't5'], [], ['t2']]);
+  assert.deepEqual(list[0].approval, { since: now - 30000, message: '运行 rm' });
+  assert.equal(list[2].approval, null);
+  assert.equal(list[0].since, now - 60000);
+  assert.deepEqual(list[0].action, { text: '运行测试' });
+  assert.equal(list[2].action, null);
+  assert.deepEqual(list[0].context, { used: 12.5, tokens: 25000, size: 200000 });
+  assert.deepEqual(projectSessionList(records, { project: '丙', tasks, nowMs: now }), []);
+  assert.deepEqual(projectSessionList(null, { project: '甲', nowMs: now }), []);
 });

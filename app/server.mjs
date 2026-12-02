@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as C from '../lib/core.mjs';
-import { jobTitle, latestMainAction, projectEventStates, projectFeed, projectSessionStates } from '../lib/feed.mjs';
+import { jobTitle, projectEventStates, projectFeed, projectSessionList, projectSessionStates } from '../lib/feed.mjs';
 import { startMeeting, getMeeting, listMeetings, followUp, shutdownMeetings } from '../lib/meeting.mjs';
 import * as history from '../lib/history.mjs';
 import { runFreezeReminders } from '../lib/freeze.mjs';
@@ -70,18 +70,36 @@ if (!/UTF-?8/i.test(process.env.LANG || '')) process.env.LANG = 'en_US.UTF-8';
 // 一个状态文件都还没有（刚升级、还没有对话触发过新钩子）时，退回按事件文件里每个项目的最后一件事算。
 // 事件到状态的对应（STATE_OF_EVENT、isSessionEvent，含 resume：批准以后接着干活）在 lib/feed.mjs。
 // 等批准不改项目状态（之前在干活就还是干活中），还没批准的对话单独列在每个项目的 approvals 里
-function projectStates() {
-  const records = C.readSessionStates();
+function projectStates(records) {
   return records ? projectSessionStates(records) : projectEventStates(C.recentEvents());
+}
+
+// 这个项目开着的每个主控对话（页面上两个及以上时按对话分开显示）：字段见开发说明的 projects[].sessions。
+// 每个对话只读记录文件尾（正在干的那一步、上下文），标题走 sessionTitle 的增量缓存
+function projectSessions(p, records, contexts, nowMs) {
+  if (!records?.some((r) => r?.project === p.name)) return [];
+  return projectSessionList(records, {
+    project: p.name,
+    tasks: C.loadTasks(p.name).tasks,
+    nowMs,
+    staleHours: cfg.sessions?.staleHours ?? 4,
+    detail: (r, state) => ({
+      title: history.sessionTitle(r.transcript),
+      action: state === 'working' ? history.transcriptAction(r.transcript) : null,
+      context: r.transcript ? projectContext(p.name, r, contexts) : null,
+    }),
+  });
 }
 
 function snapshotState() {
   const usage = engineUsage();
   cfg = C.loadConfig();
-  const states = projectStates();
+  const records = C.readSessionStates();
+  const states = projectStates(records);
   const jobs = C.listJobs(200);
   const contexts = claudeContexts();
   const lib = avatarLibrary();
+  const nowMs = Date.now();
   const projects = C.listProjects().map((p) => {
     const s = states.get(p.name);
     const state = s?.state || 'off';
@@ -93,6 +111,7 @@ function snapshotState() {
       mainAction: state === 'working' ? mainActionFor(p, s.transcript) : null,
       runningJobs: jobs.filter((j) => j.project === p.name && j.status === 'running').length,
       context: s?.transcript ? projectContext(p.name, s, contexts) : null,
+      sessions: projectSessions(p, records, contexts, nowMs),
     };
   });
   return {
@@ -200,20 +219,9 @@ function transcriptFor(p, fromHook) {
   }
 }
 
-const mainActions = new Map();
+// 按记录文件缓存（history.transcriptAction）：同一项目几个对话各算各的，不会互相顶掉
 function mainActionFor(p, transcript) {
-  const file = transcriptFor(p, transcript);
-  if (!file) return null;
-  try {
-    const { size, mtimeMs } = fs.statSync(file);
-    const cached = mainActions.get(p.name);
-    if (cached?.file === file && cached.size === size && cached.mtimeMs === mtimeMs) return cached.action;
-    const action = latestMainAction(C.readTail(file, 64 * 1024, size));
-    mainActions.set(p.name, { file, size, mtimeMs, action });
-    return action;
-  } catch {
-    return null;
-  }
+  return history.transcriptAction(transcriptFor(p, transcript));
 }
 
 // ---------- HTTP ----------

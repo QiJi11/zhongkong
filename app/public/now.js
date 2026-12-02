@@ -9,7 +9,21 @@
     const parts = [];
     const cur = mainDoing(T.tasks);
     const asks = p.approvals || [];
-    if (asks.length) parts.push(h('span', { class: 'wt', text: `主控在 Claude 桌面软件里等你批准${asks.length > 1 ? `（${asks.length} 处）` : ''}` }));
+    // 开着两个及以上对话：一个个说（最多 3 个），「项目经理开着 2 个对话：「甲」在做「t5 登录页」，正在运行测试；「乙」空闲」
+    if (multiSession(p)) {
+      const ss = projectSessions(p);
+      parts.push(`${main?.name || '主控'}开着 ${ss.length} 个对话：`);
+      ss.slice(0, 3).forEach((s, i) => {
+        if (i) parts.push('；');
+        parts.push(h('span', { class: 'hi', text: `「${sessionLabel(s, 16)}」`, title: sessionLabel(s) }));
+        if (s.approval) return parts.push(h('span', { class: 'wt', text: '在等你批准' }));
+        if (s.state !== 'working') return parts.push('空闲');
+        const t = mainDoing(T.tasks, s.session);
+        parts.push(t ? `在做「${t.id} ${firstLine(t.title, 20)}」` : '在工作');
+        if (s.action?.text) parts.push(`，正在${firstLine(s.action.text, 30)}`);
+      });
+      if (ss.length > 3) parts.push(`；还有 ${ss.length - 3} 个对话`);
+    } else if (asks.length) parts.push(h('span', { class: 'wt', text: `主控在 Claude 桌面软件里等你批准${asks.length > 1 ? `（${asks.length} 处）` : ''}` }));
     else if (p.state === 'working') {
       parts.push(cur && isHelperWho(cur.who) ? `主控以${whoLabel(cur.who)}的身份在` : '主控在');
       parts.push(cur ? h('span', { class: 'hi', text: `做「${firstLine(cur.title, 24)}」` }) : h('span', { class: 'hi', text: '工作' }));
@@ -94,7 +108,9 @@
       .map(({ t, i }) => {
         if (cold(t) === 'frozen') return { id: t.id, pos: pos(i), what: '已冻结', cold: true };
         const job = taskJobs(t).find((j) => j.status === 'running');
-        const who = t.status === 'blocked' ? '' : job ? roleForJob(job)?.name || '' : isMainHat(t.who) ? '主控' : whoLabel(t.who);
+        // 开着几个对话时，主控名下的写是哪个对话在做
+        const sess = taskSession(t);
+        const who = t.status === 'blocked' ? '' : job ? roleForJob(job)?.name || '' : isMainHat(t.who) ? (sess ? `「${sessionLabel(sess, 8)}」` : '主控') : whoLabel(t.who);
         return { id: t.id, pos: pos(i), what: t.status === 'blocked' ? '已卡住' : `${who}在做`, bad: t.status === 'blocked' };
       });
     const groups = [];
@@ -126,6 +142,30 @@
     );
   }
 
+  const taskBtn = (t) => h('button', { class: 'ttl', type: 'button', onclick: () => openProcess(t.id) }, h('span', { class: 'id', text: t.id }), t.title, isHelperWho(t.who) ? `（${whoLabel(t.who)}）` : '');
+
+  // 开着两个及以上对话时主控那一栏每个对话一行：标题、状态、在做的任务、正在干的那一步、上下文用量
+  function sessionRow(s) {
+    const mine = T.tasks.filter((t) => t.status === 'doing' && t.session === s.session);
+    const first = mainDoing(mine, s.session);
+    const list = first ? [first, ...mine.filter((t) => t !== first)] : mine;
+    const c = s.context?.used != null ? s.context : null;
+    return h(
+      'li',
+      { class: 'sess' + (s.approval ? ' ask' : s.state === 'working' ? ' live' : '') },
+      h(
+        'div',
+        { class: 'sess-h' },
+        h('b', { text: sessionLabel(s, 20), title: sessionLabel(s) }),
+        c ? h('small', { text: `上下文 ${Math.round(c.used)}%` }) : null,
+        h('span', { class: `pill2 ${s.approval ? 'needs' : s.state}`, text: sessionStateText(s) }),
+      ),
+      ...list.slice(0, 2).map(taskBtn),
+      s.approval?.message ? h('div', { class: 'meta', text: firstLine(s.approval.message, 80) }) : null,
+      s.state === 'working' && s.action?.text ? h('div', { class: 'act' }, h('span', { class: 'spin' }), h('span', { text: s.action.text })) : null,
+    );
+  }
+
   function mainBox(p) {
     const main = mainRole();
     // 主控自己名下进行中的；没有、而主控正在干活时，列它兼任小时工、秘书在做的那件
@@ -142,8 +182,12 @@
       'div',
       { class: 'box2' + (asks.length ? ' ask' : p.state === 'working' ? ' live' : '') },
       h('div', { class: 'who' }, avatar(main), h('div', {}, h('b', { text: main?.name || '主控' }), h('small', { text: `主控 · ${prettyModel(main?.model || '')}` })), h('span', { class: `pill2 ${asks.length ? 'needs' : p.state}`, text: stText })),
-      ...doingMine.slice(0, 3).map((t) => h('button', { class: 'ttl', type: 'button', onclick: () => openProcess(t.id) }, h('span', { class: 'id', text: t.id }), t.title, isHelperWho(t.who) ? `（${whoLabel(t.who)}）` : '')),
-      act ? h('div', { class: 'act' }, h('span', { class: 'spin' }), h('span', { text: act })) : null,
+      ...(multiSession(p)
+        ? [h('ul', { class: 'sess-list' }, projectSessions(p).map(sessionRow))]
+        : [
+            ...doingMine.slice(0, 3).map(taskBtn),
+            act ? h('div', { class: 'act' }, h('span', { class: 'spin' }), h('span', { text: act })) : null,
+          ]),
       mine.length
         ? h(
             'ul',
@@ -217,8 +261,11 @@
 
   function waitCol(p) {
     const items = [];
-    for (const a of p.approvals || [])
-      items.push(h('div', { class: 'box2 ask' }, h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: '主控等你批准' }), h('small', { text: `在 Claude 桌面软件里批准 · ${ago(a.since)}` }))), a.message ? h('div', { class: 'meta', text: firstLine(a.message, 120) }) : null));
+    for (const a of p.approvals || []) {
+      // 开着几个对话时写是哪个对话在等
+      const s = multiSession(p) ? sessionOf(p, a.session) : null;
+      items.push(h('div', { class: 'box2 ask' }, h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: '主控等你批准' }), h('small', { text: `${s ? `「${sessionLabel(s, 16)}」 · ` : ''}在 Claude 桌面软件里批准 · ${ago(a.since)}` }))), a.message ? h('div', { class: 'meta', text: firstLine(a.message, 120) }) : null));
+    }
     // 「主控等你批准」的待处理和上面的待批准是同一件事，不重复列
     for (const it of S.inbox.filter((i) => i.project === p.name && !String(i.key || '').startsWith('claude-wait:'))) {
       items.push(
@@ -347,7 +394,7 @@
     if (!visible) return;
     await loadFeed();
     const p = currentProject();
-    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix]), S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.avatarUrl, r.faceUrl, r.crop?.face])]);
+    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix]), S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.avatarUrl, r.faceUrl, r.crop?.face])]);
     if (s !== sig || force) {
       sig = s;
       render();

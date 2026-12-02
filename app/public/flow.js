@@ -82,14 +82,11 @@
       : `${text}。主控目前未在工作，去 Claude 桌面软件发一句「继续」，它会接着做。`, null, 12000);
   }
 
-  // 卡片上的实时信息：派出去的活（最近 3 个）、主控正在做的那一步（只放在主控最近在做的那张卡上）
-  function liveTaskId(tasks) {
-    if (!mainAction(currentProject())) return null;
-    return mainDoing(tasks)?.id || null;
-  }
-  function extrasOf(t, liveId) {
+  // 卡片上的实时信息：派出去的活（最近 3 个）、主控正在做的那一步（live：liveActions 给的，每个对话在做的那张卡写它自己的）、
+  // 开着两个及以上对话时被哪个对话认领了（sess）
+  function extrasOf(t, live) {
     const chips = t.status === 'done' ? [] : taskJobs(t).slice(-3);
-    return { chips, live: t.id === liveId ? mainAction(currentProject()) : '' };
+    return { chips, live: live.get(t.id) || '', sess: taskSession(t) };
   }
   const heightOf = (x) => NODE_H + (x.chips.length ? EXTRA : 0) + (x.live ? EXTRA : 0);
   function jobChip(j) {
@@ -194,8 +191,8 @@
       );
       return;
     }
-    const liveId = liveTaskId(tasks);
-    const extras = new Map(tasks.map((t) => [t.id, extrasOf(t, liveId)]));
+    const live = liveActions(tasks);
+    const extras = new Map(tasks.map((t) => [t.id, extrasOf(t, live)]));
     const L = (f.L = layout(all, tasks, extras));
     // 泳道（底色）和职位名片（单独一层）
     fill(
@@ -274,7 +271,7 @@
             title: t.note || t.title,
           },
           h('div', { class: 'nt', text: t.title }),
-          h('div', { class: 'nm' }, whoAvatar(t.who), stChip(t.status), fz || (t.status === 'todo' && blockedBy.length ? h('span', { class: 'wait', text: `等 ${blockedBy.join('、')}` }) : null), h('span', { class: 'id', text: t.id })),
+          h('div', { class: 'nm' }, whoAvatar(t.who), stChip(t.status), fz || (t.status === 'todo' && blockedBy.length ? h('span', { class: 'wait', text: `等 ${blockedBy.join('、')}` }) : null), ex.sess ? h('span', { class: 'sess-tag', text: sessionLabel(ex.sess, 10), title: `${sessionLabel(ex.sess)}在做` }) : null, h('span', { class: 'id', text: t.id })),
           ex.chips.length ? h('div', { class: 'jobs' }, ex.chips.map(jobChip)) : null,
           ex.live ? h('div', { class: 'live' }, h('span', { class: 'spin' }), h('span', { text: ex.live })) : null,
           port(t, 'in'),
@@ -1120,7 +1117,7 @@
     }
     if (f.drag || f.link) return; // 拖着卡片、拉着线的时候不重画
     const p = currentProject();
-    const sig = JSON.stringify([T.tasks, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.status, j.outcome, j.mustFix]), mainAction(p), MON.events.length, MON.events[MON.events.length - 1]?.t, f.hideDone]);
+    const sig = JSON.stringify([T.tasks, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.status, j.outcome, j.mustFix]), mainAction(p), projectSessions(p).map((s) => [s.session, s.title, s.state, s.action?.text]), MON.events.length, MON.events[MON.events.length - 1]?.t, f.hideDone]);
     if (sig === f.sig) return;
     f.sig = sig;
     render();

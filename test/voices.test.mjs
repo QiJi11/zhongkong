@@ -116,12 +116,16 @@ test('其余通知：标题是「项目 · 发送者：短事由」，发送者�
   assert.equal(notice('ask', { 项目: '甲', 内容: '选哪个' }, mainRenamed).title, '甲 · 经理：需要你拍板');
   assert.equal(notice('ask', { 项目: '甲', 内容: '选哪个' }, []).title, '甲 · 项目经理：需要你拍板', '职位表里找不到也有名字');
   assert.throws(() => notice('没有这种'), /没有这种通知/);
+  // 同一项目开着几个主控对话：完成通知写是哪个对话；只有一个对话时不写
+  assert.equal(notice('main-done', { 项目: '甲', 对话: '额度显示改进' }, roles).body, '「额度显示改进」这轮活已处理完，去 Claude 桌面软件看结果。');
+  assert.equal(notice('main-done', { 项目: '甲', 对话: null }, roles).body, '这轮活已处理完，去 Claude 桌面软件看结果。');
+  assert.equal(notice('main-done', { 项目: '甲', 对话: '一二三四五六七八九十一二三四五六七八九十' }, roles).body, '「一二三四五六七八九十一二三四五六七八…」这轮活已处理完，去 Claude 桌面软件看结果。');
 });
 
 // 用户定的：通知里只说职位，不出现模型名或工具名（「Claude 桌面软件」是用户自己用的软件，正文里可以提）
 test('通知文字里不出现模型名、工具名，占位和情形都是认得的', () => {
   const TOOL = /Codex|Gemini|GPT|ChatGPT|Antigravity|gpt-|claude-|gemini-|Opus|Fable|Astra|Sol\b|Neon/i;
-  const KNOWN = new Set(['任务', '必改', '用时', '单号', '职位', '分钟', '比例', '内容', '议题', '状态', '小时', '头条', '个数', '时长']);
+  const KNOWN = new Set(['任务', '必改', '用时', '单号', '职位', '分钟', '比例', '内容', '议题', '状态', '小时', '头条', '个数', '时长', '对话']);
   const KINDS = new Set(['done', 'write-done', 'review-mustfix', 'review-clean', 'failed', 'lost', 'stopped', 'needs-human']);
   const lines = (v) => [v].flat(2);
   const check = (text, where) => {

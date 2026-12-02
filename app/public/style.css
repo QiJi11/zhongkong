@@ -483,6 +483,8 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .node .nm { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11.5px; color: var(--ink3); }
 .node .nm .av { width: 18px; height: 18px; }
 .node .nm .id { margin-left: auto; font-family: var(--mono); }
+/* 开着几个对话时：进行中的卡片是哪个对话在做 */
+.node .nm .sess-tag { min-width: 0; max-width: 11em; padding: 0 6px; border-radius: 999px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--st-doing); background: var(--accent-soft); }
 .st-chip {
   display: inline-flex;
   align-items: center;
@@ -760,6 +762,11 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .meter > i { display: block; height: 100%; border-radius: 999px; background: var(--q-ok); transition: width 0.5s; }
 .ctx-line { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink2); margin-top: 6px; }
 .ctx-line b { font-variant-numeric: tabular-nums; }
+/* 开着几个对话：每个对话一条，标题在上面一行 */
+.ctx-sess + .ctx-sess { margin-top: 10px; }
+.ctx-sess .ctx-line { gap: 8px; margin: 0 0 5px; }
+.ctx-sess .ctx-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-sess .ctx-line > span:last-child { flex: none; }
 
 /* 工单详情：盖在右侧面板上 */
 .job-sheet {

@@ -149,6 +149,9 @@ test('批准按对话分开：别的对话的事件不关它，同一个对话�
   assert.equal(p.state, 'working');
   assert.equal(p.message, undefined);
   assert.deepEqual(p.approvals.map((x) => [x.session, x.message]), [['a', '要改文件']]);
+  // 按对话分开：a 在干活、等批准，b 重开后空闲；记录文件不在时没有标题、那一步和上下文
+  assert.deepEqual(p.sessions.map((s) => [s.session, s.short, s.state, s.approval?.message ?? null, s.title, s.action, s.context, s.doing]),
+    [['a', 'a', 'working', '要改文件', null, null, null, []], ['b', 'b', 'idle', null, null, null, null, []]]);
   // 第二次等批准：从第一次开始算，待处理只有一条
   send('permission', 'a', { message: '还要跑命令' });
   assert.equal(C.readSessionState('a').approval.since, p.approvals[0].since);

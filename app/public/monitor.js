@@ -202,9 +202,39 @@ const HELPER_ROLES = new Set(['temp', 'secretary']);
 const isHelperWho = (who) => HELPER_ROLES.has(roleForWho(who)?.id);
 const isMainHat = (who) => isClaudeWho(who) && !isHelperWho(who);
 // 主控这会儿在做的那件事：主控自己名下进行中的、最近动过的那个；没有就看小时工、秘书名下的（主控兼任它们时也是在这个对话里做）
-function mainDoing(tasks) {
+function pickDoing(tasks) {
   const latest = (pick) => tasks.filter((t) => t.status === 'doing' && pick(t.who)).sort((a, b) => String(b.updated).localeCompare(String(a.updated)))[0];
   return latest(isMainHat) || latest(isHelperWho) || null;
+}
+// session 给了：只看这个对话认领的（任务上的 session 对得上）。没给：只有一个对话开着时照旧看全部；
+// 开着两个及以上时，被某个在线对话认领的归那个对话，这里只看没认领的（没有 session，或认领它的对话已经不在线）
+function mainDoing(tasks, session) {
+  if (session) return pickDoing(tasks.filter((t) => t.session === session));
+  const p = currentProject();
+  if (!multiSession(p)) return pickDoing(tasks);
+  return pickDoing(tasks.filter((t) => !sessionOf(p, t.session)));
+}
+// 任务卡上「正在干的那一步」：任务号 → 那一步。只有一个对话时放在主控最近在做的那张卡上；
+// 开着两个及以上对话时，每个在干活的对话在它认领的那张卡上写它自己的那一步
+function liveActions(tasks) {
+  const p = currentProject();
+  const out = new Map();
+  if (!multiSession(p)) {
+    const act = mainAction(p);
+    const t = act ? mainDoing(tasks) : null;
+    if (t) out.set(t.id, act);
+    return out;
+  }
+  for (const s of projectSessions(p)) {
+    const t = s.state === 'working' && s.action?.text ? mainDoing(tasks, s.session) : null;
+    if (t && !out.has(t.id)) out.set(t.id, s.action.text);
+  }
+  return out;
+}
+// 进行中、被某个在线对话认领的任务是哪个对话的（只有一个对话开着时不标，给 null）
+function taskSession(t) {
+  const p = currentProject();
+  return t.status === 'doing' && t.session && multiSession(p) ? sessionOf(p, t.session) : null;
 }
 
 // 每个任务在第几层（第几列，从 0 数）：前置里最深的那个再往后一层
@@ -356,8 +386,9 @@ function processSteps(t) {
     else if (t.status === 'todo' && thawWait(t)) steps.push({ cls: 'next frozen', what: thawText(thawWait(t)) });
     else if (t.status === 'todo') steps.push({ cls: 'next', what: wait.length ? `等 ${wait.join('、')} 做完` : '可以开始了' });
     else if (t.status === 'doing' && isClaudeWho(t.who)) {
-      const act = mainDoing(T.tasks)?.id === t.id ? mainAction(currentProject()) : '';
-      steps.push({ cls: 'doing', what: `${whoLabel(t.who)}在做`, res: act ? `正在：${act}` : '' });
+      const act = liveActions(T.tasks).get(t.id) || '';
+      const s = taskSession(t);
+      steps.push({ cls: 'doing', what: `${whoLabel(t.who)}在做${s ? `（${sessionLabel(s, 16)}）` : ''}`, res: act ? `正在：${act}` : '' });
     } else if (t.status === 'blocked') steps.push({ cls: 'warn', what: '已卡住', res: t.note || '', bad: true });
   }
   return steps;
