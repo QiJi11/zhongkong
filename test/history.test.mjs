@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import {
   parseCodex, parseGemini, parseClaude, skillUses, problemCodes, copyText,
-  contextWindow, latestClaudeContext, watchdogSessions, sessionTitle, transcriptAction,
+  contextWindow, latestClaudeContext, watchdogSessions, transcriptAction,
 } from '../lib/history.mjs';
 import { projectSessionList } from '../lib/feed.mjs';
 import * as C from '../lib/core.mjs';
@@ -416,7 +418,9 @@ test('历史：报表的文字解读失败算出问题，「仅看异常」和�
   assert.deepEqual(H.eventPage(q('problems=1&type=report')).events.map((e) => e.id), ['2026-11-29']);
 });
 
-test('sessionTitle：取最后一条 custom-title，文件变长只读新加的，没有标题给 null', (t) => {
+test('sessionTitle：取最后一条 custom-title，文件变长只读新加的，没有标题给 null', async (t) => {
+  // 用临时环境里的那份：读过的标题会记进 state/titles.json，不能写到真实的 state
+  const { sessionTitle } = (await fixture(t)).H;
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'zk-title-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 's.jsonl');
@@ -433,6 +437,46 @@ test('sessionTitle：取最后一条 custom-title，文件变长只读新加的�
   assert.equal(sessionTitle(file), '改过的标题');
   fs.writeFileSync(file, row({ type:'custom-title', customTitle:'换了文件' }));
   assert.equal(sessionTitle(file), '换了文件');
+});
+
+test('sessionTitle 磁盘缓存：新进程接着上一个进程读到的地方读，文件变长读到新标题，变短从头读', async (t) => {
+  const { home, root } = await fixture(t);
+  const file = path.join(root, 's.jsonl');
+  const row = (o) => JSON.stringify(o) + '\n';
+  const lib = pathToFileURL(path.join(home, 'lib/history.mjs')).href;
+  // 每次都是新进程，进程内的缓存用不上
+  const title = () => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e',
+      `import { sessionTitle } from ${JSON.stringify(lib)}; console.log(JSON.stringify(sessionTitle(${JSON.stringify(file)})));`], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const first = row({ type: 'custom-title', customTitle: '甲甲' });
+  fs.writeFileSync(file, first + 'x'.repeat(200000) + '\n');
+  assert.equal(title(), '甲甲');
+  // 把开头那条原地改成另一个标题（字节数一样），再在末尾加一行：从头读会读到「乙乙」，接着读只看新加的那段，还是「甲甲」
+  const fd = fs.openSync(file, 'r+');
+  fs.writeSync(fd, row({ type: 'custom-title', customTitle: '乙乙' }), 0);
+  fs.closeSync(fd);
+  fs.appendFileSync(file, row({ type: 'assistant', message: { content: [] } }));
+  assert.equal(title(), '甲甲');
+  fs.appendFileSync(file, row({ type: 'custom-title', customTitle: '新标题' }));
+  assert.equal(title(), '新标题');
+  // 变短了（换了文件）：从头读
+  fs.writeFileSync(file, row({ type: 'custom-title', customTitle: '换了文件' }));
+  assert.equal(title(), '换了文件');
+});
+
+test('sessionTitle 磁盘缓存只留最近 50 个文件', async (t) => {
+  const { C, H, root } = await fixture(t);
+  const files = Array.from({ length: 55 }, (_, i) => path.join(root, `s${i}.jsonl`));
+  for (const [i, f] of files.entries()) {
+    fs.writeFileSync(f, JSON.stringify({ type: 'custom-title', customTitle: '标题' + i }) + '\n');
+    assert.equal(H.sessionTitle(f), '标题' + i);
+  }
+  const cached = C.readJSON(path.join(C.STATE, 'titles.json'));
+  assert.deepEqual(Object.keys(cached), files.slice(5));
+  assert.deepEqual(cached[files[54]], { size: fs.statSync(files[54]).size, title: '标题54' });
 });
 
 test('transcriptAction：按记录文件缓存，同一项目两个对话的那一步各是各的', (t) => {
@@ -459,7 +503,8 @@ test('transcriptAction：按记录文件缓存，同一项目两个对话的那�
   assert.equal(transcriptAction(null), null);
 });
 
-test('projectSessionList：只列这个项目在线的对话，干活中的在前，doing 按任务上的对话号分，标题来自 custom-title', (t) => {
+test('projectSessionList：只列这个项目在线的对话，干活中的在前，doing 按任务上的对话号分，标题来自 custom-title', async (t) => {
+  const { sessionTitle } = (await fixture(t)).H;
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'zk-sessions-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const titled = path.join(dir, 'titled.jsonl');

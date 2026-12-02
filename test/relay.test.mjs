@@ -141,6 +141,30 @@ test('写代码的额度用完：Claude 在同一个副本里接着写，任务�
   assert.match(start.hookSpecificOutput.additionalContext, /团队共享上下文[\s\S]*后端大师（小时工接替）/);
 });
 
+test('任务这期间被对话 B 用 --take 接走：对话 A 派的那一单额度用完，接替单照常挂上任务，任务还是 B 的', async (t) => {
+  const { C, home, zk, project, settled, config } = await setup(t);
+  const A = 'aaaa1111-relay', B = 'bbbb2222-relay';
+  for (const session of [A, B]) C.writeSessionState({ session, project: '甲', event: 'prompt', t: Date.now() });
+  // 这个假 Codex 等到 go 文件出现才报额度用完，好让 B 先把任务接走
+  const go = path.join(home, 'go');
+  const codex = path.join(home, 'fake-codex-wait');
+  fs.writeFileSync(codex, FAKE_CODEX.replace("const args = process.argv.slice(2);",
+    `const args = process.argv.slice(2);\nconst end = Date.now() + 8000;\nwhile (!fs.existsSync(${JSON.stringify(go)}) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);`), { mode: 0o755 });
+  config({ failover: { enabled: true }, codex: { command: codex }, claude: C.loadConfig().claude });
+  C.addTask('甲', { title: '做个功能', who: 'backend' });
+  const id = zk(['codex', 'write', project, '做个功能', '--task', 't1'], undefined, { ZK_SESSION: A }).match(/工单号：(\S+)/)[1];
+  assert.equal(C.loadTasks('甲').tasks[0].session, A);
+  zk(['task', 'set', 't1', '--status', 'doing', '--take'], undefined, { ZK_SESSION: B });
+  assert.equal(C.loadTasks('甲').tasks[0].session, B);
+  fs.writeFileSync(go, '');
+  assert.ok(await until(() => C.getJob(id)?.substitutedBy, 8000), '没换人');
+  const sub = await settled(C.getJob(id).substitutedBy);
+  assert.deepEqual([sub.status, sub.session, sub.taskId], ['done', A, 't1']);
+  const task = C.loadTasks('甲').tasks[0];
+  assert.deepEqual([task.session, task.jobs], [B, [id, sub.id]]);
+  assert.ok(!C.listInbox().some((i) => i.key === `failover:${id}`), '接替失败进了待处理');
+});
+
 test('只读的位子：审查由 Claude 接着审，结果照常解析；谁都接不了就放进待处理，任务标卡住', async (t) => {
   const { C, R, zk, project, claudeCalls, settled, config } = await setup(t);
   fs.writeFileSync(path.join(project, 'a.txt'), '改过的');
