@@ -32,7 +32,7 @@ async function setup(t, { role, watchdog } = {}) {
   f.config({ claude: { command: fake, model: 'config-model', contextWindow: 1000 }, watchdog });
   const respond = (rows, pause = false) => C.writeJSON(stream, { rows, pause });
   respond([init, answer]);
-  const dispatch = (text, ...flags) => zk(['role', sage.name, project, text, ...flags]).match(/工单号：(cc-[\w-]+)/)[1];
+  const dispatch = (text, ...flags) => zk(['role', sage.name, project, text, ...flags], undefined, { ZK_SESSION: 'main-sage' }).match(/工单号：(cc-[\w-]+)/)[1];
   async function finished(id) {
     assert.ok(await until(() => C.getJob(id)?.status !== 'running'), '未结束：' + id);
     return C.getJob(id);
@@ -100,9 +100,10 @@ test('Claude 首单和追加要求都带技能，续接沿用会话号、指回�
   const original = await finished(id);
   assert.deepEqual([original.model, original.effort, original.sessionId], ['指定模型', 'high', 'session-result']);
   assert.ok(invocation().args[1].includes(path.join(C.SKILLS, 'asked', 'SKILL.md')));
-  const child = zk(['claude', 'resume', id, '追加']).match(/工单号：(cc-[\w-]+)/)[1];
+  const child = zk(['claude', 'resume', id, '追加'], undefined, { ZK_SESSION: 'other' }).match(/工单号：(cc-[\w-]+)/)[1];
   assert.notEqual(id, child);
   const job = await finished(child);
+  assert.deepEqual([original.session, job.session], ['main-sage', 'main-sage']);
   assert.deepEqual([job.status, job.parent, job.sessionId, job.assignedSkills, job.askedSkills], ['done', id, 'session-result', ['own'], ['asked']]);
   const { args } = invocation();
   assert.equal(args[args.indexOf('--model') + 1], '指定模型');
@@ -199,6 +200,7 @@ test('Claude 外派任务开会暂停、散会原会话恢复，进度监控自�
   const silent = dispatch('等自动重来');
   const out = zk(['wait', silent]);
   const retry = C.getJob(C.getJob(silent).retriedBy);
+  assert.deepEqual([job.session, retry.session], ['main-sage', 'main-sage']);
   assert.match(retry.id, /^cc-/);
   assert.deepEqual([retry.parent, retry.autoRetry, retry.resumeSession, retry.status], [silent, true, init.session_id, 'done']);
   assert.ok(out.includes(retry.id) && out.endsWith('----- 回复 -----\n最终建议\n'));

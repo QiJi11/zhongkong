@@ -79,7 +79,7 @@ test('认出额度用完、挑接替的人、取出还剩什么', async (t) => {
 test('写代码的额度用完：Claude 在同一个副本里接着写，任务图、共享上下文、zk wait 都接上；冷却期间新派的活直接换人', async (t) => {
   const { C, R, zk, project, claudeCalls, settled } = await setup(t);
   C.addTask('甲', { title: '做个功能', who: 'backend' });
-  const out = zk(['codex', 'write', project, '做个功能：写两个文件', '--task', 't1']);
+  const out = zk(['codex', 'write', project, '做个功能：写两个文件', '--task', 't1'], undefined, { ZK_SESSION: 'main-relay' });
   const id = out.match(/工单号：(\S+)/)[1];
   assert.ok(await until(() => C.getJob(id)?.substitutedBy, 8000), '没换人');
   const orig = C.getJob(id);
@@ -87,6 +87,7 @@ test('写代码的额度用完：Claude 在同一个副本里接着写，任务�
   assert.deepEqual([orig.status, orig.quota.reason, orig.failingOver], ['failed', '套餐额度用完了', undefined]);
   assert.deepEqual([sub.kind, sub.mode, sub.coveringFor, sub.substituteFor, sub.worktree, sub.role.id, sub.status, sub.model],
     ['claude', 'write', 'codex', id, orig.worktree, 'backend', 'done', 'claude-test']);
+  assert.deepEqual([orig.session, sub.session], ['main-relay', 'main-relay']);
   assert.deepEqual(sub.changes.sort(), ['?? half.txt', '?? rest.txt']);
   // 接替的 Claude：只能在副本里改文件、不能跑命令；看得到接替说明、前一位留下的改动和原派活单
   const [call] = claudeCalls();

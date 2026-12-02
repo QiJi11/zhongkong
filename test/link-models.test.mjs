@@ -82,7 +82,7 @@ test('用已有的文件夹建项目：不搬文件夹，接上中控；归档�
   assert.equal(C.projectDir('旧项目'), ext);
 
   const env = { ...process.env, HOME: root };
-  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
+  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
   const hook = (event) => execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', event],
     { cwd: ext, env, input: JSON.stringify({ session_id: 'old', cwd: ext }), encoding: 'utf8' });
   const brief = JSON.parse(hook('start')).hookSpecificOutput.additionalContext;
@@ -247,7 +247,7 @@ test('General 里 _ 开头的文件夹（比如中控自己的 _zhongkong）可�
 
   // 在 General 里面，Claude 自己会读 General/CLAUDE.md：对话开始时不再重复带
   const env = { ...process.env, HOME: root };
-  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
+  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
   const out = execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', 'start'],
     { cwd: tool, env, input: JSON.stringify({ session_id: 'tool', cwd: tool }), encoding: 'utf8' });
   assert.equal(out.includes('团队总规则'), false);
