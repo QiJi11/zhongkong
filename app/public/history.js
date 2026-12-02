@@ -23,6 +23,7 @@
     ['ask,answered,permission', '待处理与批准'],
     ['start,prompt,stop,idle,end', '主控对话'],
     ['watchdog', '进度监控'],
+    ['report', '报表'],
   ];
   const SEARCH_HINT = {
     calls: '搜任务、原话、编号、报错、技能、文件名',

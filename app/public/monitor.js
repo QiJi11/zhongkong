@@ -98,6 +98,20 @@ function eventLine(e) {
       if (e.action === 'remind') return { who, text: '长时间等待批准，已再次提醒你', cls: 'ask' };
       return null;
     }
+    case 'report': {
+      // 首席财务官出的日报、周报（不属于哪个项目，只在「历史 → 事件」里看得到）。id 是那一天、或那一周周一的 YYYY-MM-DD
+      const who = roleById('cfo') || main;
+      const [y, m, d] = String(e.id || '').split('-').map(Number);
+      if (!d) return null;
+      const end = new Date(y, m - 1, d + 6);
+      const weekly = e.kind === 'weekly';
+      const when = weekly ? `${m}月${d}日–${end.getMonth() + 1}月${end.getDate()}日` : `${m}月${d}日`;
+      const name = weekly ? '周报' : '日报';
+      if (e.status === 'done') return { who, text: `已生成 ${when} ${name}${e.headline ? '：' + firstLine(e.headline, 60) : ''}`, cls: 'good' };
+      if (e.status === 'closed') return { who, text: `${when} 休市，无用量记录` };
+      if (e.status === 'text-failed') return { who, text: `${when} ${name}的文字解读生成失败，已保留数据图表`, cls: 'bad' };
+      return null;
+    }
     default:
       return null;
   }

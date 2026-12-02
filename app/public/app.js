@@ -9,7 +9,7 @@ if (/Electron/.test(navigator.userAgent)) document.documentElement.classList.add
 let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {} };
 let T = { project: null, type: null, tasks: [] }; // 当前项目的任务图
 let current = localStorage.getItem('zk.project') || null;
-let page = 'project'; // project | roles | history | meeting
+let page = 'project'; // project | roles | history | report | meeting
 // 项目页的三个视图：当前进展（now）、任务图、时间轴（以前存的「对话」「终端」已经拆掉了，落回「当前进展」）
 let view = ['now', 'flow', 'time'].includes(localStorage.getItem('zk.view')) ? localStorage.getItem('zk.view') : 'now';
 let scope = 'project';
@@ -286,6 +286,7 @@ function renderSide() {
     );
   $('rolesBtn').classList.toggle('on', page === 'roles');
   $('historyBtn').classList.toggle('on', page === 'history');
+  $('reportBtn').classList.toggle('on', page === 'report');
   // 紧急会议：有开着的会时亮一个小点，点了回会议室
   const meets = views.meeting?.openList() || [];
   const meet = meets.find((m) => m.project === current) || meets[0];
@@ -426,12 +427,14 @@ function showPage(p) {
   $('projectView').hidden = p !== 'project';
   $('rolesView').hidden = p !== 'roles';
   $('historyView').hidden = p !== 'history';
+  $('reportView').hidden = p !== 'report';
   $('meetingView').hidden = p !== 'meeting';
   syncSide();
   renderSide();
   if (was === 'meeting' && p !== 'meeting') views.meeting?.leave();
   if (p === 'roles') views.roles?.render();
   else if (p === 'history') views.history?.enter();
+  else if (p === 'report') views.report?.enter();
   else if (p === 'meeting') views.meeting?.enter();
   else showView(view);
   views.meeting?.poll(); // 切页时读一次开着的会（左边栏的小点、项目页的「回到会议」）
