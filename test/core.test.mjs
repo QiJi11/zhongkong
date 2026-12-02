@@ -152,3 +152,31 @@ test('职位表按给的顺序存，分组名去掉首尾空格、最多 12 个�
   assert.ok(saved.slice(3).every((r) => !('group' in r)));
   assert.deepEqual(C.loadRoles().map((r) => r.id), moved.map((r) => r.id));
 });
+
+test('整理成员只改顺序和分组：挪到某人前后、挪进分组、改名、解散，别的字段不动', async (t) => {
+  const { C } = await fixture(t);
+  const ids = () => C.loadRoles().map((r) => r.id + (r.group ? ':' + r.group : ''));
+  C.saveRoles(C.loadRoles().map((r) => (r.id === 'cfo' ? { ...r, skills: ['某技能'] } : r)));
+  C.arrangeRoles({ kind: 'move', id: 'cfo', group: '管钱', target: null });
+  assert.equal(ids().at(-1), 'cfo:管钱');
+  C.arrangeRoles({ kind: 'move', id: 'sage', group: '管钱', target: 'cfo', after: false });
+  assert.deepEqual(ids().slice(-2), ['sage:管钱', 'cfo:管钱']);
+  C.arrangeRoles({ kind: 'rename', from: '管钱', to: '  财务  ' });
+  assert.deepEqual(ids().slice(-2), ['sage:财务', 'cfo:财务']);
+  C.arrangeRoles({ kind: 'dissolve', name: '财务' });
+  assert.deepEqual(ids().slice(-2), ['sage', 'cfo']);
+  const cfo = C.loadRoles().find((r) => r.id === 'cfo');
+  assert.deepEqual([cfo.model, cfo.skills, cfo.desc.length > 0], ['gpt-6.2-astra', ['某技能'], true]);
+  assert.throws(() => C.arrangeRoles({ kind: 'move', id: '没有', group: '' }), /没有这个职位/);
+});
+
+test('主控只能是「主控处理」的 Claude 职位：把主控改成后台顾问时，换成第一个主控处理的职位', async (t) => {
+  const { C } = await fixture(t);
+  const roles = C.loadRoles().map((r) => (r.main ? { ...r, mode: 'consult' } : r));
+  const saved = C.saveRoles([roles.find((r) => r.id === 'sage'), ...roles.filter((r) => r.id !== 'sage')]);
+  const main = saved.find((r) => r.main);
+  assert.equal(main.mode, 'self');
+  assert.equal(main.engine, 'claude');
+  assert.equal(saved.filter((r) => r.main).length, 1);
+  assert.throws(() => C.saveRoles(saved.map((r) => (r.engine === 'claude' ? { ...r, mode: 'consult', main: false } : r))), /主控处理/);
+});

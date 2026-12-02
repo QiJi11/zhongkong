@@ -847,30 +847,24 @@ function inlineName(slot, value, placeholder, done) {
   input.focus();
   input.select();
 }
-const cleanRole = ({ readOnly, engineLabel, modeLabel, avatarUrl, crop, customAvatar, ...rest }) => rest;
-async function saveTeam(list) {
-  try {
-    await api('/api/roles', { method: 'POST', body: { roles: list.map(cleanRole) } });
-    await refresh();
-  } catch (e) {
-    toast(e.message, true);
-  }
-  renderTeam(true);
+// 整理成员：每一步只把这一步（挪谁、改名、解散）交给后台，后台在最新的职位表上改；几步按顺序一步步发
+let teamQueue = Promise.resolve();
+function arrange(op) {
+  teamQueue = teamQueue.then(async () => {
+    try {
+      await api('/api/roles/arrange', { method: 'POST', body: op });
+      await refresh();
+    } catch (e) {
+      toast(e.message, true);
+    }
+    renderTeam(true);
+  });
+  return teamQueue;
 }
 // 把 id 这个成员挪到 target 成员的前面或后面（target 为空就放到 group 分组的最后），分组跟着改
 function moveMember(id, group, target, after) {
-  const moving = S.roles.find((r) => r.id === id);
-  if (!moving) return;
-  const rest = S.roles.filter((r) => r.id !== id);
-  const item = { ...moving, group: group || undefined };
-  let at = target ? rest.findIndex((r) => r.id === target) + (after ? 1 : 0) : -1;
-  if (at < 0) {
-    const last = rest.map((r) => r.group || '').lastIndexOf(group || '');
-    at = last < 0 ? rest.length : last + 1;
-  }
-  rest.splice(at, 0, item);
   team.extra = team.extra.filter((n) => n !== group);
-  saveTeam(rest);
+  return arrange({ kind: 'move', id, group: group || '', target: target || null, after: !!after });
 }
 function groupHeader(g) {
   const folded = !team.edit && team.fold.has(g.name);
@@ -887,7 +881,7 @@ function groupHeader(g) {
             if (name === g.name) return renderTeam(true);
             team.extra = team.extra.map((n) => (n === g.name ? name : n));
             if (!g.roles.length) return renderTeam(true);
-            saveTeam(S.roles.map((r) => ((r.group || '') === g.name ? { ...r, group: name } : r)));
+            arrange({ kind: 'rename', from: g.name, to: name });
           }),
       }),
       h('button', {
@@ -898,7 +892,7 @@ function groupHeader(g) {
         onclick: () => {
           team.extra = team.extra.filter((n) => n !== g.name);
           if (!g.roles.length) return renderTeam(true);
-          saveTeam(S.roles.map((r) => ((r.group || '') === g.name ? { ...r, group: undefined } : r)));
+          arrange({ kind: 'dissolve', name: g.name });
         },
       }),
     );

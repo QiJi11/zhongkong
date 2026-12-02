@@ -404,3 +404,12 @@ test('历史：需要人工干预的交回算出问题并标出来；技能卡�
   const titles = H.healthChecks({}).checks.map((c) => c.title).join('、');
   assert.doesNotMatch(titles, /工单|工作树|钩子|看门狗/);
 });
+
+test('历史：报表的文字解读失败算出问题，「仅看异常」和「报表」类型一起开也能看到', async (t) => {
+  const { C, H } = await fixture(t);
+  const q = (s) => new URLSearchParams(s);
+  C.appendEvent({ event: 'report', t: 100, project: null, kind: 'daily', id: '2026-11-30', status: 'done', headline: '挺稳' });
+  C.appendEvent({ event: 'report', t: 110, project: null, kind: 'daily', id: '2026-11-29', status: 'text-failed' });
+  C.appendEvent({ event: 'report', t: 120, project: null, kind: 'daily', id: '2026-11-28', status: 'closed' });
+  assert.deepEqual(H.eventPage(q('problems=1&type=report')).events.map((e) => e.id), ['2026-11-29']);
+});

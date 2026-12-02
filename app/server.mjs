@@ -42,7 +42,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '19';
+export const ZK_VERSION = '20';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -392,6 +392,9 @@ async function handleApi(req, res, url) {
     return send(res, 200, snapshotState());
   }
 
+  if (parts[1] === 'roles' && parts[2] === 'arrange' && method === 'POST' && parts.length === 3) {
+    return send(res, 200, C.arrangeRoles(body));
+  }
   if (parts[1] === 'roles' && method === 'POST' && !parts[2]) {
     return send(res, 200, { roles: C.saveRoles(body.roles) });
   }
