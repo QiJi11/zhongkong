@@ -159,7 +159,7 @@
       'div',
       { class: 'box2 live' },
       h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: jobKindText(j) })), h('span', { class: 'tm', 'data-clock': j.started, text: dur(j.started) })),
-      h('div', { class: 'ttl static' }, t ? h('span', { class: 'id', text: t.id }) : null, t ? t.title : firstLine(j.task, 80)),
+      h('div', { class: 'ttl static' }, t ? h('span', { class: 'id', text: t.id }) : null, t ? t.title : firstLine(j.title || j.task, 80)),
       tailBox(j.id, 3),
       h(
         'div',

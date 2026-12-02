@@ -167,6 +167,8 @@ console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSO
   for (const [key, id] of Object.entries(text.jobs)) {
     const j = C.getJob(id);
     assert.equal(j.source, 'finance');
+    // 页面、历史和通知取派活单第一行当任务名，不能是给模型的说明
+    assert.match(j.task.split('\n')[0], /^写日报（.+）的(要点|文字)$/);
     assert.equal(j.project, null);
     assert.equal(j.cwd, f.financeDir);
     assert.equal(j.role.id, key === 'cfo' ? 'cfo' : 'copywriter');

@@ -7,7 +7,7 @@ import zlib from 'node:zlib';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as C from '../lib/core.mjs';
-import { latestMainAction, projectEventStates, projectFeed, projectSessionStates } from '../lib/feed.mjs';
+import { jobTitle, latestMainAction, projectEventStates, projectFeed, projectSessionStates } from '../lib/feed.mjs';
 import { startMeeting, getMeeting, listMeetings, followUp, shutdownMeetings } from '../lib/meeting.mjs';
 import * as history from '../lib/history.mjs';
 import { runFreezeReminders } from '../lib/freeze.mjs';
@@ -45,7 +45,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '24';
+export const ZK_VERSION = '25';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -85,7 +85,7 @@ function snapshotState() {
     projects,
     // 技能证据和调用统计只在历史接口取，避免随状态轮询重复传输。
     jobs: jobs.map(({ assignedSkills, actualModel, usage, toolCount, errorCount, firstError, skills, context, ...j }) =>
-      ({ ...j, task: j.task?.length > 4000 ? j.task.slice(0, 4000) + '…' : j.task })),
+      ({ ...j, title: jobTitle(j.task), task: j.task?.length > 4000 ? j.task.slice(0, 4000) + '…' : j.task })),
     inbox: C.listInbox(),
     archived: C.listArchived(),
     roles: C.loadRoles().map((r) => {

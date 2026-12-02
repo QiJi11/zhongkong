@@ -1058,7 +1058,7 @@
   const jobById = (id) => S.jobs.find((j) => j.id === id) || null;
   const jobName = (id, n = 40) => {
     const j = jobById(id);
-    return j ? firstLine(j.task, n).replace(/[：:，,、；;\s]+$/, '') : id;
+    return j ? firstLine(j.title || j.task, n).replace(/[：:，,、；;\s]+$/, '') : id;
   };
   const jobLabel = (id) => {
     const j = jobById(id);

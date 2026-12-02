@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describeToolUse, firstLine, latestMainAction, parseReview, projectFeed, resultSummary } from '../lib/feed.mjs';
+import { describeToolUse, firstLine, jobTitle, latestMainAction, parseReview, projectFeed, resultSummary } from '../lib/feed.mjs';
 
 test('审查从同一份 JSON 取结论和条数，保留零条', () => {
   const issue = { file: 'a.mjs', line: '8', problem: '重复计数', why: '总数会翻倍', fix: '移除重复累加' };
@@ -26,6 +26,11 @@ test('结果摘要跳过标题、分隔线和空行，清理正文标记并限�
   assert.equal(resultSummary(long), '字'.repeat(119) + '🌱');
   assert.equal(firstLine(long + '\n第二行', 120), '字'.repeat(119) + '🌱');
   assert.equal(firstLine('# 派活\r\n详情', 120), '# 派活');
+  // 外派任务的名字不能是派活单的小标题
+  assert.equal(jobTitle('# 目标\n\n把报表页做成两栏\n# 接口'), '把报表页做成两栏');
+  assert.equal(jobTitle('**目标：**\n- 修好额度环'), '修好额度环');
+  assert.equal(jobTitle('目标：修好额度环'), '目标：修好额度环');
+  assert.equal(jobTitle('拆任务：加搜索框\n你是项目经理'), '拆任务：加搜索框');
 });
 
 test('主控动作按工具取描述、文件名或模式，命令只取首行的前 60 字', () => {

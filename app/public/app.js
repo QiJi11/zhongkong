@@ -801,7 +801,7 @@ function memberStatus(r, p) {
   const jobs = S.jobs.filter((j) => j.project === p.name && j.status === 'running' && roleForJob(j)?.id === r.id);
   if (jobs.length) {
     const j = jobs[0];
-    return { cls: 'busy', text: `${jobs.length > 1 ? jobs.length + ' 项外派任务 · ' : ''}${firstLine(j.task, 40)} · ${dur(j.started)}`, job: j };
+    return { cls: 'busy', text: `${jobs.length > 1 ? jobs.length + ' 项外派任务 · ' : ''}${firstLine(j.title || j.task, 40)} · ${dur(j.started)}`, job: j };
   }
   if (r.main) {
     if (p.approvals?.length) return { cls: 'needs', text: '等你批准' };
@@ -1027,7 +1027,7 @@ function renderJobs() {
         'li',
         { class: 'job-row', onclick: () => openJob(j.id), title: '点击查看详情' },
         avatar(r),
-        h('div', { class: 'jt', text: firstLine(j.task, 60) }),
+        h('div', { class: 'jt', text: firstLine(j.title || j.task, 60) }),
         h('div', { class: 'jm', text: `${r?.name || j.kind}${scope === 'all' && j.project ? ' · ' + j.project : ''} · ${j.status === 'running' ? dur(j.started) : ago(j.ended || j.started)}` }),
         h('span', { class: `js ${st.cls}`, text: st.text }),
       );
