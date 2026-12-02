@@ -31,9 +31,9 @@ export async function fixture(t) {
   config({});
   // 外面（比如在 Claude 对话里跑测试）带进来的这几个变量会让钩子认错项目、写到真实对话的环境文件里
   const env = { ...process.env, HOME: root };
-  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_MEETING', 'ZK_BACKGROUND', 'CODEX_HOME']) delete env[k];
-  const zk = (args, input) => execFileSync(process.execPath, [cli,...args], { cwd:project, env, input, encoding:'utf8' });
-  return { root, home, C, H, project, config, zk };
+  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND', 'CODEX_HOME']) delete env[k];
+  const zk = (args, input, extraEnv) => execFileSync(process.execPath, [cli,...args], { cwd:project, env: { ...env, ...extraEnv }, input, encoding:'utf8' });
+  return { root, home, C, H, project, config, zk, env };
 }
 
 // 等到 check() 返回真值（最多 timeout 毫秒）
