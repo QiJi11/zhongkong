@@ -73,7 +73,7 @@
     if (r.main) tags.push(h('span', { class: 'tag main', text: '主控' }));
     if (r.readOnly) tags.push(h('span', { class: 'tag', text: '只读' }));
     const cov = S.covers?.[r.id];
-    if (cov) tags.push(h('span', { class: 'tag cover', text: `${S.engines?.[cov.engine]?.label || cov.engine} 顶班` }));
+    if (cov) tags.push(h('span', { class: 'tag cover', text: `${standIn(cov.engine)}顶班` }));
     const el = h(
       'div',
       { class: 'badge' },
@@ -537,17 +537,17 @@
       fill(
         onLow,
         h('option', { value: '', text: '先问我（进「待处理」，我来选谁顶班）' }),
-        coverTargets().map((e) => h('option', { value: e, text: `自动交给 ${engineName(e)} 顶班` })),
+        coverTargets().map((e) => h('option', { value: e, text: `自动交给${standIn(e)}顶班` })),
         h('option', { value: 'none', text: '不换，用到额度用完为止' }),
       );
       onLow.value = [...onLow.options].some((o) => o.value === cur) ? cur : '';
       const cov = !isNew && S.covers?.[r.id];
-      if (cov) return fill(coverInfo, `现在由 ${engineName(cov.engine)} 顶班，约 ${hhmm(cov.until)} 还给 ${engineName(cov.from)}。`, ' ', coverAct('现在就还回去', { off: true }));
+      if (cov) return fill(coverInfo, `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来。`, ' ', coverAct('现在就换回来', { off: true }));
       const low = S.lowQuota?.[r.engine];
-      const now = !isNew && r.engine === startEngine ? coverTargets().flatMap((e) => [' ', coverAct(`现在就交给 ${engineName(e)}`, { engine: e })]) : [];
+      const now = !isNew && r.engine === startEngine ? coverTargets().flatMap((e) => [' ', coverAct(`现在就交给${standIn(e)}`, { engine: e })]) : [];
       fill(
         coverInfo,
-        `${engineName(r.engine)} 的 5 小时额度用到 ${S.warnAt ?? 85}% 算快用完了：派给它的活会让它先留交接，再按这里的选择换人，额度恢复后自动还回去。` +
+        `${engineName(r.engine)} 的 5 小时额度用到 ${S.warnAt ?? 85}% 算快用完了：派给这个职位的活会先留交接，再按这里的选择交给${tempName()}顶班，额度恢复后自动换回来。` +
           (low ? `现在已用 ${low.used}%。` : ''),
         ...now,
       );

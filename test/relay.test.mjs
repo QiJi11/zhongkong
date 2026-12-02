@@ -122,12 +122,12 @@ test('写代码的额度用完：Claude 在同一个副本里接着写，任务�
   // 冷却期间再派写代码：直接换 Claude，并且带上共享上下文
   const second = zk(['codex', 'write', project, '第二件事']);
   assert.match(second, /注意：Codex套餐额度用完了（约 1\d\d 分钟后恢复），这一单换 Claude 接替来做。/);
-  assert.match(second, /已派出：后端大师（Claude 写代码（接替 Codex））/);
+  assert.match(second, /已派出：后端大师（写代码（小时工接替））/);
   const j2 = await settled(second.match(/工单号：(\S+)/)[1]);
   assert.deepEqual([j2.kind, j2.coveringFor, j2.status], ['claude', 'codex', 'done']);
   const p2 = claudeCalls()[1].args[claudeCalls()[1].args.indexOf('-p') + 1];
   assert.match(p2, /# 团队共享上下文（这个项目最近 2 件事/);
-  assert.match(p2, /后端大师（Claude 替 Codex 顶上）「做个功能：写两个文件」完成：rest\.txt：写完了（改了 2 个文件）；还剩：还差文档/);
+  assert.match(p2, /后端大师（小时工接替）「做个功能：写两个文件」完成：rest\.txt：写完了（改了 2 个文件）；还剩：还差文档/);
   // 接替写的也能采纳
   zk(['adopt', sub.id, '接替写完的功能']);
   for (const n of ['half.txt', 'rest.txt']) assert.ok(fs.existsSync(path.join(project, n)), n);
@@ -137,7 +137,7 @@ test('写代码的额度用完：Claude 在同一个副本里接着写，任务�
   assert.deepEqual(R.cooldowns(), {});
   // 新开的主控对话：开头带上共享上下文
   const start = JSON.parse(zk(['hook', 'start'], '{"session_id":"main"}'));
-  assert.match(start.hookSpecificOutput.additionalContext, /团队共享上下文[\s\S]*后端大师（Claude 替 Codex 顶上）/);
+  assert.match(start.hookSpecificOutput.additionalContext, /团队共享上下文[\s\S]*后端大师（小时工接替）/);
 });
 
 test('只读的位子：审查由 Claude 接着审，结果照常解析；谁都接不了就放进待处理，任务标卡住', async (t) => {

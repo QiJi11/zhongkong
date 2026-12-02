@@ -197,7 +197,7 @@
           : j.needsHuman
             ? ['bad', '需要人工干预']
             : j.substitutedBy
-            ? ['wait', '已换人接着做']
+            ? ['wait', `已换${tempName()}接着做`]
             : j.status === 'failed'
             ? ['bad', '已失败']
             : j.status === 'lost'
@@ -267,7 +267,7 @@
       { class: 'recent' },
       rows.map((e) => {
         const r = roleById(e.role?.id) || e.role;
-        const how = e.coveringFor ? `（${engineText(e.engine)} 接替）` : '';
+        const how = e.coveringFor ? `（${standInTag(e.engine)}）` : '';
         const tail = [e.summary, e.open ? '还剩：' + e.open : ''].filter(Boolean).join('；');
         return h('li', { title: tail }, h('span', { class: 'when', text: hhmm(e.t) }),
           h('span', { text: `${r?.name || engineText(e.engine)}${how}「${firstLine(e.task, 24)}」${e.status === 'done' ? '' : '没做完'}${tail ? '：' + firstLine(tail, 60) : ''}` }));

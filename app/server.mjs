@@ -531,7 +531,7 @@ async function handleApi(req, res, url) {
     }
   }
 
-  // 待处理里点了选项（比如额度快用完时「交给 Claude」）：照选的做，再把这一条标成已处理
+  // 待处理里点了选项（比如额度快用完时「交给小时工」）：照选的做，再把这一条标成已处理
   if (parts[1] === 'inbox' && parts[2] && parts[3] === 'choose' && method === 'POST') {
     const item = C.listInbox().find((i) => i.id === parts[2]);
     if (!item) return send(res, 404, { error: '这一条已经处理过了' });

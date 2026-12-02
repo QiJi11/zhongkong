@@ -355,7 +355,7 @@ function renderInbox() {
               onclick: async () => {
                 try {
                   await api(`/api/inbox/${enc(it.id)}/choose`, { method: 'POST', body: { index: i } });
-                  toast(c.action === 'cover' ? `已${c.label} 顶班，额度恢复后自动还回去` : '已处理');
+                  toast(c.action === 'cover' ? `已${c.label}顶班，额度恢复后自动换回来` : '已处理');
                   refresh();
                 } catch (e) {
                   toast(e.message, true);
@@ -880,17 +880,16 @@ function memberStatus(r, p) {
   const jobs = S.jobs.filter((j) => j.project === p.name && j.status === 'running' && roleForJob(j)?.id === r.id);
   if (jobs.length) {
     const j = jobs[0];
-    const cover = j.coveringFor ? `${S.engines?.[j.kind]?.label || j.kind} 接替 · ` : '';
+    const cover = j.coveringFor ? `${standInTag(j.kind)} · ` : '';
     return { cls: 'busy', text: `${cover}${jobs.length > 1 ? jobs.length + ' 项外派任务 · ' : ''}${firstLine(j.title || j.task, 40)} · ${dur(j.started)}`, job: j };
   }
-  // 这一家额度用完、在冷却：派给这个职位的活会自动换别家接替
+  // 这一家额度用完、在冷却：派给这个职位的活会自动换小时工接替
   const cool = S.cooldowns?.[r.engine];
-  if (cool && !r.main) return { cls: 'needs', text: `额度用完 · 约 ${Math.max(1, Math.ceil((cool.until - Date.now()) / 60000))} 分钟后恢复，派来的活由别家接替` };
-  // 额度快用完：已经安排了顶班就写谁在顶；还没安排就提醒（主控兼任的 Claude 职位换不了人，不写）
+  if (cool && !r.main) return { cls: 'needs', text: `额度用完 · 约 ${Math.max(1, Math.ceil((cool.until - Date.now()) / 60000))} 分钟后恢复，派来的活由${tempName()}接替` };
+  // 额度快用完：已经安排了顶班就写小时工在顶；还没安排就提醒（主控兼任的 Claude 职位换不了人，不写）
   const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
-  const label = (e) => S.engines?.[e]?.label || e;
   const cov = S.covers?.[r.id];
-  if (cov) return { cls: '', text: `${label(cov.engine)} 顶班中 · 约 ${hhmm(cov.until)} 还给 ${label(cov.from)}` };
+  if (cov) return { cls: '', text: `${standIn(cov.engine)}顶班中 · 约 ${hhmm(cov.until)} 换回来` };
   const low = S.lowQuota?.[r.engine];
   if (low && !(r.engine === 'claude' && r.mode !== 'consult')) return { cls: 'needs', text: `额度快用完 · 已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` };
   if (r.main) {

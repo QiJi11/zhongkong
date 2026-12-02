@@ -18,6 +18,7 @@ const BANNED = [
   [/没归属项目|没归到项目/, '写「未归属项目」'],
   [/(?<!Claude )桌面软件/, '写「Claude 桌面软件」'],
   [/Claude Code/, '界面上统一写「Claude」'],
+  [/(Claude|Codex|Gemini) ?(接替|顶班|顶上|替 )|交给 ?(Claude|Codex|Gemini)/, '接手、顶班的人写「小时工」（用 standIn / standInTag），原来的位子写职位名'],
 ];
 
 // 已有的违规（欠账）：只许减少，新代码一处也不许有。改掉以后把这里的数字一起调小

@@ -83,13 +83,16 @@ test('快用完时按预设换人顶班，没预设的进待处理（每个窗�
   assert.equal(active.checker.engine, 'gemini');
 
   const ask = C.listInbox().find((i) => i.key === `low-quota:reviewer:${resetsAt}`);
-  assert.match(ask.title, /「审查官」要换人顶班吗/);
+  // 称呼用职位名和「小时工」，额度是哪一家的照样写在说明里
+  assert.equal(ask.title, '审查官的额度快用完了，要换人顶班吗？');
   assert.match(ask.detail, new RegExp(`Codex 的5 小时额度已用 90%（约 ${R.clock(resetsAt)} 恢复）`));
+  assert.match(ask.detail, new RegExp(`可以先交给小时工顶班，约 ${R.clock(resetsAt)} 自动换回审查官`));
   assert.deepEqual(ask.choices, [
-    { label: '交给 Claude', action: 'cover', role: 'reviewer', engine: 'claude', until: resetsAt, reason },
-    { label: '交给 Gemini', action: 'cover', role: 'reviewer', engine: 'gemini', until: resetsAt, reason },
+    { label: '交给小时工', action: 'cover', role: 'reviewer', engine: 'claude', until: resetsAt, reason },
+    { label: '交给小时工（Gemini）', action: 'cover', role: 'reviewer', engine: 'gemini', until: resetsAt, reason },
     { label: '不换', action: 'none' },
   ]);
+  assert.doesNotMatch(ask.title + ask.detail, /交给 ?(Claude|Codex|Gemini)|(Claude|Codex|Gemini) ?(接替|顶班)/);
 
   // 再看一次：顶着的不动，问过的不再问；用户点了「不换」（标成已处理）也不再问
   assert.deepEqual(R.watchQuota({ now: now + 60000, usage, cfg: CFG, roles }), []);
@@ -124,8 +127,8 @@ test('预设的那家来不了就问；写代码的位子只有 Claude 能顶；
   R.setCooldown('gemini', { until: now + HOUR, reason: '额度用完了' });
   const [ev] = R.watchQuota({ now, usage: lowUsage('codex', 88, now + HOUR), cfg: CFG, roles: [cfo] });
   assert.equal(ev.kind, 'ask');
-  assert.match(ev.item.detail, /预设的 Gemini 现在来不了/);
-  assert.deepEqual(ev.item.choices.map((c) => c.label), ['交给 Claude', '不换']);
+  assert.match(ev.item.detail, /预设的小时工（Gemini）现在来不了/);
+  assert.deepEqual(ev.item.choices.map((c) => c.label), ['交给小时工', '不换']);
 
   assert.deepEqual(R.coverCandidates(C.findRole('backend'), { cool: {}, order: ORDER }), ['claude']);
   assert.deepEqual(R.coverCandidates(C.findRole('backend'), { cool: { claude: {} }, order: ORDER }), []);
@@ -200,7 +203,8 @@ test('顶班期间派给这个职位的活交给顶班的那家，带顶班说�
   assert.deepEqual([job.kind, job.coveringFor], ['claude', 'codex']);
   const entry = R.readContext(job.project).at(-1);
   assert.equal(entry.job, id);
-  assert.match(R.contextLine(entry), /调研员（Claude 替 Codex 顶上）/);
+  assert.match(R.contextLine(entry), /调研员（小时工接替）「/);
+  assert.match(R.contextLine({ ...entry, engine: 'gemini' }), /调研员（小时工接替 · Gemini）「/);
 
   // 顶班以后职位换了别家坐（顶的是 Codex，现在是 Claude）：这份顶班不算数，照常派
   R.setCover('sage', { engine: 'gemini', from: 'codex', until, reason: '它的5 小时额度已用 90%', by: 'user' });
@@ -247,6 +251,36 @@ test('快用完的那家：派活单让它留交接，主控对话提醒写交�
   assert.match(JSON.parse(zk(['hook', 'start'], '{"session_id":"next"}')).hookSpecificOutput.additionalContext, /写了交接：接口写完了/);
   assert.match(zk(['cover', '调研员', 'off']), /「调研员」已还给 Codex/);
   assert.deepEqual(R.covers(), {});
+});
+
+test('接手、顶班的人统称小时工（用职位表里的名字），外派任务名写「写代码（小时工接替）」', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const { R } = await load(f);
+  // jobLabel：接手的是 Claude 只写小时工，别家带上是哪一家；不是接替的照旧
+  assert.equal(C.jobLabel({ kind: 'claude', mode: 'write', coveringFor: 'codex' }), '写代码（小时工接替）');
+  assert.equal(C.jobLabel({ kind: 'gemini', mode: 'read', coveringFor: 'codex' }), '调研（小时工接替 · Gemini）');
+  assert.equal(C.jobLabel({ kind: 'codex', mode: 'write' }), 'Codex 写代码');
+  assert.equal(C.standIn('claude'), '小时工');
+  assert.equal(C.standIn('gemini'), '小时工（Gemini）');
+
+  // 用户在职位页把小时工改名成「替班」：按钮、共享上下文、外派任务名都跟着用新名字
+  C.saveRoles(C.loadRoles().map((r) => (r.id === 'temp' ? { ...r, name: '替班' } : r)));
+  const roles = C.loadRoles();
+  assert.equal(C.tempName(), '替班');
+  const now = Date.now();
+  const [ev] = R.watchQuota({ now, usage: lowUsage('codex', 90, now + HOUR), cfg: CFG, roles: roles.filter((r) => r.id === 'reviewer' || r.id === 'temp') });
+  assert.equal(ev.item.title, '审查官的额度快用完了，要换人顶班吗？');
+  assert.deepEqual(ev.item.choices.map((c) => c.label), ['交给替班', '交给替班（Gemini）', '不换']);
+  const entry = { t: now, job: 'cc-1', role: { id: 'backend', name: '后端大师' }, engine: 'claude', coveringFor: 'codex', task: '做个功能', status: 'done' };
+  assert.match(R.contextLine(entry), /后端大师（替班接替）「做个功能」完成/);
+  assert.match(R.contextLine(entry, roles), /后端大师（替班接替）/);
+  assert.equal(C.jobLabel({ kind: 'claude', mode: 'write', coveringFor: 'codex' }), '写代码（替班接替）');
+
+  // 职位表里没有小时工了：退回「小时工」
+  C.saveRoles(C.loadRoles().filter((r) => r.id !== 'temp'));
+  assert.equal(C.tempName(), '小时工');
+  assert.match(R.contextLine(entry), /后端大师（小时工接替）/);
 });
 
 test('交回里的「## 交接」一节记进共享上下文；职位的 onLow 只留有效值', async (t) => {
