@@ -456,7 +456,9 @@
     const lines = quotaLines(r);
     const shown = lines.filter((l) => l.pts.length);
     const none = lines.filter((l) => !l.pts.length);
-    const emptyText = r.kind === 'daily' ? '这一天没用到，未记录额度。' : '这一周没用到，未记录额度。';
+    // 这一期这家有用量却没有额度采样（探针没跑成、或这一期没新的额度数据）写「暂无额度记录」；确实没用到才写没用到
+    const used = (key) => (r.series || []).some((b) => b[key] > 0);
+    const emptyText = (key) => (used(key) ? '暂无额度记录。' : r.kind === 'daily' ? '这一天没用到，未记录额度。' : '这一周没用到，未记录额度。');
     const g = r.quota?.gemini?.total || 0;
     const word = K[r.kind].word;
     return card(
@@ -468,7 +470,7 @@
         h(
           'div',
           { class: 'rp-quota-main' },
-          none.map((l) => h('p', { class: 'rp-none left' }, h('b', { text: `${l.name}：` }), emptyText)),
+          none.map((l) => h('p', { class: 'rp-none left' }, h('b', { text: `${l.name}：` }), emptyText(l.key))),
           shown.length ? chartHost((host, w) => drawQuota(host, w, r, shown)) : null,
         ),
         h(
@@ -506,14 +508,23 @@
     );
   }
 
+  // 休市：这一期没有业务用量。只有整理报表本身花了一点时（financeTotal），如实写出来，不说「一分没花」
   function closedCard(r) {
     const near = rel(r.kind, r.from);
+    const when = near || `${rangeText(r.kind, r.from, r.to)} `;
+    const own = r.numbers?.total || 0;
     return h(
       'section',
       { class: 'rp-closed' },
       h('span', { class: 'rp-mood m-off', text: '休市' }),
-      h('h2', { text: near ? `${near}休市，一分没花` : `${rangeText(r.kind, r.from, r.to)} 休市，一分没花` }),
-      h('p', { text: r.kind === 'daily' ? '三家工具都放了假，财务官也早退了。' : '三家工具放了一周假，账本干干净净。' }),
+      h('h2', { text: own ? `${when}休市` : `${when}休市，一分没花` }),
+      h('p', {
+        text: own
+          ? `三家工具都放了假，只有整理报表本身用了 ${fmt(own)}。`
+          : r.kind === 'daily'
+            ? '三家工具都放了假，财务官也早退了。'
+            : '三家工具放了一周假，账本干干净净。',
+      }),
     );
   }
 
@@ -522,6 +533,8 @@
     const hasNums = !!(r.numbers && r.series);
     return [
       r.status === 'text-failed' ? h('div', { class: 'warn rp-note', text: '这期的文字解读没生成出来，数字和图表可以正常看。' }) : null,
+      // 中控关着那几天补出来的旧期次：只有数字和图
+      r.status === 'numbers-only' ? h('div', { class: 'rp-note', text: '中控那几天没开着，这一期只补了数字和图表，没有文字解读。' }) : null,
       headCard(r),
       hasNums ? [tiles(r), timeCard(r), shareCards(r), quotaCard(r)] : null,
       tipsCard(r),

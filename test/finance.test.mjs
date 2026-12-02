@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { api, fixture, lines, until } from './fixture.mjs';
 
 const at = (day, hour = 0, minute = 0) => +new Date(2025, 5, day, hour, minute);
@@ -64,13 +67,18 @@ test('四种来源跨小时和跨期对账，历史编号、白花、两家额�
     { engine: 'codex', calls: 2, usage: { input: 28, cached: 8, output: 8 } },
     { engine: 'gemini', calls: 1, usage: { input: 10, cached: 7, output: 3, thinking: 1 } }] });
   fs.mkdirSync(f.financeDir);
-  const codex = { short: 25, long: 49, shortLabel: '5 小时', longLabel: '7 天' };
-  fs.writeFileSync(f.quotaFile, lines({ t: at(2), claude: { five: 65, seven: 15 }, codex },
-    { t: at(2, 5), claude: { five: 23, seven: 19 }, codex: null }, { t: at(3), claude: { five: 100, seven: 100 } }));
+  const labels = { shortLabel: '5 小时', longLabel: '7 天' };
+  const snapshot = { at: at(2, 0, 30), short: 25, long: 49, shortResetsAt: at(2, 5), longResetsAt: at(9), ...labels };
+  fs.writeFileSync(f.quotaFile, lines({ t: at(2), claude: { five: 65, seven: 15 }, codex: { short: 99, long: 99, ...labels } }, // 旧采样没有数据时间：不画
+    { t: at(2, 1), claude: null, codex: { ...snapshot, at: at(1, 23, 50), short: 10 } }, // 数据时间在前一天
+    { t: at(2, 2), claude: null, codex: snapshot }, { t: at(2, 3), claude: null, codex: snapshot }, // 同一份快照只画一次
+    { t: at(2, 5), claude: { five: 23, seven: 19 }, codex: null },
+    { t: at(2, 6), claude: null, codex: { ...snapshot, at: at(2, 5, 30), short: 90, long: 60, longLabel: '每周' } }, // 5 小时窗口已过重置时间
+    { t: at(3), claude: { five: 100, seven: 100 } }));
 
   const r = f.computeReport('daily', at(2));
   assert.deepEqual(r.numbers, { total: 233, cached: 172, cacheRate: 172 / 327, prevTotal: 9, ctxHigh: 2, compacted: 1,
-    waste: 89, wasteCount: 3, calls: 15 });
+    waste: 89, wasteCount: 3, calls: 15, financeTotal: 0 });
   const hours = [[26, 0, 0], [20, 34, 21], [27, 0, 15], [6, 10, 0], [16, 0, 0], [8, 0, 0], [0, 28, 13], [0, 9, 0]];
   assert.deepEqual(r.series, Array.from({ length: 24 }, (_, h) => {
     const [claude, codex, gemini] = hours[h] || [0, 0, 0];
@@ -87,8 +95,8 @@ test('四种来源跨小时和跨期对账，历史编号、白花、两家额�
   assert.deepEqual(r.wasteItems, [['cx-fail', 44, 'failed'], ['gm-retry', 36, 'retried'], ['cx-lost', 9, 'lost']]
     .map(([ref, total, reason]) => ({ ref, kind: 'job', label: ref, total, reason })));
   assert.deepEqual(r.quota, { claude: { samples: [{ t: at(2), five: 65, seven: 15 }, { t: at(2, 5), five: 23, seven: 19 }],
-    peakFive: 65, peakSeven: 19 }, codex: { samples: [{ t: at(2), short: 25, long: 49 }], peakShort: 25, peakLong: 49,
-    shortLabel: '5 小时', longLabel: '7 天' }, gemini: { total: 49 } });
+    peakFive: 65, peakSeven: 19 }, codex: { samples: [{ t: at(2, 0, 30), short: 25, long: 49 }, { t: at(2, 5, 30), short: null, long: 60 }],
+    peakShort: 25, peakLong: 60, shortLabel: '5 小时', longLabel: '每周' }, gemini: { total: 49 } });
   const week = f.computeReport('weekly', at(2));
   assert.deepEqual(week.series.map(({ t, claude, codex, gemini }) => [t, claude + codex + gemini]),
     [233, 50, 0, 0, 0, 0, 0].map((v, i) => [at(2 + i), v]));
@@ -102,7 +110,7 @@ function fakeCommand(f, name, program) {
   return file;
 }
 
-test('08:00 出报，经真实职位入口派两次，重启接续、通知和事件去重，两个接口读同一档案', async (t) => {
+test('08:00 出报，经真实职位入口派两次（模型拿不到原话、提醒照样按编号跳转），重启接续、通知和事件去重，两个接口读同一档案', async (t) => {
   const f = await setup(t);
   const { C } = f;
   const request = await api(f);
@@ -111,15 +119,19 @@ test('08:00 出报，经真实职位入口派两次，重启接续、通知和�
   assert.equal(C.projectOf(f.financeDir), '甲', '代码目录本来会被归到项目，报表派活要显式留空');
   // 默认职位表里已经有首席财务官：换成测试用的这一份
   C.saveRoles([...C.loadRoles().filter((r) => r.id !== 'cfo' && r.name !== '首席财务官'), { id: 'cfo', name: '首席财务官', engine: 'codex', mode: 'read', model: 'gpt-6.2-astra' }]);
+  // 提醒指向一项失败的外派任务：模型只拿到它的编号，页面按编号在本地报表里找回原文跳到历史
+  const cfoTip = { ...cfo, tips: [{ fact: '一项外派任务失败。', action: '先看失败原因。', ref_id: 'cx-secret' }] };
+  const copyTip = { ...copy, tips: [{ text: '有一项失败了，先看原因。', ref_id: 'cx-secret' }] };
   const codex = fakeCommand(f, 'fake-codex', `const fs = require('node:fs'), args = process.argv.slice(2);
 fs.writeFileSync('cfo-args.json', JSON.stringify(args));
-fs.writeFileSync(args[args.indexOf('-o')+1], ${JSON.stringify(JSON.stringify(cfo))});
+fs.writeFileSync(args[args.indexOf('-o')+1], ${JSON.stringify(JSON.stringify(cfoTip))});
 console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:4}}));`);
   const gemini = fakeCommand(f, 'fake-gemini', `const fs = require('node:fs'), args = process.argv.slice(2);
 fs.writeFileSync('copy-args.json', JSON.stringify(args));
-console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSON.stringify(copy))}}}));`);
+console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSON.stringify(copyTip))}}}));`);
   f.config({ codex: { command: codex }, gemini: { command: gemini } });
-  transcript(f, 'ssssssss', '甲', user(at(2, 9), '问题'), assistant(at(2, 9), 'a', 6, 4));
+  transcript(f, 'ssssssss', '甲', user(at(2, 9), '机密原话：甲方报价'), assistant(at(2, 9), 'a', 6, 4));
+  job(f, 'cx-secret', 'codex', '甲', '后端', at(2, 10), at(2, 11), { task: '机密任务：改合同', status: 'failed', usage: { input: 5, output: 1 } });
   const notices = [], stages = [];
   const dispatch = (role, id, prompt) => {
     const stage = f.getReport('daily', '2025-06-02');
@@ -135,22 +147,23 @@ console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSO
   const read = () => f.getReport('daily', '2025-06-02');
   const daily = read();
   assert.equal(daily.status, 'cfo');
-  assert.equal(daily.numbers.prevTotal, null);
-  assert.equal(f.getReport('weekly', '2025-05-26').status, 'closed', '周一未开，周二只补最近一周');
+  assert.equal(daily.numbers.prevTotal, 0, '前一天先补出了休市的报表');
+  assert.equal(f.getReport('weekly', '2025-05-26').status, 'closed', '周一未开，周二补出最近一周');
+  assert.equal(f.getReport('weekly', '2025-05-19').status, 'closed', '再往前一周只补数字');
   tick(at(3, 8));
   assert.ok(await until(() => C.getJob(daily.jobs.cfo)?.status === 'done'));
   tick = scheduler();
   tick(at(3, 8, 1));
   const text = read();
   assert.equal(text.status, 'copy');
-  assert.deepEqual(text.cfo, cfo);
+  assert.deepEqual(text.cfo, cfoTip);
   assert.ok(await until(() => C.getJob(text.jobs.copy)?.status === 'done'));
   tick = scheduler();
   tick(at(3, 8, 2));
   tick(at(3, 8, 3));
   scheduler()(at(3, 8, 4));
   assert.deepEqual(stages, [['cfo', daily.jobs.cfo], ['copy', text.jobs.copy]]);
-  assert.equal(C.readJobs().length, 2);
+  assert.equal(C.readJobs().length, 3);
   for (const [key, id] of Object.entries(text.jobs)) {
     const j = C.getJob(id);
     assert.equal(j.source, 'finance');
@@ -163,22 +176,35 @@ console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSO
   assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only');
   assert.deepEqual(C.readJSON(args[args.indexOf('--output-schema') + 1]), f.cfoSchema);
   const payload = (s) => JSON.parse(s.split('\n本期数据\n')[1]);
-  const { cfo: unusedCfo, copy: unusedCopy, jobs: unusedJobs, ...input } = daily;
-  assert.deepEqual(payload(args.at(-1)), input);
-  assert.deepEqual(payload(C.readJSON(path.join(f.financeDir, 'copy-args.json'))[1]), { kind: daily.kind, id: daily.id, from: daily.from, to: daily.to, cfo });
+  const copyPrompt = C.readJSON(path.join(f.financeDir, 'copy-args.json'))[1];
+  // 两个派单入口：提示词里都没有提问原话和外派任务原文，只有编号
+  for (const prompt of [args.at(-1), copyPrompt]) assert.doesNotMatch(prompt, /机密/);
+  assert.deepEqual(payload(args.at(-1)), f.modelInput(daily));
+  assert.deepEqual(payload(args.at(-1)).top.map((x) => Object.keys(x).sort()), daily.top.map(() => ['engine', 'kind', 'ref', 'role', 'total']));
+  assert.deepEqual(payload(args.at(-1)).wasteItems, [{ ref: 'cx-secret', kind: 'job', total: 6, reason: 'failed' }]);
+  assert.deepEqual(payload(copyPrompt), { kind: daily.kind, id: daily.id, from: daily.from, to: daily.to, cfo: cfoTip });
+  // 原文只留在本地报表里，提醒的编号能在里面找到它
+  const saved = read();
+  assert.deepEqual(saved.copy.tips.map((x) => x.ref_id), ['cx-secret']);
+  assert.equal(saved.wasteItems.find((x) => x.ref === 'cx-secret').label, '机密任务：改合同');
+  assert.deepEqual(saved.top.find((x) => x.kind === 'turn'), { ref: 'cl-ssssssss-1', kind: 'turn', session: 'ssssssss', turn: 1,
+    label: '机密原话：甲方报价', total: 10, engine: 'claude', role: C.loadRoles().find((r) => r.main).id });
   assert.deepEqual(notices, [['中控 · 6月2日 日报已出', copy.headline]]);
   const events = f.H.historyEvents().filter((e) => e.event === 'report');
   assert.deepEqual(events.map((e) => e.status), ['closed', 'done']);
   assert.deepEqual(events[1], { t: events[1].t, event: 'report', kind: 'daily', id: daily.id, status: 'done', headline: copy.headline,
     role: { id: 'cfo', name: '首席财务官' }, project: null });
   const result = await request('/api/reports/daily/' + daily.id);
-  assert.deepEqual(result, { code: 200, body: { ...read(), status: 'done', copy } });
-  assert.deepEqual(await request('/api/reports?kind=daily'), { code: 200, body: { items: [
-    { id: daily.id, kind: 'daily', from: at(2), to: at(3), status: 'done', mood: '平稳', headline: copy.headline }] } });
+  assert.deepEqual(result, { code: 200, body: { ...read(), status: 'done', copy: copyTip } });
+  const items = (await request('/api/reports?kind=daily')).body.items;
+  assert.deepEqual(items[0], { id: daily.id, kind: 'daily', from: at(2), to: at(3), status: 'done', mood: '平稳', headline: copy.headline });
+  assert.deepEqual(items.slice(1).map((i) => [i.id, i.status, i.headline]),
+    ['06-01', '05-31', '05-30', '05-29', '05-28', '05-27'].map((d) => ['2025-' + d, 'closed', null]), '停机期间缺的六天只补数字');
   assert.deepEqual(await request('/api/reports/weekly/2025-05-05'), { code: 404, body: { error: '这一期没有报表' } });
   assert.equal((await request('/api/reports/%2e%2e%2fjobs/2025-06-02')).code, 404);
   assert.equal((await request('/api/reports?kind=other')).code, 400);
-  assert.deepEqual((await request('/api/reports?kind=weekly')).body.items.map((i) => [i.status, i.headline, i.mood]), [['closed', null, null]]);
+  assert.deepEqual((await request('/api/reports?kind=weekly')).body.items.map((i) => [i.id, i.status, i.headline, i.mood]),
+    [['2025-05-26', 'closed', null, null], ['2025-05-19', 'closed', null, null]]);
   const call = f.H.callsPage(new URLSearchParams('role=cfo&project=__none__')).items[0];
   assert.deepEqual([call.source, call.project, call.usage.input, call.problems.includes('no-project')], ['finance', null, 4, false]);
   const health = () => f.H.healthChecks({}).checks.find((c) => c.key === 'unassigned');
@@ -222,7 +248,9 @@ test('重启推进旧 computing，坏 JSON 保留图表，休市与失败均只�
   const events = f.H.historyEvents().filter((e) => e.event === 'report');
   assert.deepEqual(events.map((e) => [e.kind, e.id, e.status]), [
     ['daily', '2025-06-02', 'text-failed'], ['daily', '2025-06-17', 'closed'], ['weekly', '2025-06-09', 'closed']]);
-  assert.deepEqual(f.listReports('daily').map((i) => i.id), ['2025-06-17', '2025-06-02']);
+  assert.deepEqual(f.listReports('daily').map((i) => [i.id, i.status]), [['2025-06-17', 'closed'],
+    ...[16, 15, 14, 13, 12, 11].map((d) => ['2025-06-' + d, 'closed']), ['2025-06-02', 'text-failed']]);
+  assert.equal(f.getReport('weekly', '2025-06-02').status, 'numbers-only', '有用量的旧一周只补数字和图，不派模型');
   assert.equal(f.getReport('daily', '2025-06-17').numbers.cacheRate, null);
   const next = f.computeReport('daily', at(18));
   assert.equal(next.numbers.prevTotal, 0, '上一期休市和没有档案可区分');
@@ -247,7 +275,7 @@ test('两份交稿的字段、字数、心情、引用、建议顺序及图下�
   }
 });
 
-test('额度每小时采一次，闲时不探测；钩子和跨小时的后台 Claude 都能刷新额度圈', async (t) => {
+test('额度每小时认领一次：只在 Claude 真有用量时探测，探针关掉钩子、到期杀掉、挂住和重启不重起；Codex 按数据时间只记一次', async (t) => {
   const f = await setup(t);
   const file = path.join(f.C.STATE, 'usage-claude.json');
   const before = { model: '本机配置', contexts: { 甲: { session: 's', size: 500 } }, updated: 1, rate_limits: {} };
@@ -255,34 +283,77 @@ test('额度每小时采一次，闲时不探测；钩子和跨小时的后台 C
   const limits = { type: 'rate_limit_event', rate_limit_info: { unifiedWindows: {
     five_hour: { utilization: 0.65, resetsAt: 1796170800 }, seven_day: { utilization: 0.15, resetsAt: 1796709600 } } } };
   const log = path.join(f.financeDir, 'probe.jsonl');
+  // 目录里有 hang 文件时，假命令给出额度后一直不退出
   const fake = fakeCommand(f, 'fake-haiku', `const fs = require('node:fs');
-fs.appendFileSync('probe.jsonl',JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),background:process.env.ZK_BACKGROUND})+'\\n');
-console.log(JSON.stringify({type:'system'})); console.log(${JSON.stringify(JSON.stringify(limits))});`);
+fs.appendFileSync('probe.jsonl',JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),background:process.env.ZK_BACKGROUND,pid:process.pid})+'\\n');
+console.log(JSON.stringify({type:'system'})); console.log(${JSON.stringify(JSON.stringify(limits))});
+if (fs.existsSync('hang')) setInterval(() => {}, 1000);`);
   f.config({ claude: { command: fake } });
-  const source = () => ({ short: { used: 42 }, long: { used: 30 }, shortLabel: '5 小时', longLabel: '7 天' });
+  const labels = { shortLabel: '5 小时', longLabel: '7 天' };
+  const source = () => ({ updated: at(2, 7, 50), short: { used: 42, resetsAt: at(2, 12) }, long: { used: 30, resetsAt: at(9) }, ...labels });
+  const probes = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
   const sample = f.quotaSampler(source);
+
+  // 只有打开、空闲、关闭这类钩子事件，对话里的回复计量在一小时以前；进行中但没有进程号的后台 Claude：都不探测
+  const chat = path.join(f.root, 's.jsonl');
+  fs.writeFileSync(chat, lines(user(at(2, 5, 50), '早上'), assistant(at(2, 6), 'old', 6, 4)) + '\n');
+  for (const [event, minute] of [['start', 10], ['idle', 20], ['end', 50]]) {
+    f.C.appendEvent({ t: at(2, 8, minute), session: 's', project: '甲', transcript: chat, event });
+  }
+  f.C.saveJob({ id: 'cc-nopid', kind: 'claude', status: 'running', started: iso(at(2, 8, 30)) });
   await sample(at(2, 8));
-  f.C.appendEvent({ t: at(2, 8, 40), session: 's', event: 'prompt' });
-  await f.quotaSampler(source)(at(2, 8, 59));
-  assert.equal(fs.existsSync(log), false);
+  await sample(at(2, 9));
+  await f.quotaSampler(source)(at(2, 9, 30)); // 重启后同一小时不再采
+  assert.deepEqual(probes(), []);
   assert.deepEqual(f.C.readJSON(file), before);
-  await Promise.all([sample(at(2, 9)), sample(at(2, 9, 5))]);
-  await f.quotaSampler(source)(at(2, 9, 55));
-  const invocation = () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual(invocation(), [{ cwd: fs.realpathSync(f.financeDir), background: '1',
-    args: ['-p', '只回答：好', '--model', 'claude-haiku-5-5', '--tools', '', '--strict-mcp-config', '--output-format', 'stream-json', '--verbose'] }]);
-  assert.deepEqual(f.quotaSamples(), [8, 9].map((h) => ({ t: at(2, h), codex: { short: 42, long: 30, shortLabel: '5 小时', longLabel: '7 天' },
-    claude: h === 8 ? null : { five: 65, seven: 15, fiveResetsAt: 1796170800, sevenResetsAt: 1796709600 } })));
-  assert.deepEqual(f.C.readJSON(file), { ...before, updated: at(2, 9), rate_limits: {
+  assert.deepEqual(f.quotaSamples(), [
+    { t: at(2, 8), claude: null, codex: { at: at(2, 7, 50), short: 42, long: 30, shortResetsAt: at(2, 12), longResetsAt: at(9), ...labels } },
+    { t: at(2, 9), claude: null, codex: null }], '同一份 Codex 快照只记一次');
+
+  // 主控对话在这一小时里真有回复计量：探测一次，带上关掉钩子的设置
+  f.C.appendEvent({ t: at(2, 9, 35), session: 's', project: '甲', transcript: chat, event: 'prompt' });
+  fs.appendFileSync(chat, lines(user(at(2, 9, 35), '再问'), assistant(at(2, 9, 40), 'new', 6, 4)) + '\n');
+  await Promise.all([sample(at(2, 10)), sample(at(2, 10, 5))]);
+  assert.deepEqual(probes().map(({ pid, ...rest }) => rest), [{ cwd: fs.realpathSync(f.financeDir), background: '1',
+    args: ['-p', '只回答：好', '--model', 'claude-haiku-5-5', '--tools', '', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}',
+      '--output-format', 'stream-json', '--verbose'] }]);
+  assert.deepEqual(f.quotaSamples().at(-1), { t: at(2, 10), codex: null,
+    claude: { five: 65, seven: 15, fiveResetsAt: 1796170800, sevenResetsAt: 1796709600 } });
+  assert.deepEqual(f.C.readJSON(file), { ...before, updated: at(2, 10), rate_limits: {
     five_hour: { used_percentage: 65, resets_at: 1796170800 }, seven_day: { used_percentage: 15, resets_at: 1796709600 } } });
-  f.C.saveJob({ id: 'cc-active', kind: 'claude', started: iso(at(2, 7)), ended: iso(at(2, 9, 30)), status: 'done' });
-  await sample(at(2, 10));
+
+  // 已结束的后台 Claude 在这一小时有计量、活着的后台 Claude：都探测
+  job(f, 'cc-done', 'claude', '甲', '顾问', at(2, 10, 20), at(2, 10, 40), {}, assistant(at(2, 10, 30), 'cc1', 8, 6));
   await sample(at(2, 11));
-  assert.equal(invocation().length, 2);
-  assert.deepEqual(f.C.readJobs().map((j) => j.id), ['cc-active']);
-  assert.deepEqual(f.H.historyEvents().map((e) => e.event), ['prompt']);
-  assert.equal(f.computeReport('daily', at(2)).numbers.total, 0);
-  assert.equal(f.quotaSamples().at(-1).claude, null);
+  f.C.saveJob({ id: 'cc-alive', kind: 'claude', status: 'running', pid: process.pid, started: iso(at(2, 11, 30)) });
+  await sample(at(2, 12));
+  assert.equal(probes().length, 3);
+
+  // 探针挂住：到期杀掉，退出前给出的额度照样记下；挂着的时候重启也不会在同一小时再起一份
+  fs.writeFileSync(path.join(f.financeDir, 'hang'), '');
+  const started = Date.now();
+  const hung = f.quotaSampler(source, 300)(at(2, 13));
+  await until(() => probes().length === 4);
+  await f.quotaSampler(source, 300)(at(2, 13, 1));
+  await hung;
+  assert.ok(Date.now() - started < 5000);
+  assert.equal(probes().length, 4);
+  assert.equal(f.C.isAlive(probes().at(-1).pid), false, '到期后探针进程已被杀掉');
+  // 紧急会议里的 Claude 代表在这一小时有发言计量也算；只有 Codex 代表发言的不算
+  fs.rmSync(path.join(f.financeDir, 'hang'));
+  f.C.saveJob({ ...f.C.getJob('cc-alive'), status: 'done', ended: iso(at(2, 12, 10)) });
+  const room = path.join(f.C.STATE, 'meetings', 'mt-0602-133000-cccc');
+  fs.mkdirSync(room, { recursive: true });
+  const seat = (engine, t) => ({ engine, usage: { input: 3, output: 1 }, usageLog: [{ t, ok: true, input: 3, output: 1 }] });
+  f.C.writeJSON(path.join(room, 'meta.json'), { started: iso(at(2, 13, 30)), project: null, seats: [seat('codex', at(2, 14, 40)), seat('claude', at(2, 13, 40))] });
+  await sample(at(2, 14));
+  await sample(at(2, 15));
+  assert.equal(probes().length, 5);
+  assert.deepEqual(f.quotaSamples().map((s) => [s.t, !!s.claude]), [[at(2, 8), false], [at(2, 9), false], [at(2, 10), true],
+    [at(2, 11), true], [at(2, 12), true], [at(2, 13), true], [at(2, 14), true], [at(2, 15), false]]);
+  // 探针自己不留外派任务和事件
+  assert.deepEqual(f.C.readJobs().map((j) => j.id).sort(), ['cc-alive', 'cc-done', 'cc-nopid']);
+  assert.deepEqual(f.H.historyEvents().map((e) => e.event), ['start', 'idle', 'end', 'prompt']);
 });
 
 test('Codex 从会话分步计量，跨日续接与重复 token_count 互不串账', async (t) => {
@@ -324,7 +395,7 @@ test('春秋换时仍有 24 个本地小时栏，重复小时合并、跳过小�
   assert.equal(b.series[1].claude, 12);
 });
 
-test('周一只发布上周周报，预留编号后重启用原编号派出，已记事件的终态不重复通知', async (t) => {
+test('周一只发布上周周报，认领编号后退出的，过一会儿用原编号补派，已记事件的终态不重复通知', async (t) => {
   const f = await setup(t);
   transcript(f, 'week', '甲', user(at(2), '早上'), assistant(at(2), 'a', 6, 4));
   const dispatches = [], notices = [];
@@ -342,15 +413,19 @@ test('周一只发布上周周报，预留编号后重启用原编号派出，�
   fs.mkdirSync(path.dirname(file), { recursive: true });
   r.status = 'cfo';
   r.jobs.cfo = f.C.newId('cx');
-  f.C.writeJSON(file, r); // 模拟预留编号、尚未启动命令时退出
-  for (let i = 0; i < 3; i++) scheduler()(now + i * 60000);
+  f.C.writeJSON(file, r); // 模拟认领了编号、尚未启动命令时退出
+  fs.writeFileSync(file.replace(/\.json$/, '.cfo.claim'), JSON.stringify({ job: r.jobs.cfo, at: now }));
+  scheduler()(now);
+  assert.equal(dispatches.length, 0, '刚认领的可能还在派出途中，先等');
+  for (let i = 2; i < 5; i++) scheduler()(now + i * 60000);
   assert.equal(dispatches.length, 2);
   assert.deepEqual(dispatches[0], ['cfo', r.jobs.cfo]);
   assert.deepEqual(notices, [['中控 · 上周周报已出', copy.headline]]);
-  assert.deepEqual(f.listReports('weekly').map((i) => [i.id, i.from, i.to]), [['2025-06-02', at(2), at(9)]]);
+  assert.deepEqual(f.listReports('weekly').map((i) => [i.id, i.status]), [['2025-06-02', 'done'], ['2025-05-26', 'closed']]);
+  assert.deepEqual([r.from, r.to], [at(2), at(9)]);
   const done = f.C.readJSON(file);
   f.C.writeJSON(file, { ...done, status: 'copy' }); // 模拟已记事件，终态尚未写回
-  scheduler()(now + 180000);
+  scheduler()(now + 300000);
   assert.equal(f.C.readJSON(file).status, 'done');
   assert.equal(f.H.historyEvents().filter((e) => e.event === 'report' && e.kind === 'weekly').length, 1);
   assert.equal(notices.length, 1);
@@ -371,4 +446,133 @@ test('仅剩累计快照的续接任务扣去原会话，普通停止不算白�
   const r = f.computeReport('daily', at(2));
   assert.deepEqual(r.series[8], { t: at(2, 8), claude: 0, codex: 10, gemini: 10 });
   assert.deepEqual([r.numbers.total, r.numbers.calls, r.numbers.cached, r.numbers.wasteCount, r.numbers.prevTotal], [20, 2, 0, 0, 69]);
+});
+
+// 假的文字解读：派出就算提交了合格的 JSON。clock() 给出派出的时间，usage 是这项外派任务自己的用量
+function instantText(f, dispatches, clock, usage) {
+  return (role, id, prompt) => {
+    const { kind, id: period } = JSON.parse(prompt.split('\n本期数据\n')[1]);
+    dispatches.push([role, kind, period]);
+    job(f, id, role === 'cfo' ? 'codex' : 'gemini', null, role, clock(), clock(),
+      { source: 'finance', role: { id: role, name: role === 'cfo' ? '首席财务官' : '文案高手' }, ...(usage ? { usage } : {}) });
+    fs.writeFileSync(f.C.jobResult(id), JSON.stringify(role === 'cfo' ? cfo : copy));
+    return { ok: true };
+  };
+}
+
+test('出报自己的花销照样进账，但只有它的那一天休市，不再派下一期', async (t) => {
+  const f = await setup(t);
+  transcript(f, 'biz', '甲', user(at(3, 10), '干活'), assistant(at(3, 10), 'a', 6, 4));
+  const dispatches = [];
+  let now;
+  const tick = f.reportScheduler(instantText(f, dispatches, () => now, { input: 20, output: 5 }), () => {});
+  for (const day of [4, 5, 6]) for (const minute of [0, 1, 2]) tick(now = at(day, 8, minute));
+  assert.deepEqual(dispatches, [['cfo', 'daily', '2025-06-03'], ['copywriter', 'daily', '2025-06-03']]);
+  assert.equal(f.getReport('daily', '2025-06-03').status, 'done');
+  const own = f.getReport('daily', '2025-06-04');
+  assert.equal(own.status, 'closed', '只有出报自己的用量：休市');
+  assert.deepEqual([own.numbers.total, own.numbers.financeTotal], [50, 50]);
+  assert.deepEqual(own.byRole.map((r) => [r.id, r.total]).sort(), [['cfo', 25], ['copywriter', 25]], '出报的花销照样按职位进账');
+  assert.equal(f.getReport('daily', '2025-06-05').status, 'closed');
+  assert.deepEqual(f.H.historyEvents().filter((e) => e.event === 'report').map((e) => [e.kind, e.id, e.status]), [
+    ['weekly', '2025-05-26', 'closed'], ['daily', '2025-06-03', 'done'], ['daily', '2025-06-04', 'closed'], ['daily', '2025-06-05', 'closed']]);
+});
+
+test('两个后台同时推进同一期：同一阶段只派一次、后到的用同一个单号，发布只记一次', async (t) => {
+  const f = await setup(t);
+  transcript(f, 'race', '甲', user(at(2, 10), '干活'), assistant(at(2, 10), 'a', 6, 4));
+  const sent = [], notices = [];
+  const finish = instantText(f, [], () => at(3, 8));
+  let b;
+  // A 派出途中（这项外派任务还没建出来），B 也推进同一期
+  const a = f.reportScheduler((role, id, prompt) => { sent.push(['A', role, id]); b(at(3, 8)); return finish(role, id, prompt); },
+    (...msg) => notices.push(['A', ...msg]));
+  b = f.reportScheduler((role, id, prompt) => { sent.push(['B', role, id]); return finish(role, id, prompt); },
+    (...msg) => notices.push(['B', ...msg]));
+  a(at(3, 8));
+  for (const minute of [1, 2, 3]) { b(at(3, 8, minute)); a(at(3, 8, minute)); }
+  const r = f.getReport('daily', '2025-06-02');
+  assert.equal(r.status, 'done');
+  assert.deepEqual(sent, [['A', 'cfo', r.jobs.cfo], ['B', 'copywriter', r.jobs.copy]]);
+  assert.equal(f.C.readJobs().length, 2);
+  assert.deepEqual(f.H.historyEvents().filter((e) => e.event === 'report').map((e) => [e.kind, e.status]), [['weekly', 'closed'], ['daily', 'done']]);
+  assert.equal(notices.length, 1);
+
+  // 两个真正同时启动的后台进程，各自推进同一期：只有一方派出
+  const g = await setup(t);
+  transcript(g, 'race', '甲', user(at(2, 10), '干活'), assistant(at(2, 10), 'a', 6, 4));
+  const log = path.join(g.root, 'dispatch.jsonl'), script = path.join(g.root, 'race.mjs');
+  fs.writeFileSync(script, `import fs from 'node:fs';
+const [finance, core, log, startAt, now] = process.argv.slice(2);
+const F = await import(finance), C = await import(core);
+const tick = F.reportScheduler((role, id) => {
+  fs.appendFileSync(log, JSON.stringify({ pid: process.pid, role, id }) + '\\n');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); // 派出要一会儿
+  C.saveJob({ id, kind: 'codex', status: 'running', source: 'finance', started: new Date(Number(now)).toISOString() });
+  return { ok: true };
+}, () => {});
+while (Date.now() < Number(startAt)) {}
+tick(Number(now));`);
+  const url = (name) => pathToFileURL(path.join(g.home, 'lib', name + '.mjs')).href;
+  const startAt = Date.now() + 1500;
+  await Promise.all([0, 1].map(() => promisify(execFile)(process.execPath,
+    [script, url('finance'), url('core'), log, String(startAt), String(at(3, 8))])));
+  const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(calls.length, 1);
+  assert.equal(g.getReport('daily', '2025-06-02').jobs.cfo, calls[0].id);
+});
+
+test('中控停了两天、跨过周一后恢复：缺的旧期次只补数字和图，只有最新一期派模型、发通知、记事件', async (t) => {
+  const f = await setup(t);
+  // 6 月 5 日（周四）到 9 日（周一）每天上午有用量，第 d 天用 d
+  transcript(f, 'days', '甲', ...[5, 6, 7, 8, 9].flatMap((d) => [user(at(d, 10), '第' + d + '天'), assistant(at(d, 10), 'm' + d, d, 0)]));
+  const dispatches = [], notices = [];
+  let now;
+  const run = () => f.reportScheduler(instantText(f, dispatches, () => now), (...msg) => notices.push(msg));
+  let tick = run();
+  for (const minute of [0, 1, 2]) tick(now = at(7, 8, minute)); // 周六早上开着
+  tick = run(); // 停到下周二才开
+  for (const minute of [0, 1, 2]) tick(now = at(10, 9, minute));
+  assert.deepEqual(dispatches, [['cfo', 'daily', '2025-06-06'], ['copywriter', 'daily', '2025-06-06'],
+    ['cfo', 'daily', '2025-06-09'], ['cfo', 'weekly', '2025-06-02'], ['copywriter', 'daily', '2025-06-09'], ['copywriter', 'weekly', '2025-06-02']]);
+  const daily = (d) => f.getReport('daily', '2025-06-0' + d);
+  assert.deepEqual([5, 6, 7, 8, 9].map((d) => [d, daily(d).status, daily(d).numbers.total, daily(d).numbers.prevTotal]),
+    [[5, 'numbers-only', 5, 0], [6, 'done', 6, 5], [7, 'numbers-only', 7, 6], [8, 'numbers-only', 8, 7], [9, 'done', 9, 8]]);
+  for (const d of [7, 8]) {
+    assert.deepEqual([daily(d).cfo, daily(d).copy, daily(d).jobs], [null, null, { cfo: null, copy: null }]);
+    assert.equal(daily(d).series[10].claude, d);
+  }
+  assert.deepEqual([3, 4].map((d) => daily(d).status), ['closed', 'closed']);
+  const week = f.getReport('weekly', '2025-06-02');
+  assert.deepEqual([week.status, week.numbers.total, week.numbers.prevTotal], ['done', 26, 0]);
+  assert.deepEqual(f.listReports('weekly').map((i) => [i.id, i.status]), [['2025-06-02', 'done'], ['2025-05-26', 'closed'], ['2025-05-19', 'closed']]);
+  assert.deepEqual(notices.map((n) => n[0]), ['中控 · 6月6日 日报已出', '中控 · 6月9日 日报已出', '中控 · 上周周报已出']);
+  assert.deepEqual(f.H.historyEvents().filter((e) => e.event === 'report').map((e) => [e.kind, e.id, e.status]), [
+    ['weekly', '2025-05-26', 'closed'], ['daily', '2025-06-06', 'done'], ['daily', '2025-06-09', 'done'], ['weekly', '2025-06-02', 'done']]);
+});
+
+test('紧急会议按每次发言结束的时间归到各自那天，跨午夜分开记、失败但有计量的也算；旧会议仍记在开会时刻', async (t) => {
+  const f = await setup(t);
+  const meeting = (id, meta) => {
+    const dir = path.join(f.C.STATE, 'meetings', id);
+    fs.mkdirSync(dir, { recursive: true });
+    f.C.writeJSON(path.join(dir, 'meta.json'), meta);
+  };
+  meeting('mt-0601-233000-aaaa', { started: iso(at(1, 23, 30)), ended: iso(at(2, 0, 40)), project: '甲', seats: [
+    { engine: 'codex', calls: 3, usage: { input: 40, cached: 10, output: 9 }, usageLog: [
+      { t: at(1, 23, 45), ok: true, input: 20, cached: 5, output: 4 },
+      { t: at(2, 0, 15), ok: true, input: 12, cached: 5, output: 3 },
+      { t: at(2, 0, 30), ok: false, input: 8, output: 2 }] },
+    { engine: 'claude', calls: 1, usage: { input: 6, cached: 30, output: 5 }, usageLog: [{ t: at(2, 0, 20), ok: true, input: 6, cached: 30, output: 5 }] },
+    { engine: 'gemini', calls: 0, usage: {}, usageLog: [] }] });
+  meeting('mt-0602-090000-bbbb', { started: iso(at(2, 9)), ended: iso(at(2, 10)), project: null, seats: [
+    { engine: 'gemini', calls: 2, usage: { input: 10, cached: 3, output: 4 } }] }); // 旧会议只有席位累计
+  const first = f.computeReport('daily', at(1)), second = f.computeReport('daily', at(2));
+  assert.deepEqual([first.numbers.total, first.numbers.calls, first.series[23]], [19, 1, { t: at(1, 23), claude: 0, codex: 19, gemini: 0 }]);
+  assert.deepEqual(first.byRole, [{ id: 'meeting', name: '紧急会议', engine: 'codex', total: 19 }]);
+  const n = second.numbers;
+  assert.deepEqual([n.total, n.calls, n.cached, n.prevTotal], [45, 5, 38, 19]);
+  assert.deepEqual([second.series[0], second.series[9]], [{ t: at(2), claude: 11, codex: 20, gemini: 0 }, { t: at(2, 9), claude: 0, codex: 0, gemini: 14 }]);
+  assert.deepEqual(second.byRole, [{ id: 'meeting', name: '紧急会议', engine: null, total: 45 }]);
+  assert.deepEqual(second.byProject, [{ name: '甲', total: 31 }, { name: null, total: 14 }]);
 });
