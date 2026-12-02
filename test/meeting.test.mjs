@@ -56,6 +56,8 @@ function fakeCommand() {
   const codex = args[0] === 'exec';
   const agy = args.includes('--add-dir');
   const model = codex ? option('-m') : option('--model');
+  // 会前简报的压缩调用：直接给一段简报，不记进 calls.jsonl（不算任何席位的发言）
+  if (model === config.briefModel) return process.stdout.write(config.brief || '会前简报：测试用');
   const seat = config.models[model];
   const text = codex ? args.at(-1) : option('-p');
   const dir = path.join(__dirname, 'calls.jsonl');
@@ -101,8 +103,9 @@ async function setup(t, meeting = {}) {
   fs.writeFileSync(fake, '#!/usr/bin/env node\n(' + fakeCommand.toString() + ')();', { mode:0o755 });
   f.config({ ...Object.fromEntries(['claude','codex','gemini'].map((k) => [k, { command:fake }])), meeting });
   const models = Object.fromEntries(Object.entries(f.C.loadConfig().meeting.seats).map(([id, s]) => [s.model, id]));
+  const briefModel = f.C.loadConfig().meeting.brief.model;
   // more：summary 换一份纪要，fail 让某席没回应，cut 是 Claude 正文分两段推的位置
-  const plan = (answers = {}, delay = {}, more = {}) => f.C.writeJSON(path.join(f.home, 'answers.json'), { models, summary, answers: { pm:'[继续听]', gate:'[无纸条]', ...answers }, delay, ...more });
+  const plan = (answers = {}, delay = {}, more = {}) => f.C.writeJSON(path.join(f.home, 'answers.json'), { models, briefModel, summary, answers: { pm:'[继续听]', gate:'[无纸条]', ...answers }, delay, ...more });
   plan();
   const calls = () => f.C.readText(path.join(f.home, 'calls.jsonl')).trim().split('\n').filter(Boolean).map((s) => JSON.parse(s));
   const open = (more = {}) => M.getMeeting(M.startMeeting({ project:'甲', topic:'议题', ...more }).id);
@@ -280,7 +283,8 @@ test('可选席位、全跳过、台前六条上限、额度提醒和无项目�
   room.startRound('say', {text:'数据'}, () => true);
   await room.run.done;
   assert.equal(room.messages.filter((m) => room.meta.seats.find((s) => s.front && s.seat === m.from)).length,6);
-  assert.equal(room.messages.filter((m) => m.system).length,1);
+  // 会前简报也是系统消息，不算这里的额度提醒
+  assert.equal(room.messages.filter((m) => m.system && m.kind !== 'brief').length,1);
   await room.end();
   assert.equal(room.meta.summaryPath,path.join(room.dir,'summary.md'));
   assert.throws(() => room.accept(['p1']), /关联项目/);
@@ -354,7 +358,7 @@ test('后台关闭时终止忽略 SIGTERM 的代表，重载后从已有记录�
   assert.equal(C.isAlive(pid),false);
   const restarted = await import(path.join(home, 'lib/meeting.mjs') + '?restart');
   const restored = restarted.getMeeting(room.meta.id);
-  assert.deepEqual(restored.messages.map((m) => m.text), ['第一轮']);
+  assert.deepEqual(restored.messages.filter((m) => m.kind !== 'brief').map((m) => m.text), ['第一轮']);
   config({ claude:{ command:fake }, codex:{ command:fake } });
   plan({ backend:speech('回来') });
   restored.startRound('again');
@@ -494,6 +498,8 @@ test('纪要写不成照样散会、记下原因，重新生成后补上；复�
 test('后台重启后：没走完的散会和纪要改成失败提示，再点散会能走完并清掉提示', async (t) => {
   const { C, home, open } = await setup(t);
   const room = open();
+  // 等会前简报写完，免得它晚一步存盘盖掉下面改的 meta
+  await room.briefing;
   const file = path.join(room.dir, 'meta.json');
   C.writeJSON(file, { ...C.readJSON(file), ending:true, summarizing:true });
   const restarted = await import(path.join(home, 'lib/meeting.mjs') + '?restart-ending');
@@ -544,7 +550,7 @@ test('Claude 代表不带外接工具；每次发言第一段带轻重；没回�
   room.startRound('say', { text:'查一下', mentions:['backend'] });
   await room.run.done;
   const fields = (m) => [m.from, m.system, m.channel, m.kind, m.seat, m.round, m.reason];
-  assert.deepEqual(room.messages.filter((m) => m.kind).map(fields), [['system', true, 'system', 'seat-error', 'backend', 1, '程序意外退出']]);
+  assert.deepEqual(room.messages.filter((m) => m.kind && m.kind !== 'brief').map(fields), [['system', true, 'system', 'seat-error', 'backend', 1, '程序意外退出']]);
   assert.equal(room.meta.seats.find((s) => s.seat === 'backend').state, 'error');
   assert.match(calls().at(-1).text, /seat-error/);
   assert.equal(room.usage().public, 1);
