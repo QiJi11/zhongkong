@@ -210,6 +210,8 @@ test('智能拆解通过主控职位的只读顾问预览，假 Claude 回复经
   assert.deepEqual([job.project, job.kind, job.mode, job.role.id, job.model], ['甲', 'claude', 'consult', main.id, main.model]);
   // 页面、历史和通知取派活单第一行当任务名，不能是给模型的说明
   assert.equal(job.task.split('\n')[0], '拆任务：把已有设计做出来');
+  // 交回的是数据：摘要说拆成了几个，不露出原始数据
+  assert.equal(job.summary, '拆成了 2 个任务，等你确认');
   const { args, background, cwd } = invocation();
   assert.equal(cwd, fs.realpathSync(project));
   assert.equal(background, '1');
