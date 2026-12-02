@@ -151,7 +151,7 @@
 | `codex-worker review <目录> --round 1` | 派 Codex 审查当前改动 |
 | `zk claude resume <单号> "追加"` / `codex-worker resume ...` / `agy-ask resume ...` | 接着同一个会话追加 |
 | `zk wait <工单号>` | 等结果 |
-| `zk adopt <工单号> "提交说明"` / `zk discard <工单号>` | 采纳 / 放弃写代码的改动（后端大师写的，或小时工接替写的） |
+| `zk adopt <工单号> "提交说明"` / `zk discard <工单号>` | 采纳 / 放弃写代码的改动（后端大师写的，或小时工接替写的）。采纳合进派活那个目录的当前分支：主控对话开在独立工作副本（git worktree）里时，合进那个对话自己的分支，不碰 main。几个对话往同一个目录采纳、放弃时排队一个个来，轮不到时会打印「排队等它」。主目录里有这一单也改了的未提交改动时不合，列出是哪些文件，先提交或放弃它们再采纳。合并有冲突时自动退回，主目录不留半截合并，工作树和分支都留着；可以 `codex-worker resume <工单号> "先把 <当前分支> 合进来，解决冲突，再跑测试"` 让原来的人在副本里合好再交回，也可以自己 `git merge <分支>` |
 | `zk status` / `zk stop <工单号>` | 看工单 / 停掉 |
 | `zk context [--limit 条数]` | 看这个项目的团队共享上下文 |
 | `zk cooldown` / `zk cooldown clear <claude\|codex\|gemini>` | 看哪家额度用完在冷却 / 提前解除 |
