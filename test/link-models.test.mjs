@@ -1,0 +1,182 @@
+// 新建项目时用已有的文件夹；职位页的模型下拉框（各家能用哪些模型）
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fixture, api } from './fixture.mjs';
+
+const repo = fileURLToPath(new URL('..', import.meta.url));
+
+// 不走访达（会真的进废纸篓）：删除时挪进 General/_已删除
+function noFinder(t) {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+}
+
+// General 外面的一个已有项目：git 仓库，有自己的 .gitignore 和 Claude 设置
+function outsideFolder(t, name = '旧项目', baseDir = repo) {
+  const base = fs.mkdtempSync(path.join(baseDir, '.link-test-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const dir = path.join(base, name);
+  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'main.js'), 'console.log(1)\n');
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules/\n');
+  fs.writeFileSync(path.join(dir, '.claude', 'settings.local.json'), JSON.stringify({
+    permissions: { allow: ['Bash(ls:*)'] },
+    hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] },
+  }));
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  return fs.realpathSync(dir);
+}
+
+test('用已有的文件夹建项目：不搬文件夹，接上中控；归档、移出中控都不动它', async (t) => {
+  const f = await fixture(t);
+  const { C, root, home } = f;
+  noFinder(t);
+  const request = await api(f);
+  const ext = outsideFolder(t);
+  fs.writeFileSync(path.join(root, 'CLAUDE.md'), '团队总规则：主控先分工再派活');
+
+  // 选不了的文件夹，原因直接给页面
+  for (const [folder, why] of [
+    ['相对/路径', /完整的文件夹路径/],
+    [path.join(ext, '没有这个'), /找不到这个文件夹/],
+    [path.join(ext, 'main.js'), /不是一个文件夹/],
+    [root, /General 本身/],
+    [path.join(root, '甲'), /本来就是项目/],
+    [path.dirname(root), /把 General 也包在里面/],
+  ]) {
+    const r = await request('/api/projects', 'POST', { folder });
+    assert.equal(r.code, 400, folder);
+    assert.match(r.body.error, why, folder);
+  }
+
+  // 名字不填用文件夹名；想法存在 General 里的小文件夹，主控对话开始时带上
+  const made = await request('/api/projects', 'POST', { folder: ext + '/', idea: '以前做的记账软件\n接着做' });
+  assert.equal(made.code, 200);
+  assert.deepEqual([made.body.name, made.body.dir, made.body.linked], ['旧项目', ext, true]);
+  assert.deepEqual(made.body.warnings, []);
+  const p = C.listProjects().find((x) => x.name === '旧项目');
+  assert.deepEqual([p.dir, p.home, p.linked, p.desc], [ext, path.join(root, '旧项目'), true, '以前做的记账软件']);
+  assert.deepEqual(fs.readdirSync(p.home), ['.zhongkong.json']);
+  assert.equal((await request('/api/projects', 'POST', { folder: ext })).body.error, '这个文件夹已经是项目「旧项目」了');
+
+  // 文件夹里：用户自己的设置留着，加上中控的钩子；.gitignore 不改，只在本机忽略
+  const settings = C.readJSON(path.join(ext, '.claude', 'settings.local.json'));
+  assert.ok(settings.permissions.allow.includes('Bash(ls:*)') && settings.permissions.allow.includes('Bash(zk:*)'));
+  assert.ok(settings.hooks.SessionStart[0].hooks[0].command.includes(path.join(home, 'bin', 'zk')));
+  assert.equal(settings.hooks.Stop.length, 2);
+  assert.equal(fs.readFileSync(path.join(ext, '.gitignore'), 'utf8'), 'node_modules/\n');
+  assert.ok(fs.readFileSync(path.join(ext, '.git', 'info', 'exclude'), 'utf8').split('\n').includes('.claude/settings.local.json'));
+  assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: ext, encoding: 'utf8' }).includes('settings.local.json'), false);
+
+  // 在文件夹里（和它的子文件夹里）开的对话、派的活都算这个项目；General 里的项目照旧
+  fs.mkdirSync(path.join(ext, 'src'));
+  assert.equal(C.projectOf(path.join(ext, 'src')), '旧项目');
+  assert.equal(C.projectOf(path.join(root, '甲')), '甲');
+  assert.equal(C.projectOf(path.dirname(ext)), null);
+  assert.equal(C.projectDir('旧项目'), ext);
+
+  const env = { ...process.env, HOME: root };
+  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
+  const hook = (event) => execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', event],
+    { cwd: ext, env, input: JSON.stringify({ session_id: 'old', cwd: ext }), encoding: 'utf8' });
+  const brief = JSON.parse(hook('start')).hookSpecificOutput.additionalContext;
+  assert.match(brief, /团队总规则：主控先分工再派活/);
+  assert.match(brief, /以前做的记账软件\n接着做/);
+  assert.equal(C.readSessionState('old').project, '旧项目');
+
+  // 页面上的状态带着 linked 和真正的文件夹
+  const state = (await request('/api/state')).body;
+  const sp = state.projects.find((x) => x.name === '旧项目');
+  assert.deepEqual([sp.dir, sp.linked], [ext, true]);
+
+  // 归档：只移 General 里的小文件夹，用户的文件夹原地不动；恢复回来照旧
+  assert.equal((await request('/api/projects/旧项目/archive', 'POST')).code, 200);
+  assert.ok(fs.existsSync(path.join(ext, 'main.js')));
+  assert.equal(C.listProjects().some((x) => x.name === '旧项目'), false);
+  assert.equal(C.projectOf(ext), null);
+  const archived = C.listArchived().find((a) => a.name === '旧项目');
+  assert.equal(archived.link, ext);
+  assert.equal((await request(`/api/archived/${encodeURIComponent(archived.folder)}/restore`, 'POST')).code, 200);
+  assert.equal(C.projectOf(ext), '旧项目');
+
+  // 移出中控：用户的文件夹和 .gitignore 不动，只去掉中控写进去的设置，用户自己的留着
+  const gone = await request('/api/projects/旧项目/delete', 'POST');
+  assert.equal(gone.code, 200);
+  assert.equal(gone.body.linked, true);
+  assert.ok(fs.existsSync(path.join(ext, 'main.js')));
+  assert.equal(fs.existsSync(path.join(root, '旧项目')), false);
+  assert.deepEqual(C.readJSON(path.join(ext, '.claude', 'settings.local.json')), {
+    language: 'chinese',
+    permissions: { allow: ['Bash(ls:*)'] },
+    hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] },
+  });
+
+  // 选文件夹的窗口只有 Mac 上有
+  assert.match((await request('/api/pick-folder', 'POST')).body.error, /只有 Mac 上/);
+});
+
+test('命令行 zk new --folder 用已有的文件夹建项目，名字可以另起；不是 git 仓库时提醒', async (t) => {
+  const f = await fixture(t);
+  const ext = outsideFolder(t, 'plain', os.tmpdir()); // 不能在仓库里面，不然 git 会认到外面这个仓库
+  fs.rmSync(path.join(ext, '.git'), { recursive: true });
+  const out = f.zk(['new', '老账本', '--folder', ext, '--desc', '接着做']);
+  assert.match(out, /已把文件夹加成项目「老账本」/);
+  assert.match(out, /还不是 git 仓库/);
+  const p = f.C.listProjects().find((x) => x.name === '老账本');
+  assert.equal(p.dir, ext);
+  // 没有 git 时不写 .git/info/exclude，也不改 .gitignore
+  assert.equal(fs.readFileSync(path.join(ext, '.gitignore'), 'utf8'), 'node_modules/\n');
+});
+
+test('模型列表：Codex、Gemini 问它们自己，Claude 用固定的；查不到时用设置里的默认模型兜底', async (t) => {
+  const f = await fixture(t);
+  const M = await import(pathToFileURL(path.join(f.home, 'lib/models.mjs')));
+  const codexJson = { models: [
+    { slug: 'codex-auto-review', display_name: 'Auto', visibility: 'hide', priority: 0 },
+    { slug: 'gpt-5.6-terra', display_name: 'GPT-5.6-Terra', visibility: 'list', priority: 3,
+      supported_reasoning_levels: [{ effort: 'low' }, { effort: 'xhigh' }, { effort: 'ultra' }] },
+    { slug: 'gpt-5.6-sol', display_name: 'GPT-5.6-Sol', visibility: 'list', priority: 1, supported_reasoning_levels: [] },
+  ] };
+  assert.deepEqual(M.parseCodexModels(codexJson), [
+    { id: 'gpt-5.6-sol', label: 'GPT-5.6-Sol', efforts: ['medium', 'high', 'xhigh', 'ultra'] },
+    { id: 'gpt-5.6-terra', label: 'GPT-5.6-Terra', efforts: ['low', 'xhigh', 'ultra'] },
+  ]);
+  const agyText = 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n';
+  assert.deepEqual(M.parseAgyModels(agyText), [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon（High）' }]);
+
+  // 假的 codex、agy：照真的格式打印
+  const bin = path.join(f.root, '_bin');
+  fs.mkdirSync(bin);
+  const script = (name, body) => {
+    const file = path.join(bin, name);
+    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return file;
+  };
+  fs.writeFileSync(path.join(bin, 'codex.json'), JSON.stringify(codexJson));
+  const codex = script('codex', `[ "$1 $2" = "debug models" ] && cat "${path.join(bin, 'codex.json')}"`);
+  fs.writeFileSync(path.join(bin, 'agy.txt'), agyText);
+  const agy = script('agy', `[ "$1" = "models" ] && cat "${path.join(bin, 'agy.txt')}"`);
+  f.config({ codex: { command: codex }, gemini: { command: agy } });
+  const request = await api(f);
+  const cat = (await request('/api/models')).body;
+  assert.deepEqual(cat.engines.codex.models.map((m) => m.id), ['gpt-5.6-sol', 'gpt-5.6-terra']);
+  assert.equal(cat.engines.codex.detected, true);
+  assert.deepEqual(cat.engines.gemini.models.map((m) => m.id), ['gemini-4-neon-high']);
+  assert.equal(cat.engines.claude.fixed, true);
+  assert.ok(cat.engines.claude.models.some((m) => m.id === 'claude-opus-5-5'));
+  // 页面上显示模型的名字（只读缓存）
+  assert.equal((await request('/api/state')).body.modelLabels['gpt-5.6-terra'], 'GPT-5.6-Terra');
+
+  // 查不到（命令报错）：用设置里的默认模型，带上原因；没加 refresh 时用 12 小时内的缓存
+  const broken = script('codex-broken', 'echo "Not logged in" >&2; exit 1');
+  f.config({ codex: { command: broken, write: { model: 'w-model' }, review: { model: 'r-model' } }, gemini: { command: agy } });
+  assert.equal((await request('/api/models')).body.engines.codex.detected, true);
+  const again = (await request('/api/models?refresh=1')).body.engines.codex;
+  assert.deepEqual([again.detected, again.error, again.models.map((m) => m.id)], [false, 'Not logged in', ['w-model', 'r-model']]);
+});

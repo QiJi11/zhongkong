@@ -199,10 +199,19 @@
   <dialog id="newProjectDlg" class="glass-dlg">
     <form method="dialog" id="newProjectForm" class="dlg">
       <h3>新建项目</h3>
+      <div class="seg np-src" id="npSrc" role="group" aria-label="项目文件夹从哪来">
+        <button type="button" data-src="new" class="on">新建文件夹</button>
+        <button type="button" data-src="folder">用已有的文件夹</button>
+      </div>
+      <div class="field" id="npFolderRow" hidden>
+        <span>项目文件夹</span>
+        <div class="np-folder"><input name="folder" placeholder="点右边的按钮选，或粘贴完整路径" autocomplete="off" spellcheck="false" /><button type="button" class="btn" id="npPick">选择文件夹…</button></div>
+        <small class="np-hint">文件夹留在原地，不会被搬走。中控只在里面加一份 .claude/settings.local.json 接上主控，别的文件不动；以后移出中控也不会删它。</small>
+      </div>
       <label class="field"><span>项目名称</span><input name="name" required maxlength="60" placeholder="比如：产品宣传视频、个人记账软件" autocomplete="off" /></label>
       <label class="field"><span>项目想法（选填）</span><textarea name="idea" maxlength="4000" placeholder="简单描述想做成什么样、给谁用，或你已有的想法。主控会据此为你规划步骤；也可以先空着，之后在 Claude 对话里再说。"></textarea></label>
       <p class="form-error" id="newProjectError"></p>
-      <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary">创建项目</button></div>
+      <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary" id="newProjectSubmit">创建项目</button></div>
     </form>
   </dialog>
 

@@ -111,10 +111,11 @@ function prettyModel(m) {
     'gemini-4-neon-high': 'Gemini 4 Neon',
     'gemini-4-neon-xhigh': 'Gemini 4 Neon（深度思考）',
   };
-  return map[m] || m || '';
+  // 没写在上面的，用各家报上来的名字（后台从模型列表里取）
+  return map[m] || S.modelLabels?.[m] || m || '';
 }
 // 思考强度：和职位页的选项一样的说法
-const EFFORT = { medium: '中', high: '高', xhigh: '很高', ultra: '最高' };
+const EFFORT = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '极高', ultra: '最高' };
 const effortText = (e) => EFFORT[e] || e || '';
 function shortPath(p) {
   const home = infoCache.get('__home');
@@ -259,7 +260,7 @@ function renderSide() {
     fill(
       list,
       shown.map((p) => {
-        const sub = [PROJECT_STATE[p.state] || p.state];
+        const sub = [p.missing ? '文件夹找不到了' : PROJECT_STATE[p.state] || p.state];
         if (p.runningJobs) sub.push(`${p.runningJobs} 项外派任务进行中`);
         const more = h('button', { class: 'more', type: 'button', title: '更多', 'aria-label': `${p.name} 的更多操作` }, icon('more'));
         more.addEventListener('click', (e) => {
@@ -504,7 +505,9 @@ function projectMenu(p, anchor, ev) {
     run: async () => {
       const ok = await confirmDlg(
         `归档「${p.name}」？`,
-        '项目文件夹将移至 General/_归档，不会删除任何文件，随时可在侧栏「归档」中恢复。',
+        p.linked
+          ? `项目从列表移到侧栏「归档」，随时可以恢复。你的文件夹 ${shortPath(p.dir)} 原地不动。`
+          : '项目文件夹将移至 General/_归档，不会删除任何文件，随时可在侧栏「归档」中恢复。',
         '归档',
       );
       if (!ok) return;
@@ -518,14 +521,21 @@ function projectMenu(p, anchor, ev) {
     },
   });
   items.push({
-    label: '删除…',
+    label: p.linked ? '移出中控…' : '删除…',
     danger: true,
     run: async () => {
-      const ok = await confirmDlg(`删除「${p.name}」？`, '整个项目文件夹会移到废纸篓（清空废纸篓之前还能找回）。任务图一起删掉。', '移到废纸篓', true);
+      const ok = p.linked
+        ? await confirmDlg(
+            `把「${p.name}」移出中控？`,
+            `中控不再管这个项目，任务图一起删掉。你的文件夹 ${shortPath(p.dir)} 不会删，只去掉中控写在里面的 .claude/settings.local.json 设置。`,
+            '移出中控',
+            true,
+          )
+        : await confirmDlg(`删除「${p.name}」？`, '整个项目文件夹会移到废纸篓（清空废纸篓之前还能找回）。任务图一起删掉。', '移到废纸篓', true);
       if (!ok) return;
       try {
         const r = await api(`/api/projects/${enc(p.name)}/delete`, { method: 'POST' });
-        toast(trashedText(r));
+        toast(r.linked ? `已把「${p.name}」移出中控，文件夹没动` : trashedText(r));
         refresh();
       } catch (e) {
         toast(e.message, true);
@@ -557,10 +567,11 @@ function archivedMenu(a, anchor) {
         label: '删除…',
         danger: true,
         run: async () => {
-          if (!(await confirmDlg(`删除「${a.name}」？`, '文件夹会移到废纸篓。', '移到废纸篓', true))) return;
+          const text = a.link ? `只删中控里的记录，你的文件夹 ${shortPath(a.link)} 不会动。` : '文件夹会移到废纸篓。';
+          if (!(await confirmDlg(`删除「${a.name}」？`, text, a.link ? '删除记录' : '移到废纸篓', true))) return;
           try {
             const r = await api(`/api/archived/${enc(a.folder)}/delete`, { method: 'POST' });
-            toast(trashedText(r));
+            toast(r.linked ? `已删除「${a.name}」的记录，文件夹没动` : trashedText(r));
             refresh();
           } catch (e) {
             toast(e.message, true);
@@ -590,21 +601,72 @@ function confirmDlg(title, text, okText = '确定', danger = false) {
   return new Promise((resolve) => d.addEventListener('close', () => resolve(d.returnValue === 'yes'), { once: true }));
 }
 
+// 新建项目：在 General 里新建一个文件夹，或者用一个已有的文件夹（不搬它，中控只在里面写一份接上主控的设置）
+let npSrc = 'new';
+let npAutoName = ''; // 按文件夹名自动填的名字：用户改过就不再跟着换
+function setNpSrc(src) {
+  npSrc = src;
+  document.querySelectorAll('#npSrc button').forEach((b) => b.classList.toggle('on', b.dataset.src === src));
+  const f = $('newProjectForm').elements;
+  $('npFolderRow').hidden = src !== 'folder';
+  f.name.required = src === 'new';
+  f.name.placeholder = src === 'folder' ? '不填就用文件夹的名字' : '比如：产品宣传视频、个人记账软件';
+  $('newProjectSubmit').textContent = src === 'folder' ? '加入中控' : '创建项目';
+  $('newProjectError').textContent = '';
+}
+function npFolderChosen(dir, name) {
+  const f = $('newProjectForm').elements;
+  f.folder.value = dir;
+  if (!f.name.value.trim() || f.name.value === npAutoName) f.name.value = npAutoName = name;
+}
 function openNewProject() {
   $('newProjectForm').reset();
-  $('newProjectError').textContent = '';
+  npAutoName = '';
+  setNpSrc('new');
   $('newProjectDlg').showModal();
   setTimeout(() => $('newProjectForm').elements.name.focus(), 30);
 }
 $('newProjectBtn').addEventListener('click', openNewProject);
+$('npSrc').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-src]');
+  if (b) setNpSrc(b.dataset.src);
+});
+$('npPick').addEventListener('click', async () => {
+  const btn = $('npPick');
+  btn.disabled = true;
+  btn.textContent = '在弹出的窗口里选…';
+  $('newProjectError').textContent = '';
+  try {
+    const r = await api('/api/pick-folder', { method: 'POST' });
+    if (r.cancelled) return;
+    if (r.error) return ($('newProjectError').textContent = r.error);
+    npFolderChosen(r.path, r.name);
+    $('newProjectError').textContent = r.problem || '';
+  } catch (err) {
+    $('newProjectError').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '选择文件夹…';
+  }
+});
+// 直接粘贴的路径：名字跟着文件夹名走（和用窗口选的一样）
+$('newProjectForm').elements.folder.addEventListener('change', (e) => {
+  const dir = e.target.value.trim().replace(/(.)\/+$/, '$1');
+  if (dir) npFolderChosen(dir, dir.split('/').pop());
+});
 $('newProjectForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
+  const body = { name: f.name.value.trim(), idea: f.idea.value.trim() };
+  if (npSrc === 'folder') {
+    body.folder = f.folder.value.trim();
+    if (!body.folder) return ($('newProjectError').textContent = '先选一个文件夹');
+  }
   try {
-    const p = await api('/api/projects', { method: 'POST', body: { name: f.name.value.trim(), idea: f.idea.value.trim() } });
+    const p = await api('/api/projects', { method: 'POST', body });
     $('newProjectDlg').close();
+    toast(p.linked ? `已加入「${p.name}」：在 Claude 桌面软件里打开 ${shortPath(p.dir)} 就能跟主控说话` : `已创建「${p.name}」`);
     if (p.warnings?.length) toast(p.warnings.join('；'), true);
-    else toast(`已创建「${p.name}」`);
     selectProject(p.name);
   } catch (err) {
     $('newProjectError').textContent = err.message;

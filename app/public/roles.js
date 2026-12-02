@@ -1,11 +1,28 @@
 'use strict';
 // 职位页：工牌样式的职位卡，点开可以改名字、职责、模型、头像，也能新建。
 (() => {
-  const MODELS = {
-    claude: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2'],
-    codex: ['gpt-6.2-astra', 'gpt-6.2-sol'],
-    gemini: ['gemini-4-neon-high', 'gemini-4-neon-xhigh'],
-  };
+  // 模型下拉框的选项：后台问各家要的（/api/models，按你的账号能用的给）。还没拿到时先用设置里的默认模型顶着
+  const CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'];
+  let catalog = null;
+  let catalogLoad = null;
+  function loadCatalog(refresh = false) {
+    if (catalog && !refresh) return Promise.resolve(catalog);
+    if (catalogLoad && !refresh) return catalogLoad;
+    catalogLoad = api('/api/models' + (refresh ? '?refresh=1' : ''))
+      .then((c) => (catalog = c))
+      .catch(() => catalog)
+      .finally(() => (catalogLoad = null));
+    return catalogLoad;
+  }
+  const fallbackModels = (engine) =>
+    [...new Set(engine === 'claude' ? CLAUDE_MODELS : engine === 'codex' ? [S.models?.codexWrite, S.models?.codexReview] : [S.models?.gemini])]
+      .filter(Boolean)
+      .map((id) => ({ id, label: prettyModel(id) }));
+  const engineModels = (engine) => catalog?.engines?.[engine]?.models || fallbackModels(engine);
+  // 思考强度：Codex 按所选模型支持的给；后台跑的 Claude 是 低 到 极高
+  const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const CODEX_EFFORTS = ['medium', 'high', 'xhigh', 'ultra'];
+  const EFFORT_TEXT = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '极高', ultra: '最高' };
   const MODE_LABEL = { self: '由主控直接处理', consult: '后台顾问（只读，单独跑）', write: '写代码（在隔离副本中修改，确认后合并）', review: '审查（只读）', read: '调研、核查（只读）', plan: '独立出方案（只读）', copy: '文案和交互（只读）', ask: '咨询（只读）' };
   // Claude 职位平时由主控切换身份来做，模型在 Claude 桌面软件里选；只有被单独请进紧急会议时才按职位上的模型跑。
   // 在会议里由固定席位代表（模型按会议设置）或不参会的职位，职位上的模型用不到（名单在 app.js）
@@ -80,6 +97,7 @@
     const s = JSON.stringify([tab, S.roles, S.skills, S.skillsMissing]);
     if (s === sig && box.childElementCount) return;
     sig = s;
+    if (tab === 'roles') loadCatalog(); // 先在后台把模型列表拿好，点开职位时就不用等
     if (tab === 'skills') return renderSkills();
     const add = h(
       'div',
@@ -258,7 +276,7 @@
     const isNew = !role;
     const r = role
       ? { ...clean(role) }
-      : { id: 'r' + Math.random().toString(16).slice(2, 8), name: '', engine: 'codex', mode: 'read', model: 'gpt-6.2-sol', effort: 'xhigh', color: COLORS[(S.roles.length + 3) % COLORS.length], desc: '' };
+      : { id: 'r' + Math.random().toString(16).slice(2, 8), name: '', engine: 'codex', mode: 'read', model: S.models?.codexReview || '', effort: 'xhigh', color: COLORS[(S.roles.length + 3) % COLORS.length], desc: '' };
     const av = { library: null, dataUrl: null, reset: false, focus: role?.focus ?? 20, url: role?.avatarUrl || null, crop: role?.crop || null };
     const lib = S.avatarLibrary || [];
     const form = $('roleForm');
@@ -354,17 +372,77 @@
     const engine = h('select', {}, Object.entries(ENGINE_NAME).map(([k, v]) => h('option', { value: k, text: v })));
     engine.value = r.engine;
     const mode = h('select');
-    const model = h('input', { list: 'modelList', value: r.model || '' });
-    const modelList = h('datalist', { id: 'modelList' });
+    // 模型：下拉框列出这家能用的；列表里没有的选「自己填…」再输入。职位上原来填的不在列表里也照样保留，并提醒一句
+    const OWN = '__own__';
+    const origModel = r.model || '';
+    let curModel = origModel;
+    const modelSel = h('select');
+    const modelOwn = h('input', { placeholder: '模型的完整名字，比如 gpt-5.6-terra', spellcheck: 'false', autocomplete: 'off', hidden: true });
+    const modelNote = h('small', { class: 'model-note' });
+    const model = h('div', { class: 'model-pick' }, modelSel, modelOwn, modelNote);
     const modelHint = h('span', { text: '在 Claude 桌面软件中切换', style: { display: 'block', padding: '7px 0', fontSize: '13px', fontWeight: '400', color: 'var(--ink2)' } });
-    // 思考强度：Codex 是 中/高/很高/最高；后台跑的 Claude 是 低/中/高/很高/最高
-    const EFFORTS = { codex: ['medium', 'high', 'xhigh', 'ultra'], claude: ['low', 'medium', 'high', 'xhigh', 'max'] };
-    const EFFORT_TEXT = { low: '低', medium: '中', high: '高', xhigh: '很高', ultra: '最高', max: '最高' };
+    const refreshLink = h('button', {
+      class: 'link',
+      type: 'button',
+      text: '重新查一遍',
+      onclick: async () => {
+        modelNote.className = 'model-note';
+        modelNote.textContent = '正在问各家能用哪些模型…';
+        await loadCatalog(true);
+        syncModels();
+      },
+    });
+    const noteModels = () => {
+      const info = catalog?.engines?.[r.engine];
+      const listed = engineModels(r.engine).some((m) => m.id === curModel);
+      const who = ENGINE_NAME[r.engine];
+      modelNote.className = 'model-note';
+      if (modelSel.value === OWN) return fill(modelNote, '填模型的完整名字。填错了派活时会失败，可以先在终端里试一下。');
+      if (!catalog) return fill(modelNote, '正在问各家能用哪些模型…');
+      if (curModel && !listed && info?.detected) {
+        modelNote.className = 'model-note warn';
+        return fill(modelNote, `${who} 报上来的、你的账号能用的模型里没有它，派给这个职位的活可能会失败，建议换一个。`);
+      }
+      if (info?.fixed) return fill(modelNote, `${who} 没有查模型列表的办法，这里列的是常用的几个。`);
+      if (info && !info.detected) {
+        modelNote.className = 'model-note warn';
+        return fill(modelNote, `没能从 ${who} 查到模型列表（${info.error}），先列出设置里的默认模型。`, ' ', refreshLink);
+      }
+      fill(modelNote, `列表是 ${who} 按你的账号给的（${ago(catalog.at)}查的）。`, ' ', refreshLink);
+    };
+    const syncModels = () => {
+      const list = engineModels(r.engine);
+      const listed = list.some((m) => m.id === curModel);
+      const opts = list.map((m) => h('option', { value: m.id, text: m.label || m.id }));
+      if (curModel && !listed) opts.unshift(h('option', { value: curModel, text: `${prettyModel(curModel)}（不在列表里）` }));
+      opts.push(h('option', { value: OWN, text: '自己填…' }));
+      fill(modelSel, opts);
+      modelSel.value = modelOwn.hidden ? curModel || list[0]?.id || OWN : OWN;
+      modelOwn.hidden = modelSel.value !== OWN;
+      if (modelSel.value !== OWN) curModel = modelSel.value;
+      noteModels();
+      syncEffort();
+    };
+    modelSel.addEventListener('change', () => {
+      modelOwn.hidden = modelSel.value !== OWN;
+      if (modelSel.value === OWN) {
+        modelOwn.value = curModel;
+        setTimeout(() => modelOwn.focus(), 0);
+      } else curModel = modelSel.value;
+      noteModels();
+      syncEffort();
+    });
+    modelOwn.addEventListener('input', () => {
+      curModel = modelOwn.value.trim();
+      syncEffort();
+    });
     const effort = h('select');
     const hasEffort = () => r.engine === 'codex' || (r.engine === 'claude' && r.mode === 'consult');
+    const effortList = () =>
+      r.engine === 'codex' ? engineModels('codex').find((m) => m.id === curModel)?.efforts || CODEX_EFFORTS : r.engine === 'claude' ? CLAUDE_EFFORTS : [];
     const syncEffort = () => {
-      const list = EFFORTS[r.engine] || [];
-      const keep = list.includes(effort.value) ? effort.value : list.includes(r.effort) ? r.effort : r.engine === 'claude' ? 'high' : 'xhigh';
+      const list = effortList();
+      const keep = list.includes(effort.value) ? effort.value : list.includes(r.effort) ? r.effort : r.engine === 'claude' ? 'high' : list.includes('xhigh') ? 'xhigh' : list[list.length - 1];
       fill(effort, list.map((e) => h('option', { value: e, text: EFFORT_TEXT[e] })));
       effort.value = keep;
       effortRow.hidden = !hasEffort();
@@ -399,10 +477,11 @@
       fill(mode, modes.map((m) => h('option', { value: m, text: MODE_LABEL[m] || m })));
       if (!modes.includes(r.mode)) r.mode = modes[0];
       mode.value = r.mode;
-      fill(modelList, (MODELS[r.engine] || []).map((m) => h('option', { value: m })));
-      // 换了工具才换成那个工具的第一个模型；打开时职位上填的（哪怕不在列表里）照样保留
-      if (r.engine !== startEngine && !MODELS[r.engine]?.includes(model.value)) model.value = MODELS[r.engine]?.[0] || '';
-      syncEffort();
+      // 换了工具才换成那个工具的第一个模型；换回原来的工具时恢复职位上填的（哪怕不在列表里）
+      const list = engineModels(r.engine);
+      if (!list.some((m) => m.id === curModel)) curModel = r.engine === startEngine ? origModel : list[0]?.id || '';
+      modelOwn.hidden = true;
+      syncModels();
       syncModel();
       paint();
     };
@@ -453,7 +532,9 @@
       err.textContent = '';
       r.name = name.value.trim();
       r.desc = desc.value.trim();
-      r.model = model.value.trim();
+      // 模型那一项藏起来的（主控、会议席位的 Claude 职位）照旧用职位上原来的
+      if (!model.hidden) r.model = modelSel.value === OWN ? modelOwn.value.trim() : modelSel.value;
+      if (!model.hidden && !r.model) return (err.textContent = '请选一个模型，或者在「自己填…」里写上模型名');
       r.mode = mode.value;
       if (hasEffort()) r.effort = effort.value;
       else delete r.effort;
@@ -512,7 +593,7 @@
         h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '职位名称' }), name), h('div', { class: 'field' }, h('span', { text: '工牌颜色' }), colorBox)),
         h('label', { class: 'field' }, h('span', { text: '职责' }), desc),
         h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '使用工具' }), engine), h('label', { class: 'field' }, h('span', { text: '工作方式' }), mode)),
-        h('div', { class: 'row2' }, h('label', { class: 'field' }, h('span', { text: '模型' }), model, modelHint, modelList), effortRow),
+        h('div', { class: 'row2' }, h('div', { class: 'field' }, h('span', { text: '模型' }), model, modelHint), effortRow),
         mainRow,
         note,
       ),
@@ -531,8 +612,12 @@
       save();
     };
     syncEngine();
-    model.value = r.model || MODELS[r.engine]?.[0] || '';
     $('roleDlg').showModal();
+    // 模型列表还没拿到：拿到后把下拉框换成真的列表（对话框还开着、还是这个职位时）
+    if (!catalog)
+      loadCatalog().then(() => {
+        if ($('roleDlg').open && form.contains(modelSel)) syncModels();
+      });
     setTimeout(() => name.focus(), 40);
   }
 

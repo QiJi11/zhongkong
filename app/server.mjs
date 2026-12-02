@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as C from '../lib/core.mjs';
 import { jobTitle, latestMainAction, projectEventStates, projectFeed, projectSessionStates } from '../lib/feed.mjs';
@@ -14,6 +14,7 @@ import { runFreezeReminders } from '../lib/freeze.mjs';
 import { startTaskPlan, taskPlanResult } from '../lib/task-plan.mjs';
 import { financeDir, getReport, listReports, quotaSampler, reportScheduler } from '../lib/finance.mjs';
 import { cooldowns, readContext } from '../lib/relay.mjs';
+import { modelCatalog, modelLabels } from '../lib/models.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -57,7 +58,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '27';
+export const ZK_VERSION = '28';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -118,6 +119,7 @@ function snapshotState() {
     engines: C.ENGINES,
     cooldowns: cooldowns(),
     usage: { claude: claudeUsage(), codex: codexUsage(), gemini: null },
+    modelLabels: modelLabels(),
     models: {
       claude: cfg.claude.model,
       codexWrite: cfg.codex.write.model,
@@ -319,10 +321,34 @@ function serveFile(res, file, type) {
   });
 }
 
+// 系统的「选择文件夹」窗口（只在 Mac 上）。先 activate，窗口才会出现在最前面；点取消返回 cancelled
+function pickFolder() {
+  if (process.platform !== 'darwin') return Promise.resolve({ error: '只有 Mac 上能弹出选择窗口，请直接粘贴文件夹路径' });
+  const script = ['activate', 'POSIX path of (choose folder with prompt "选一个已有的项目文件夹")'];
+  return new Promise((resolve) => {
+    execFile('osascript', script.flatMap((l) => ['-e', l]), { timeout: 10 * 60000, encoding: 'utf8' }, (err, out, errOut) => {
+      if (!err) return resolve({ path: out.trim().replace(/(.)\/$/, '$1') });
+      if (/-128|cancel|取消/i.test(`${errOut} ${err.message}`)) return resolve({ cancelled: true });
+      resolve({ error: '选择窗口没能打开：' + String(errOut || err.message).trim().slice(0, 200) });
+    });
+  });
+}
+
 async function handleApi(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); // ['api', ...]
   const method = req.method;
   const body = method === 'POST' ? await readBody(req) : {};
+
+  // 职位页的模型下拉框：每家能用哪些模型（?refresh=1 重新问一遍各家）
+  if (method === 'GET' && parts[1] === 'models' && parts.length === 2) {
+    return send(res, 200, await modelCatalog({ refresh: url.searchParams.get('refresh') === '1' }));
+  }
+  // 新建项目时选已有的文件夹：弹出系统的选择窗口，返回选中的路径、默认的项目名和能不能用
+  if (method === 'POST' && parts[1] === 'pick-folder' && parts.length === 2) {
+    const r = await pickFolder();
+    if (r.path) Object.assign(r, { name: path.basename(r.path), problem: C.linkProblem(r.path) });
+    return send(res, 200, r);
+  }
 
   if (method === 'GET' && parts[1] === 'reports') {
     if (parts.length === 2) {
@@ -460,7 +486,15 @@ async function handleApi(req, res, url) {
 
   if (parts[1] === 'projects') {
     if (method === 'POST' && parts.length === 2) {
-      const p = C.createProject(body.name, null, body.idea || '');
+      // 名字、文件夹不对是要用户改的（400）；别的出错（比如写不了文件）照常 500
+      let p;
+      try {
+        p = body.folder
+          ? C.linkProject(String(body.folder), { name: body.name || '', idea: body.idea || '' })
+          : C.createProject(body.name, null, body.idea || '');
+      } catch (e) {
+        return send(res, e.code ? 500 : 400, { error: e.message });
+      }
       return send(res, 200, p);
     }
     const p = findProject(parts[2]);

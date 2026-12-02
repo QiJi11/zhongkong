@@ -528,6 +528,16 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .field input:focus, .field textarea:focus, .field select:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .field input[type="checkbox"], .field input[type="radio"] { width: auto; padding: 0; box-shadow: none; }
 .field textarea { min-height: 72px; resize: vertical; line-height: 1.5; }
+/* 新建项目：新建文件夹 / 用已有的文件夹 */
+.np-src { margin-bottom: 14px; }
+.np-folder { display: flex; gap: 8px; }
+.np-folder input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.np-folder .btn { flex: none; }
+.np-hint { font-size: 12px; line-height: 1.5; color: var(--ink3); }
+/* 职位页：模型下拉框下面的说明（列表里没有、自定义） */
+.model-pick { display: flex; flex-direction: column; gap: 6px; }
+.model-note { font-size: 12px; line-height: 1.5; color: var(--ink3); }
+.model-note.warn { color: var(--st-review); }
 .who-pick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
 .who-pick button {
   display: flex;
