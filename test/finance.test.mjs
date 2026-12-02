@@ -189,7 +189,7 @@ console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSO
   assert.equal(saved.wasteItems.find((x) => x.ref === 'cx-secret').label, '机密任务：改合同');
   assert.deepEqual(saved.top.find((x) => x.kind === 'turn'), { ref: 'cl-ssssssss-1', kind: 'turn', session: 'ssssssss', turn: 1,
     label: '机密原话：甲方报价', total: 10, engine: 'claude', role: C.loadRoles().find((r) => r.main).id });
-  assert.deepEqual(notices, [['中控 · 6月2日 日报已出', copy.headline]]);
+  assert.deepEqual(notices, [['中控 · 首席财务官：日报已出', copy.headline, { sender: 'cfo', subtitle: '6月2日', link: 'report=daily%2F2025-06-02' }]]);
   const events = f.H.historyEvents().filter((e) => e.event === 'report');
   assert.deepEqual(events.map((e) => e.status), ['closed', 'done']);
   assert.deepEqual(events[1], { t: events[1].t, event: 'report', kind: 'daily', id: daily.id, status: 'done', headline: copy.headline,
@@ -423,7 +423,7 @@ test('周一只发布上周周报，认领编号后退出的，过一会儿用�
   for (let i = 2; i < 5; i++) scheduler()(now + i * 60000);
   assert.equal(dispatches.length, 2);
   assert.deepEqual(dispatches[0], ['cfo', r.jobs.cfo]);
-  assert.deepEqual(notices, [['中控 · 上周周报已出', copy.headline]]);
+  assert.deepEqual(notices, [['中控 · 首席财务官：周报已出', copy.headline, { sender: 'cfo', subtitle: '上周', link: 'report=weekly%2F' + r.id }]]);
   assert.deepEqual(f.listReports('weekly').map((i) => [i.id, i.status]), [['2025-06-02', 'done'], ['2025-05-26', 'closed']]);
   assert.deepEqual([r.from, r.to], [at(2), at(9)]);
   const done = f.C.readJSON(file);
@@ -549,7 +549,7 @@ test('中控停了两天、跨过周一后恢复：缺的旧期次只补数字�
   const week = f.getReport('weekly', '2025-06-02');
   assert.deepEqual([week.status, week.numbers.total, week.numbers.prevTotal], ['done', 26, 0]);
   assert.deepEqual(f.listReports('weekly').map((i) => [i.id, i.status]), [['2025-06-02', 'done'], ['2025-05-26', 'closed'], ['2025-05-19', 'closed']]);
-  assert.deepEqual(notices.map((n) => n[0]), ['中控 · 6月6日 日报已出', '中控 · 6月9日 日报已出', '中控 · 上周周报已出']);
+  assert.deepEqual(notices.map((n) => [n[0], n[2].subtitle]), [['中控 · 首席财务官：日报已出', '6月6日'], ['中控 · 首席财务官：日报已出', '6月9日'], ['中控 · 首席财务官：周报已出', '上周']]);
   assert.deepEqual(f.H.historyEvents().filter((e) => e.event === 'report').map((e) => [e.kind, e.id, e.status]), [
     ['weekly', '2025-05-26', 'closed'], ['daily', '2025-06-06', 'done'], ['daily', '2025-06-09', 'done'], ['weekly', '2025-06-02', 'done']]);
 });

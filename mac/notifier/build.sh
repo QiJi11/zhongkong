@@ -1,5 +1,5 @@
 #!/bin/bash
-# 构建「中控通知」小程序：编译、做图标、本地签名、登记到系统。
+# 构建「中控通知」小程序：编译、做图标、本地签名、登记到系统；做图工具 make-icon 留在 .app 旁边，发通知时用它裁职位头像小图。
 # 用法：build.sh <输出的 .app 路径> <头像库目录> <头像文件名>
 # 平时不用手动跑：lib/notify.mjs 发现没构建或源码变了，会自己在后台跑（node lib/notify.mjs build 也行）。
 set -euo pipefail
@@ -36,6 +36,9 @@ codesign --force --deep -s - "$NEW"
 rm -rf "$APP"
 mv "$NEW" "$APP"
 cp "$WORK/icon.png" "$OUT/icon.png"
+cp "$WORK/make-icon" "$OUT/make-icon"
+# 头像小图按新的做图工具重做
+rm -rf "$OUT/faces"
 # 让系统认得它的名字和图标（通知左上角显示的就是这两样）
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
 echo "构建好了：$APP"

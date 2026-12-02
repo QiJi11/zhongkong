@@ -95,7 +95,7 @@ test('Gemini 动了文件先自己核对：没改成的只记一句，改了、�
   assert.deepEqual(sorted(job.warnings[1].split('（应该只读）：')[1].split('，')),
     sorted([`write_to_file：${old}`, `replace_file_content：${path.join(dir, '没有.md')}`, `write_to_file：${path.join(repo, 'a.md')}`]));
   const inbox = C.listInbox();
-  assert.deepEqual(inbox.map((i) => [i.key, i.title, i.jobId]), [[`gemini-write:${id}`, 'Gemini 动了文件，需要人工干预', id]]);
+  assert.deepEqual(inbox.map((i) => [i.key, i.title, i.jobId]), [[`gemini-write:${id}`, '外派任务动了文件，需要人工干预', id]]);
   assert.deepEqual(sorted(inbox[0].detail.split('\n')), sorted(human));
   assert.ok(H.callsPage(new URLSearchParams('limit=5')).items.find((c) => c.id === id).problems.includes('needs-human'));
   // 没改成的不报：不记需要人工干预、不放待处理，只在警告里记一句

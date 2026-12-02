@@ -14,7 +14,7 @@ export async function fixture(t) {
   const root = fs.mkdtempSync(path.join(repo, '.history-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, '_zk');
-  for (const f of ['lib/core.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/meeting.mjs','lib/freeze.mjs','lib/task-plan.mjs','lib/finance.mjs','lib/finance-data.mjs','lib/finance-text.mjs','rules/MEETING.md','rules/CLAUDE-BG.md','templates/CLAUDE.md']) {
+  for (const f of ['lib/core.mjs','lib/voices.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/meeting.mjs','lib/freeze.mjs','lib/task-plan.mjs','lib/finance.mjs','lib/finance-data.mjs','lib/finance-text.mjs','rules/MEETING.md','rules/CLAUDE-BG.md','templates/CLAUDE.md']) {
     fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });
     fs.copyFileSync(path.join(repo, f), path.join(home, f));
   }

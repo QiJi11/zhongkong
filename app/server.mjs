@@ -28,6 +28,7 @@ function avatarLibrary() {
   }
   return out;
 }
+// 职位用哪张头像、怎么裁：和 lib/notify.mjs 的 roleFace（通知里的头像小图）是同一套规则，改一处要两处一起改
 function roleAvatar(r, lib) {
   if (r.image) {
     const hit = lib.find((x) => x.file === r.image);

@@ -339,10 +339,10 @@ function renderInbox() {
     S.inbox.map((it) =>
       h(
         'div',
-        { class: 'inbox-item' },
+        inboxItemAttrs(it),
         h('div', { class: 'meta' }, h('span', { text: it.project || '通用' }), h('span', { text: ago(it.created) })),
         h('div', { class: 'title', text: it.title }),
-        it.detail ? h('div', { class: 'detail', text: it.detail }) : null,
+        it.detail ? h('div', { class: 'detail', text: it.detail, style: inboxFocus?.id === it.id ? { maxHeight: 'none' } : null }) : null,
         h(
           'div',
           { class: 'acts' },
@@ -1402,10 +1402,61 @@ async function showDiff(j) {
   }
 }
 
+// ---------- 从通知点进来 ----------
+// 点 Mac 通知打开中控时，网址 # 后面写着要看哪里（lib/core.mjs 的 pageLink 生成）：
+// job=<号> 外派任务详情；inbox=<号> 待处理里的那一条（展开全文、闪一下）；project=<名>&view=now|flow|time；
+// report=<daily|weekly>/<号> 报表的那一期；meeting=<号> 会议室。跳完把 # 清掉，免得刷新又跳一次
+let inboxFocus = null; // { id, at }：从通知点进来要看的那条待处理
+function inboxItemAttrs(it) {
+  const attrs = { class: 'inbox-item', 'data-id': it.id };
+  const t = inboxFocus?.id === it.id ? Date.now() - inboxFocus.at : Infinity;
+  // 待处理每 2 秒重画一次，闪烁接着上次的进度放，不从头来
+  if (t < 2400) attrs.style = { animation: `node-flash 1.2s ease-in-out -${t}ms 2` };
+  return attrs;
+}
+async function followLink() {
+  const raw = location.hash.slice(1);
+  if (!raw) return;
+  window.history.replaceState(null, '', location.pathname + location.search);
+  const q = new URLSearchParams(raw);
+  await refresh();
+  if (q.has('job')) {
+    const id = q.get('job');
+    let j = S.jobs.find((x) => x.id === id);
+    if (!j) {
+      try {
+        j = (await api(`/api/jobs/${enc(id)}`)).job;
+      } catch {
+        return toast('找不到这项外派任务了', true);
+      }
+    }
+    if (j.project && S.projects.some((p) => p.name === j.project)) selectProject(j.project);
+    else showPage('project');
+    openJob(id);
+  } else if (q.has('inbox')) {
+    const id = q.get('inbox');
+    if (!S.inbox.some((it) => it.id === id)) return toast('这一条已经处理过了');
+    inboxFocus = { id, at: Date.now() };
+    $('inboxPanel').hidden = false;
+    renderInbox();
+    $('inboxPanel').querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  } else if (q.has('project')) {
+    const name = q.get('project');
+    if (!S.projects.some((p) => p.name === name)) return toast('找不到这个项目了', true);
+    selectProject(name);
+    if (['now', 'flow', 'time'].includes(q.get('view'))) showView(q.get('view'));
+  } else if (q.has('report')) {
+    const [kind, id] = q.get('report').split('/');
+    if (['daily', 'weekly'].includes(kind) && id) views.report?.open(kind, id);
+  } else if (q.has('meeting')) views.meeting?.openRoom(q.get('meeting'));
+}
+window.addEventListener('hashchange', followLink);
+
 // ---------- 启动 ----------
 window.addEventListener('DOMContentLoaded', () => {
   showPage('project');
   refresh();
+  followLink();
   setInterval(() => {
     if (!document.hidden) refresh();
   }, 2000);

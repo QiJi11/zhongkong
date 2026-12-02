@@ -682,6 +682,13 @@
       loadList(kind, true);
     }
   }
+  // 直接打开某一期（点 Mac 通知「日报已出」进来）：那一期还在列表里就停在它上面，不在就落回最新
+  function open(kind, id) {
+    st.kind = kind;
+    st.pos[kind] = id;
+    if (page !== 'report') showPage('report');
+    else enter();
+  }
   $('reportBtn').addEventListener('click', () => showPage('report'));
-  views.report = { enter, update };
+  views.report = { enter, update, open };
 })();

@@ -121,7 +121,8 @@ function createWindow() {
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: false },
   });
-  win.loadURL(APP_URL);
+  win.loadURL(APP_URL + (pendingLink ? '#' + pendingLink : ''));
+  pendingLink = null;
   win.once('ready-to-show', () => win.show());
   win.webContents.once('did-finish-load', () => {
     if (!liquidGlass) return;
@@ -192,14 +193,49 @@ function buildMenu() {
   );
 }
 
+// 点 Mac 通知打开中控：「中控通知」小程序打开 zhongkong://open#<位置>，这里把窗口拉到前面、让页面跳到那个位置
+// （位置的格式见 lib/core.mjs 的 pageLink，页面在 app/public/app.js 的 followLink 里认）
+let pendingLink = null; // 窗口还没建好时先记着，建窗口时带上
+function linkOf(url) {
+  const s = String(url || '');
+  if (!s.startsWith('zhongkong:')) return null;
+  const i = s.indexOf('#');
+  return i < 0 ? '' : s.slice(i + 1);
+}
+function openLink(url) {
+  const link = linkOf(url);
+  if (link == null) return;
+  if (!win) {
+    pendingLink = link || null;
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  app.focus({ steal: true });
+  if (!link) return;
+  const go = () => win?.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + link)}`).catch(() => {});
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', go);
+  else go();
+}
+// 软件还没打开时系统也会发 open-url，要在启动完成之前就接
+app.on('open-url', (e, url) => {
+  e.preventDefault();
+  openLink(url);
+});
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (e, argv) => {
+    const url = argv.find((a) => String(a).startsWith('zhongkong:'));
+    if (url) return openLink(url);
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
     }
   });
+  // 认领 zhongkong:// 网址（打包好的软件才登记，直接 npx electron . 运行时不登记）
+  if (app.isPackaged) app.setAsDefaultProtocolClient('zhongkong');
   app.whenReady().then(async () => {
     buildMenu();
     const ok = await ensureServer();

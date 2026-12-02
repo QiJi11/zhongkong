@@ -1,13 +1,31 @@
-// 中控通知：用 AI 娘当图标发一条 Mac 通知，发完就退出。
-// 用法：zhongkong-notify <标题> [正文]。由 lib/notify.mjs 启动；出错时往 stderr 写一句中文原因，退出码不为 0。
+// 中控通知：用 AI 娘当图标发一条 Mac 通知，发完就退出；用户点了通知，打开中控跳到对应的地方。
+// 发：zhongkong-notify <标题> [正文] [--subtitle 小标题] [--image 职位头像小图] [--link 中控里的位置]
+//     由 lib/notify.mjs 启动；出错时往 stderr 写一句中文原因，退出码不为 0。
+// 点：系统会不带参数重新打开它。从通知里取出链接，打开中控：装了中控 Mac 软件就用它（zhongkong://open#<链接>），
+//     没有就用浏览器开中控网页（http://127.0.0.1:<端口>/#<链接>），然后退出。
+import AppKit
 import Foundation
 import UserNotifications
 
-let args = CommandLine.arguments
-// 用户点了通知，系统会不带参数打开它：什么都不用做
-if args.count < 2 { exit(0) }
-let title = args[1]
-let body = args.count > 2 ? args[2] : ""
+// 不带名字的是标题和正文，--subtitle、--image、--link 各跟一个值
+var positional: [String] = []
+var named: [String: String] = [:]
+do {
+  let raw = Array(CommandLine.arguments.dropFirst())
+  var i = 0
+  while i < raw.count {
+    if ["--subtitle", "--image", "--link"].contains(raw[i]), i + 1 < raw.count {
+      named[String(raw[i].dropFirst(2))] = raw[i + 1]
+      i += 2
+    } else {
+      // 从访达、通知打开时系统可能带一个 -psn_ 开头的进程号，不算
+      if !raw[i].hasPrefix("-psn_") { positional.append(raw[i]) }
+      i += 1
+    }
+  }
+}
+let title = positional.first ?? ""
+let body = positional.count > 1 ? positional[1] : ""
 
 func fail(_ code: Int32, _ reason: String) -> Never {
   let time = DateFormatter()
@@ -23,19 +41,70 @@ func deadline(_ seconds: Double, _ reason: String) -> DispatchWorkItem {
   return item
 }
 
-// 自己在前台时系统默认不弹横幅，这里要它照样弹
-final class ShowWhileRunning: NSObject, UNUserNotificationCenterDelegate {
+// _zhongkong 在哪：小程序放在 _zhongkong/state/notifier/中控通知.app
+let zkHome = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+func port() -> Int {
+  if let data = try? Data(contentsOf: zkHome.appendingPathComponent("config.json")),
+    let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+    let port = config["port"] as? Int
+  {
+    return port
+  }
+  return 7788
+}
+
+// 打开中控，link 是页面网址 # 后面那段（格式见 lib/core.mjs 的 pageLink），没有就打开首页。打开后退出
+var opened = false
+func openZhongkong(_ link: String?) {
+  if opened { return }
+  opened = true
+  var allowed = CharacterSet.urlFragmentAllowed
+  allowed.insert("%")  // 已经编过码的不再编一次
+  let fragment = (link ?? "").addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+  let hash = fragment.isEmpty ? "" : "#" + fragment
+  var target = URL(string: "http://127.0.0.1:\(port())/" + hash) ?? URL(string: "http://127.0.0.1:\(port())/")!
+  // 有软件认领 zhongkong:// 网址（装了中控 Mac 软件）就交给它
+  if let app = URL(string: "zhongkong://open" + hash), NSWorkspace.shared.urlForApplication(toOpen: app) != nil {
+    target = app
+  }
+  NSWorkspace.shared.open(target, configuration: NSWorkspace.OpenConfiguration()) { _, _ in exit(0) }
+  DispatchQueue.main.asyncAfter(deadline: .now() + 10) { exit(0) }
+}
+
+final class Handler: NSObject, UNUserNotificationCenterDelegate {
+  // 自己在前台时系统默认不弹横幅，这里要它照样弹
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     completionHandler([.banner, .list])
   }
+  // 用户点了通知
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let clicked = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+    let link = response.notification.request.content.userInfo["link"] as? String
+    completionHandler()
+    DispatchQueue.main.async {
+      if clicked { openZhongkong(link) } else { exit(0) }
+    }
+  }
 }
 
 let center = UNUserNotificationCenter.current()
-let showWhileRunning = ShowWhileRunning()
-center.delegate = showWhileRunning
+let handler = Handler()
+center.delegate = handler
+
+if positional.isEmpty {
+  // 点了通知：点的是哪条，系统会通过上面的 didReceive 告诉我们。要在系统认为小程序启动好之前设好 delegate，所以用 NSApplication 跑起来等
+  let app = NSApplication.shared
+  app.setActivationPolicy(.accessory)
+  // 等不到（比如直接双击打开了小程序）就打开中控首页
+  DispatchQueue.main.asyncAfter(deadline: .now() + 5) { openZhongkong(nil) }
+  app.run()
+}
 
 let settings = await center.notificationSettings()
 switch settings.authorizationStatus {
@@ -56,6 +125,17 @@ default:
 let content = UNMutableNotificationContent()
 content.title = title
 content.body = body
+if let subtitle = named["subtitle"], !subtitle.isEmpty { content.subtitle = subtitle }
+if let link = named["link"], !link.isEmpty { content.userInfo = ["link": link] }
+if let image = named["image"], !image.isEmpty {
+  // 系统收下通知时会把附件文件挪走，所以附一份临时的副本；附不上就不附，照样发
+  let copy = FileManager.default.temporaryDirectory.appendingPathComponent("zhongkong-face-\(UUID().uuidString).png")
+  if (try? FileManager.default.copyItem(at: URL(fileURLWithPath: image), to: copy)) != nil,
+    let attachment = try? UNNotificationAttachment(identifier: "face", url: copy, options: nil)
+  {
+    content.attachments = [attachment]
+  }
+}
 let wait = deadline(10, "等了 10 秒系统还没收下这条通知。")
 let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
 do {
