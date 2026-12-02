@@ -367,6 +367,21 @@
     v.sync(retryable());
     return v;
   }
+  // 会前简报：中控根据主控对话、共享上下文和任务图整理，参会代表拿它当前情。放在会议室第一条，正文可以折叠展开
+  function briefView(m) {
+    const notes = [];
+    if (m.fallback) notes.push('没来得及压缩，下面是原文摘录');
+    if (m.missing?.length) notes.push('缺了：' + m.missing.join('、'));
+    return plainView(
+      h(
+        'details',
+        { class: 'mt-brief', open: !m.fallback },
+        h('summary', {}, h('b', { text: '会前简报' }), h('span', { class: 'mt-brief-sub', text: '中控根据主控对话、团队共享上下文和任务图整理，参会代表都看过' })),
+        notes.map((text) => h('div', { class: 'mt-brief-note', text })),
+        h('div', { class: 'mt-text', text: String(m.text || '') }),
+      ),
+    );
+  }
   function userView(m) {
     const imgs = (m.images || []).map((f) => thumb(f));
     return plainView(
@@ -445,6 +460,7 @@
   // ---------- 公屏 ----------
   function viewFor(m) {
     if (m.from === 'user') return userView(m);
+    if (m.kind === 'brief') return briefView(m);
     if (isSeatErr(m)) return errView(m);
     if (isSys(m)) return sysView(m.text, [], 'warn');
     const v = speechView(m.from);
@@ -455,6 +471,15 @@
   function placeMsg(m, animate) {
     // 纸条、把关代表没回应：在右栏，不上公屏
     if (m.channel === 'note' || m.pass || (isSeatErr(m) && m.seat === 'gate')) return;
+    // 会前简报：不管什么时候到，都放在开场那句后面（会议室第一条），一次显示
+    if (m.kind === 'brief') {
+      const v = viewFor(m);
+      const intro = ui.flow.firstElementChild;
+      if (intro) intro.after(v.el);
+      else ui.flow.append(v.el);
+      R.views.set(m.seq, v);
+      return;
+    }
     if (m.from === 'user') {
       // 你一发话，上一轮没说完的就停了：没说完的气泡收起，排着的一次显示完，你的话马上出现
       for (const seat of [...R.live.keys()]) dropLive(seat);
@@ -1069,6 +1094,8 @@
     const ph = phase();
     const paused = m?.pausedJobs || [];
     const rows = [];
+    // 会前简报还在整理：你照常能发言，第一轮等它好了再开始
+    if (m && ph !== 'ended' && m.briefStatus === 'making') rows.push(['brief', '正在整理会前简报，大约半分钟']);
     if (m && ph !== 'ended' && paused.length) {
       rows.push(['row', `已为你暂停 ${paused.length} 项正在进行的外派任务，散会后会自动接着做。`, true]);
       if (R.pausedOpen) for (const id of paused) rows.push(['job', jobLabel(id)]);
@@ -1088,6 +1115,7 @@
             h(
               'div',
               { class: 'mb-row' + (kind === 'warn' ? ' warn-row' : '') },
+              kind === 'brief' ? h('span', { class: 'spin' }) : null,
               h('span', { text }),
               toggle
                 ? h('button', {
@@ -1103,7 +1131,8 @@
             ),
           );
       }
-      if (list.length) out.splice(1, 0, h('ul', { class: 'mb-list' }, list));
+      // 暂停清单紧跟在「已为你暂停」那一行后面
+      if (list.length) out.splice(rows.findIndex((r) => r[2]) + 1, 0, h('ul', { class: 'mb-list' }, list));
       return out;
     });
   }
