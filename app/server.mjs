@@ -58,7 +58,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '28';
+export const ZK_VERSION = '29';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -346,7 +346,7 @@ async function handleApi(req, res, url) {
   // 新建项目时选已有的文件夹：弹出系统的选择窗口，返回选中的路径、默认的项目名和能不能用
   if (method === 'POST' && parts[1] === 'pick-folder' && parts.length === 2) {
     const r = await pickFolder();
-    if (r.path) Object.assign(r, { name: path.basename(r.path), problem: C.linkProblem(r.path) });
+    if (r.path) Object.assign(r, { name: C.defaultProjectName(r.path), problem: C.linkProblem(r.path) });
     return send(res, 200, r);
   }
 

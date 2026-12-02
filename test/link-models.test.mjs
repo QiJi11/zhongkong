@@ -47,7 +47,7 @@ test('用已有的文件夹建项目：不搬文件夹，接上中控；归档�
     [path.join(ext, '没有这个'), /找不到这个文件夹/],
     [path.join(ext, 'main.js'), /不是一个文件夹/],
     [root, /General 本身/],
-    [path.join(root, '甲'), /本来就是项目/],
+    [path.join(root, '甲'), /已经是项目「甲」了/],
     [path.dirname(root), /把 General 也包在里面/],
   ]) {
     const r = await request('/api/projects', 'POST', { folder });
@@ -179,4 +179,40 @@ test('模型列表：Codex、Gemini 问它们自己，Claude 用固定的；查�
   assert.equal((await request('/api/models')).body.engines.codex.detected, true);
   const again = (await request('/api/models?refresh=1')).body.engines.codex;
   assert.deepEqual([again.detected, again.error, again.models.map((m) => m.id)], [false, 'Not logged in', ['w-model', 'r-model']]);
+});
+
+test('General 里 _ 开头的文件夹（比如中控自己的 _zhongkong）可以当项目加进来；项目文件夹、归档里的不行', async (t) => {
+  const f = await fixture(t);
+  const { C, root, home } = f;
+  const request = await api(f);
+  fs.writeFileSync(path.join(root, 'CLAUDE.md'), '团队总规则');
+  const tool = path.join(root, '_tool');
+  fs.mkdirSync(path.join(tool, 'src'), { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: tool });
+  fs.mkdirSync(path.join(root, '_归档', '旧'), { recursive: true });
+  fs.mkdirSync(path.join(root, '甲', 'sub'));
+
+  for (const [folder, why] of [
+    [path.join(root, '甲'), /已经是项目「甲」了/],
+    [path.join(root, '甲', 'sub'), /在项目「甲」里面/],
+    [path.join(root, '_归档', '旧'), /归档和已删除里的文件夹不能直接用/],
+  ]) assert.match((await request('/api/projects', 'POST', { folder })).body.error, why, folder);
+  // 新建文件夹时填了已经有的 _ 开头的名字：告诉用户改用「用已有的文件夹」
+  assert.match((await request('/api/projects', 'POST', { name: '_tool' })).body.error, /切到「用已有的文件夹」/);
+
+  // 默认名字去掉开头的 _
+  const made = await request('/api/projects', 'POST', { folder: tool });
+  assert.equal(made.code, 200);
+  assert.deepEqual([made.body.name, made.body.dir], ['tool', fs.realpathSync(tool)]);
+  assert.equal(C.projectOf(path.join(tool, 'src')), 'tool');
+  assert.equal(C.projectOf(path.join(root, '甲')), '甲');
+
+  // 在 General 里面，Claude 自己会读 General/CLAUDE.md：对话开始时不再重复带
+  const env = { ...process.env, HOME: root };
+  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
+  const out = execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', 'start'],
+    { cwd: tool, env, input: JSON.stringify({ session_id: 'tool', cwd: tool }), encoding: 'utf8' });
+  assert.equal(out.includes('团队总规则'), false);
+  assert.equal(C.readSessionState('tool').project, 'tool');
+  assert.equal(C.defaultProjectName('/a/b/_zhongkong/'), 'zhongkong');
 });

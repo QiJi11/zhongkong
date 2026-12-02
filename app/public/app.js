@@ -652,7 +652,8 @@ $('npPick').addEventListener('click', async () => {
 // 直接粘贴的路径：名字跟着文件夹名走（和用窗口选的一样）
 $('newProjectForm').elements.folder.addEventListener('change', (e) => {
   const dir = e.target.value.trim().replace(/(.)\/+$/, '$1');
-  if (dir) npFolderChosen(dir, dir.split('/').pop());
+  // 默认名字和后台一样：文件夹名去掉开头的 _ 和 .（项目名不能以它们开头）
+  if (dir) npFolderChosen(dir, dir.split('/').pop().replace(/^[_.]+/, '') || dir.split('/').pop());
 });
 $('newProjectForm').addEventListener('submit', async (e) => {
   e.preventDefault();
