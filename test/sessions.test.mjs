@@ -42,6 +42,16 @@ test('每次前台 start 都能导出清洗后的对话号，同一行只写一�
   assert.equal(C.loadTasks('甲').tasks[0].session, A);
 });
 
+test('对话号换回以前的值时再写一次，最后一条是当前的；同一个值连着来不重复写', async (t) => {
+  const { root, zk } = await fixture(t);
+  const file = path.join(root, 'shell.env');
+  const hook = (session) => zk(['hook', 'start'], JSON.stringify({ session_id: session }), { CLAUDE_ENV_FILE: file });
+  for (const session of [A, B, A, A]) hook(session);
+  const rows = fs.readFileSync(file, 'utf8').trimEnd().split('\n');
+  assert.deepEqual(rows.filter((line) => line.startsWith('export ZK_SESSION=')), [A, B, A].map((s) => 'export ZK_SESSION=' + s));
+  assert.equal(rows.filter((line) => line.includes('export PATH=')).length, 1);
+});
+
 test('liveSessions 按记录时间、项目和过期配置返回完整在线记录', async (t) => {
   const { C, config } = await fixture(t);
   assert.deepEqual(C.liveSessions(), []);
@@ -54,6 +64,29 @@ test('liveSessions 按记录时间、项目和过期配置返回完整在线记�
   assert.deepEqual(C.liveSessions('甲', now), [one]);
   config({ sessions: { staleHours: 6 } });
   assert.deepEqual(C.liveSessions('甲', now), [one, older]);
+});
+
+test('liveSessions 不解析修改时间早于 staleHours 的状态文件', async (t) => {
+  const { C } = await fixture(t);
+  const now = Date.now();
+  C.writeSessionState(state(A, { t: now }));
+  // 一个很久以前的坏文件：要是被解析，readJSON 拿到 null；再放一个内容新、但修改时间旧的，证明是按修改时间跳过的
+  const bad = C.sessionStateFile('broken');
+  fs.writeFileSync(bad, '{ 坏的');
+  const stale = C.sessionStateFile(B);
+  C.writeJSON(stale, state(B, { t: now }));
+  const old = new Date(now - 5 * 3600000);
+  for (const file of [bad, stale]) fs.utimesSync(file, old, old);
+  const readFileSync = fs.readFileSync;
+  const read = [];
+  fs.readFileSync = function (file, ...rest) {
+    read.push(String(file));
+    return readFileSync.call(this, file, ...rest);
+  };
+  t.after(() => { fs.readFileSync = readFileSync; });
+  assert.deepEqual(C.liveSessions('甲', now).map((r) => r.session), [A]);
+  fs.readFileSync = readFileSync;
+  assert.ok(!read.includes(bad) && !read.includes(stale), read.join('\n'));
 });
 
 test('两个进程各顺序执行 20 次 zk task add，40 个任务及编号都保留', async (t) => {
@@ -196,18 +229,37 @@ test('同一项待做任务被两个在线对话同时开始，只有成功的�
   assert.ok(results.find((r) => r.code === 1).error.includes('另一个主控对话做（对话 ' + winner.slice(0, 8)));
 });
 
-test('文件锁回收已退出的 owner 和过期锁，回调出错也能释放', async (t) => {
+test('文件锁：owner 不在了马上清；owner 还活着的超过 6 倍 staleMs 才清；没有 owner 文件按目录修改时间算；回调出错也能释放', async (t) => {
   const { C, root } = await fixture(t);
   const file = path.join(root, 'graph');
   const dir = file + '.lock';
   const exited = spawnSync(process.execPath, ['-e', '']);
   assert.equal(exited.status, 0);
-  for (const record of [{ pid: exited.pid, t: Date.now() }, { pid: process.pid, t: Date.now() - 11000 }]) {
+  const hold = (record) => {
     fs.mkdirSync(dir);
-    C.writeJSON(path.join(dir, 'owner'), record);
-    assert.equal(C.withLock(file, () => 42), 42);
-    assert.ok(!fs.existsSync(dir));
-  }
+    if (record) C.writeJSON(path.join(dir, 'owner'), record);
+  };
+  const quick = { waitMs: 100 };
+  // owner 进程已经退出：刚拿的也马上清
+  hold({ pid: exited.pid, t: Date.now() });
+  assert.equal(C.withLock(file, () => 42, quick), 42);
+  assert.ok(!fs.existsSync(dir));
+  // owner 还活着、拿了 11 秒（超过 staleMs，不到 6 倍）：不清，报正忙
+  hold({ pid: process.pid, t: Date.now() - 11000 });
+  assert.throws(() => C.withLock(file, () => assert.fail('活着的锁被清了'), quick), /任务图正忙/);
+  assert.ok(fs.existsSync(path.join(dir, 'owner')));
+  fs.rmSync(dir, { recursive: true });
+  // owner 还活着、拿了 61 秒（超过 6 倍）：清
+  hold({ pid: process.pid, t: Date.now() - 61000 });
+  assert.equal(C.withLock(file, () => 43, quick), 43);
+  assert.ok(!fs.existsSync(dir));
+  // 没有 owner 文件：目录刚建的不清，修改时间超过 staleMs 的清
+  hold(null);
+  assert.throws(() => C.withLock(file, () => assert.fail('刚建的锁被清了'), quick), /任务图正忙/);
+  const old = new Date(Date.now() - 11000);
+  fs.utimesSync(dir, old, old);
+  assert.equal(C.withLock(file, () => 44, quick), 44);
+  assert.ok(!fs.existsSync(dir));
   assert.throws(() => C.withLock(file, () => { throw new Error('回调失败'); }), /回调失败/);
   assert.ok(!fs.existsSync(dir));
 });

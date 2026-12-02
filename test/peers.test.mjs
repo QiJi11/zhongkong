@@ -94,6 +94,32 @@ test('别的主控对话在做什么、刚做完什么：有变化才提醒，�
   assert.doesNotMatch(hook('prompt', A), /主控对话/);
 });
 
+test('别的对话没变化时不读它的记录文件（不读标题）；有变化时照常带上新标题', async (t) => {
+  const f = await fixture(t);
+  const { C, root } = f;
+  const hook = hooks(f);
+  const A = 'aaaa1111', B = 'bbbb2222';
+  const file = path.join(root, B + '.jsonl');
+  fs.writeFileSync(file, JSON.stringify({ type: 'custom-title', customTitle: '登录页重构' }) + '\n');
+  C.addTask('甲', { title: '登录页' });
+  hook('start', A);
+  hook('start', B);
+  hook('prompt', B);
+  assert.match(hook('prompt', A), /「登录页重构」/);
+  // 读过一次，state/titles.json 里记着 B 的记录读到哪了
+  const cached = () => C.readJSON(path.join(C.STATE, 'titles.json'), {})[file];
+  const before = cached();
+  assert.equal(before.title, '登录页重构');
+  // B 改了标题，但有哪些对话、各认领什么都没变：A 这一轮不读 B 的记录，缓存原样
+  fs.appendFileSync(file, JSON.stringify({ type: 'custom-title', customTitle: '改名以后' }) + '\n');
+  assert.doesNotMatch(hook('prompt', A), /主控对话|刚做完/);
+  assert.deepEqual(cached(), before);
+  // B 认领了任务：有变化，照常读到新标题
+  C.updateTask('甲', 't1', { status: 'doing' }, 'claude', { session: B });
+  assert.match(hook('prompt', A), /「改名以后」在做 t1「登录页」/);
+  assert.equal(cached().size, fs.statSync(file).size);
+});
+
 test('别的对话没有标题时用对话号前 8 位，多于 3 个时写还有几个；空闲的写空闲', async (t) => {
   const f = await fixture(t);
   const hook = hooks(f);
