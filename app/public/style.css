@@ -538,6 +538,7 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .model-pick { display: flex; flex-direction: column; gap: 6px; }
 .model-note { font-size: 12px; line-height: 1.5; color: var(--ink3); }
 .model-note.warn { color: var(--st-review); }
+.model-note code { font-size: 11.5px; color: var(--ink2); }
 .who-pick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
 .who-pick button {
   display: flex;

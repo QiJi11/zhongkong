@@ -181,6 +181,44 @@ test('模型列表：Codex、Gemini 问它们自己，Claude 用固定的；查�
   assert.deepEqual([again.detected, again.error, again.models.map((m) => m.id)], [false, 'Not logged in', ['w-model', 'r-model']]);
 });
 
+test('模型列表跟着命令行版本走：版本号记下来给页面看；升级了（版本变了）不等 12 小时马上重查', async (t) => {
+  const f = await fixture(t);
+  const M = await import(pathToFileURL(path.join(f.home, 'lib/models.mjs')));
+  assert.equal(M.parseVersion('codex-cli 0.173.0\n'), '0.173.0');
+  assert.equal(M.parseVersion('1.5.21\n'), '1.5.21');
+  assert.equal(M.parseVersion(''), null);
+
+  // 假的 codex：版本号和模型目录都从文件读，模拟升级前后
+  const bin = path.join(f.root, '_bin');
+  fs.mkdirSync(bin);
+  const ver = path.join(bin, 'codex.ver');
+  const json = path.join(bin, 'codex.json');
+  const catalog = (...slugs) => JSON.stringify({ models: slugs.map((slug, i) => ({ slug, display_name: slug, visibility: 'list', priority: i })) });
+  fs.writeFileSync(ver, 'codex-cli 0.144.1\n');
+  fs.writeFileSync(json, catalog('gpt-5.6-sol'));
+  const codex = path.join(bin, 'codex');
+  fs.writeFileSync(codex, `#!/bin/sh\n[ "$1" = "--version" ] && cat "${ver}"\n[ "$1 $2" = "debug models" ] && cat "${json}"\nexit 0\n`, { mode: 0o755 });
+  const agy = path.join(bin, 'agy');
+  fs.writeFileSync(agy, `#!/bin/sh\n[ "$1" = "--version" ] && echo 1.5.21\n[ "$1" = "models" ] && printf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\n'\nexit 0\n`, { mode: 0o755 });
+  f.config({ codex: { command: codex }, gemini: { command: agy } });
+  const request = await api(f);
+  const ids = (c) => c.engines.codex.models.map((m) => m.id);
+
+  let cat = (await request('/api/models')).body;
+  assert.deepEqual(ids(cat), ['gpt-5.6-sol']);
+  assert.deepEqual([cat.engines.codex.cli, cat.engines.codex.version, cat.engines.gemini.cli, cat.engines.gemini.version], ['codex', '0.144.1', 'agy', '1.5.21']);
+
+  // 版本没变：12 小时内照旧用缓存
+  fs.writeFileSync(json, catalog('gpt-6.2-sol', 'gpt-5.6-sol'));
+  assert.deepEqual(ids((await request('/api/models')).body), ['gpt-5.6-sol']);
+
+  // 跑过 codex update，版本变了：马上重查，新模型出来
+  fs.writeFileSync(ver, 'codex-cli 0.173.0\n');
+  cat = (await request('/api/models')).body;
+  assert.deepEqual(ids(cat), ['gpt-6.2-sol', 'gpt-5.6-sol']);
+  assert.equal(cat.engines.codex.version, '0.173.0');
+});
+
 test('General 里 _ 开头的文件夹（比如中控自己的 _zhongkong）可以当项目加进来；项目文件夹、归档里的不行', async (t) => {
   const f = await fixture(t);
   const { C, root, home } = f;

@@ -377,7 +377,7 @@
     const origModel = r.model || '';
     let curModel = origModel;
     const modelSel = h('select');
-    const modelOwn = h('input', { placeholder: '模型的完整名字，比如 gpt-5.6-terra', spellcheck: 'false', autocomplete: 'off', hidden: true });
+    const modelOwn = h('input', { placeholder: '模型的完整名字，比如 gpt-6.2-sol', spellcheck: 'false', autocomplete: 'off', hidden: true });
     const modelNote = h('small', { class: 'model-note' });
     const model = h('div', { class: 'model-pick' }, modelSel, modelOwn, modelNote);
     const modelHint = h('span', { text: '在 Claude 桌面软件中切换', style: { display: 'block', padding: '7px 0', fontSize: '13px', fontWeight: '400', color: 'var(--ink2)' } });
@@ -398,17 +398,18 @@
       const who = ENGINE_NAME[r.engine];
       modelNote.className = 'model-note';
       if (modelSel.value === OWN) return fill(modelNote, '填模型的完整名字。填错了派活时会失败，可以先在终端里试一下。');
-      if (!catalog) return fill(modelNote, '正在问各家能用哪些模型…');
+      if (!catalog || !info) return fill(modelNote, '正在问各家能用哪些模型…');
       if (curModel && !listed && info?.detected) {
         modelNote.className = 'model-note warn';
-        return fill(modelNote, `${who} 报上来的、你的账号能用的模型里没有它，派给这个职位的活可能会失败，建议换一个。`);
+        return fill(modelNote, `${who} 报上来的、你的账号能用的模型里没有它，派给这个职位的活可能会失败，建议换一个。要是它是刚出的新模型，先在终端跑`, ' ', h('code', { text: `${info.cli} update` }), ' 升级命令行，再点 ', refreshLink, '。');
       }
       if (info?.fixed) return fill(modelNote, `${who} 没有查模型列表的办法，这里列的是常用的几个。`);
       if (info && !info.detected) {
         modelNote.className = 'model-note warn';
         return fill(modelNote, `没能从 ${who} 查到模型列表（${info.error}），先列出设置里的默认模型。`, ' ', refreshLink);
       }
-      fill(modelNote, `列表是 ${who} 按你的账号给的（${ago(catalog.at)}查的）。`, ' ', refreshLink);
+      const ver = info?.version ? `命令行 ${info.version}，` : '';
+      fill(modelNote, `列表是 ${who} 按你的账号给的（${ver}${ago(catalog.at)}查的）。缺新模型就在终端跑`, ' ', h('code', { text: `${info.cli} update` }), ' 升级命令行，再点 ', refreshLink, '。');
     };
     const syncModels = () => {
       const list = engineModels(r.engine);
