@@ -240,6 +240,13 @@ function approvalTag(p) {
   const n = p.approvals?.length || 0;
   return n ? h('span', { class: 'appr-tag', title: firstLine(p.approvals[0].message, 80) || '主控在 Claude 桌面软件里等你批准', text: n > 1 ? `待批准 ${n}` : '待批准' }) : null;
 }
+// 同一个项目开着的几个主控对话（后台的 projects[].sessions）：两个及以上才按对话分开显示，只有一个时照旧用项目级的字段
+const projectSessions = (p) => p?.sessions || [];
+const multiSession = (p) => projectSessions(p).length > 1;
+// 对话叫桌面软件里的对话标题，没有标题叫「对话 2e21b76f」（对话号前 8 位）；n 给了就截到 n 个字
+const sessionLabel = (s, n) => (s.title ? (n ? firstLine(s.title, n) : s.title) : `对话 ${s.short}`);
+const sessionStateText = (s) => (s.approval ? '待批准' : s.state === 'working' ? '工作中' : '空闲');
+const sessionOf = (p, id) => projectSessions(p).find((s) => s.session === id) || null;
 
 // ---------- 左侧栏 ----------
 function renderSide() {
@@ -253,6 +260,7 @@ function renderSide() {
       list,
       shown.map((p) => {
         const sub = [p.missing ? '文件夹找不到了' : PROJECT_STATE[p.state] || p.state];
+        if (multiSession(p)) sub.push(`${projectSessions(p).length} 个对话`);
         if (p.runningJobs) sub.push(`${p.runningJobs} 项外派任务进行中`);
         const more = h('button', { class: 'more', type: 'button', title: '更多', 'aria-label': `${p.name} 的更多操作` }, icon('more'));
         more.addEventListener('click', (e) => {
@@ -905,6 +913,16 @@ function memberStatus(r, p) {
   const low = S.lowQuota?.[r.engine];
   if (low && !(r.engine === 'claude' && r.mode !== 'consult')) return { cls: 'needs', text: `额度快用完 · 已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` };
   if (r.main) {
+    // 开着两个及以上对话：写几个对话在工作（有等批准的先说），悬停列出每个对话的标题和状态
+    if (multiSession(p)) {
+      const ss = projectSessions(p);
+      const title = ss.map((s) => `${sessionLabel(s)}：${sessionStateText(s)}`).join('\n');
+      const asks = ss.filter((s) => s.approval).length;
+      const busy = ss.filter((s) => s.state === 'working').length;
+      if (asks) return { cls: 'needs', text: `${asks} 个对话等你批准`, title };
+      if (busy) return { cls: 'busy', text: `${busy} 个对话在工作`, title };
+      return { cls: '', text: `${ss.length} 个对话空闲`, title };
+    }
     if (p.approvals?.length) return { cls: 'needs', text: '等你批准' };
     if (p.state === 'working') return { cls: 'busy', text: '工作中' };
     if (p.state === 'off') return { cls: '', text: '未运行' };
@@ -1039,7 +1057,7 @@ function renderTeam(force) {
     if (st.cls === 'busy') busy.push(r);
     const li = h(
       'li',
-      { class: `member ${st.cls}${st.job && !team.edit ? ' clickable' : ''}${team.edit ? ' editing' : ''}`, 'data-role': r.id, title: team.edit ? '拖动调整位置' : st.job ? '点击查看详情' : r.desc },
+      { class: `member ${st.cls}${st.job && !team.edit ? ' clickable' : ''}${team.edit ? ' editing' : ''}`, 'data-role': r.id, title: team.edit ? '拖动调整位置' : st.job ? '点击查看详情' : st.title || r.desc },
       avatar(r),
       h('div', { class: 'mn' }, r.name, h('small', { text: prettyModel(r.model) })),
       h('div', { class: 'ms', text: st.text }),
@@ -1165,17 +1183,38 @@ async function renderEnvCtx() {
     info ? row('branch', info.branch ? `分支：${info.branch}` : '未开启版本管理') : null,
     row('chip', `${prettyModel(main?.model || S.models.claude)} · ${ENGINE_NAME.claude}`),
   );
+  const fmt = (n) => (n >= 10000 ? (n / 10000).toFixed(n >= 100000 ? 0 : 1) + ' 万' : String(n));
+  const tipOf = (c) => (c.tokens && c.size ? `${fmt(c.tokens)} / ${fmt(c.size)}` : '');
+  const bar = (c) => {
+    const used = Math.round(c.used);
+    return h('div', { class: 'meter', title: tipOf(c) }, h('i', { style: { width: used + '%', background: quotaColor(used) } }));
+  };
+  // 开着两个及以上对话：每个对话一条，前面写对话标题（太长截断，悬停看全名）
+  if (multiSession(p)) {
+    fill(
+      $('ctx'),
+      projectSessions(p).map((s) => {
+        const c = s.context?.used != null ? s.context : null;
+        return h(
+          'div',
+          { class: 'ctx-sess' },
+          h('div', { class: 'ctx-line', title: c ? tipOf(c) : '' }, h('span', { class: 'ctx-name', text: sessionLabel(s), title: sessionLabel(s) }), c ? h('span', {}, '已用 ', h('b', { text: Math.round(c.used) + '%' })) : h('span', { text: '暂无数据' })),
+          c ? bar(c) : null,
+        );
+      }),
+    );
+    return;
+  }
   const c = p.context;
   if (!c || c.used == null) {
     fill($('ctx'), h('div', { class: 'hud-empty', text: p.state === 'off' ? '暂无对话记录' : '在 Claude 开始对话后显示' }));
     return;
   }
   const used = Math.round(c.used);
-  const fmt = (n) => (n >= 10000 ? (n / 10000).toFixed(n >= 100000 ? 0 : 1) + ' 万' : String(n));
-  const tip = c.tokens && c.size ? `${fmt(c.tokens)} / ${fmt(c.size)}` : '';
+  const tip = tipOf(c);
   fill(
     $('ctx'),
-    h('div', { class: 'meter', title: tip }, h('i', { style: { width: used + '%', background: quotaColor(used) } })),
+    bar(c),
     h('div', { class: 'ctx-line', title: tip }, h('span', {}, '已用 ', h('b', { text: used + '%' }))),
   );
 }

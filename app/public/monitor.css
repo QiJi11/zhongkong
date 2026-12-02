@@ -130,6 +130,16 @@ button.box2:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, 
 .box2 .act { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 12.5px; color: var(--st-doing); }
 .box2 .meta { font-size: 12px; color: var(--ink2); margin-top: 6px; }
 .box2 .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+/* 主控开着几个对话：每个对话一行 */
+.sess-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.sess-list .sess { padding: 8px 0; border-top: 1px solid var(--line); }
+.sess-list .sess:last-child { padding-bottom: 0; }
+.sess-list .sess-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sess-list .sess-h b { font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess-list .sess-h small { flex: none; font-size: 11px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.sess-list .sess-h .pill2 { margin-left: auto; flex: none; }
+.sess-list .ttl { margin-top: 5px; }
+.sess-list .act { margin-top: 5px; }
 .recent { list-style: none; margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); }
 .recent li { display: flex; gap: 8px; font-size: 12px; color: var(--ink2); padding: 2px 0; }
 .recent .when { font-family: var(--mono); font-size: 11px; color: var(--ink3); flex: none; width: 36px; }

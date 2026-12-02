@@ -19,6 +19,8 @@ const BANNED = [
   [/(?<!Claude )桌面软件/, '写「Claude 桌面软件」'],
   [/Claude Code/, '界面上统一写「Claude」'],
   [/(Claude|Codex|Gemini) ?(接替|顶班|顶上|替 )|交给 ?(Claude|Codex|Gemini)/, '接手、顶班的人写「小时工」（用 standIn / standInTag），原来的位子写职位名'],
+  // 主控开着几个对话时：写人用职位名（mainRole().name），不把工具名当人称呼
+  [/(Claude|Codex|Gemini) ?(开着|的对话|个对话|在工作|在做|等你批准|空闲)/, '写人用职位名（mainRole().name），对话写对话标题'],
 ];
 
 // 已有的违规（欠账）：只许减少，新代码一处也不许有。改掉以后把这里的数字一起调小
@@ -46,4 +48,19 @@ test('页面上没有用户定过要换掉的旧说法', () => {
     if (hits.length > allowed) problems.push(`${file} 有 ${hits.length} 处旧说法（欠账 ${allowed} 处）：\n${hits.join('\n')}`);
   }
   assert.equal(problems.length, 0, '页面里出现了要换掉的旧说法：\n' + problems.join('\n'));
+});
+
+// 按对话分开显示的文字（「N 个对话」「对话 2e21b76f」）：同一行里不出现工具名，主控写职位名
+test('按对话分开显示的文字里写职位名，不写 Claude、Codex', () => {
+  let seen = 0;
+  for (const file of fs.readdirSync(PUBLIC).filter((f) => /\.js$/.test(f)).sort()) {
+    stripComments(fs.readFileSync(path.join(PUBLIC, file), 'utf8')).split('\n').forEach((line, i) => {
+      if (!/个对话|`对话 /.test(line)) return;
+      seen++;
+      assert.doesNotMatch(line, /Claude|Codex|Gemini/, `${file}:${i + 1}`);
+    });
+  }
+  assert.ok(seen >= 4, '页面上应该有按对话分开显示的文字');
+  const now = fs.readFileSync(path.join(PUBLIC, 'now.js'), 'utf8');
+  assert.match(now, /\$\{main\?\.name \|\| '主控'\}开着 \$\{ss\.length\} 个对话/, '「现在」页第一句用主控的职位名');
 });
