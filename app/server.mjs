@@ -15,7 +15,7 @@ import { financeDir, getReport, listReports, quotaSampler, reportScheduler } fro
 import { chooseCover, covers, cooldowns, readContext, releaseCover, startCover, watchQuota } from '../lib/relay.mjs';
 import { span } from '../lib/voices.mjs';
 import { modelCatalog, modelLabels } from '../lib/models.mjs';
-import { claudeUsage, codexUsage, lowQuota } from '../lib/usage.mjs';
+import { claudeUsage, codexUsage, engineUsage, lowQuota, refreshGeminiUsage } from '../lib/usage.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -59,7 +59,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '32';
+export const ZK_VERSION = '33';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -76,7 +76,7 @@ function projectStates() {
 }
 
 function snapshotState() {
-  const usage = { claude: claudeUsage(), codex: codexUsage(), gemini: null };
+  const usage = engineUsage();
   cfg = C.loadConfig();
   const states = projectStates();
   const jobs = C.listJobs(200);
@@ -551,7 +551,7 @@ async function handleApi(req, res, url) {
       const role = C.findRole(String(body?.role || ''));
       if (!role) throw new Error('没有这个职位');
       if (body.off === true) releaseCover(role.id);
-      else startCover(role, String(body.engine || ''), { usage: { claude: claudeUsage(), codex: codexUsage(), gemini: null } });
+      else startCover(role, String(body.engine || ''), { usage: engineUsage() });
       return send(res, 200, { covers: covers() });
     } catch (e) {
       return send(res, 400, { error: e.message });
@@ -615,7 +615,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   const primary = PORT === Number(cfg.port || 7788);
   // 额度快用完：按职位的预设换人顶班，没预设的进待处理让用户选；到点的顶班还回去。每件事发一条通知
   function quotaTick() {
-    for (const ev of watchQuota({ usage: { claude: claudeUsage(), codex: codexUsage(), gemini: null } })) {
+    for (const ev of watchQuota({ usage: engineUsage() })) {
       // 通知里不写工具名，只说职位（文字在 lib/voices.mjs）
       const 职位 = ev.role.name;
       if (ev.kind === 'start') C.macNotify(...C.noticeArgs('cover-start', { 职位, 时长: span(ev.rec.until - Date.now()) }));
@@ -623,8 +623,24 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       else if (ev.kind === 'end') C.macNotify(...C.noticeArgs('cover-end', { 职位 }));
     }
   }
+  // Gemini 的额度：agy usage 要跑几秒，放在后台读，写进 state/usage-gemini.json。
+  // 启动时读一次；之后满 10 分钟读一次；有 Gemini 外派任务结束后的下一次定时里再读一次。同一时间只跑一个（refreshGeminiUsage 自己管）
+  let geminiAt = 0;
+  let geminiRunningJobs = new Set();
+  function geminiTick(force = false) {
+    let ended = false;
+    try {
+      const running = new Set(C.listJobs(200).filter((j) => j.kind === 'gemini' && j.status === 'running').map((j) => j.id));
+      ended = [...geminiRunningJobs].some((id) => !running.has(id));
+      geminiRunningJobs = running;
+    } catch {}
+    if (!force && !ended && Date.now() - geminiAt < 10 * 60000) return;
+    geminiAt = Date.now();
+    refreshGeminiUsage({ cfg: C.loadConfig() }).catch((e) => console.error('读 Gemini 额度失败', e.message));
+  }
   if (primary) setInterval(() => {
     financeTick();
+    geminiTick();
     try {
       history.runMainWatchdog();
       runFreezeReminders();
@@ -640,8 +656,10 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   };
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, shutdown);
   server.listen(PORT, HOST, () => {
-    if (primary) financeTick();
-    else console.log('这是测试用的后台：不跑出报表、读额度、各种提醒这些定时的活。');
+    if (primary) {
+      financeTick();
+      geminiTick(true);
+    } else console.log('这是测试用的后台：不跑出报表、读额度、各种提醒这些定时的活。');
     console.log(`中控已启动：http://127.0.0.1:${PORT}`);
     console.log('关掉这个窗口会停掉中控网页，但正在进行的 Claude 对话和外派任务不受影响。');
   });

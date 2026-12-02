@@ -672,14 +672,15 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 }
 .hud-note { font-weight: 400; }
 
-.engines { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-.engine { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
-.ring { position: relative; width: 62px; height: 62px; }
+/* 额度：三家各一行。左边环（外圈 5 小时、内圈 7 天），右边名字 + 数据时间，下面每个窗口一行 */
+.engines { display: flex; flex-direction: column; gap: 10px; }
+.engine { display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: 10px; align-items: center; }
+.ring { position: relative; width: 48px; height: 48px; }
 .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
 .ring circle { fill: none; stroke-linecap: round; }
 .ring .track { stroke: rgba(120, 120, 140, 0.16); }
 .ring .bar { transition: stroke-dashoffset 0.6s, stroke 0.3s; }
-.ring .av { position: absolute; inset: 9px; width: auto; height: auto; }
+.ring .av { position: absolute; inset: 7px; width: auto; height: auto; }
 .engine.busy .ring::after {
   content: "";
   position: absolute;
@@ -689,9 +690,18 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
   animation: glow 1.8s ease-out infinite;
 }
 @keyframes glow { 0% { box-shadow: 0 0 0 0 var(--glow); } 100% { box-shadow: 0 0 0 9px transparent; } }
-.engine .en { font-size: 12px; font-weight: 600; }
-.engine .eq { font-size: 10.5px; color: var(--ink3); line-height: 1.35; letter-spacing: -0.1px; }
-.engine .eq b { color: var(--ink2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.engine .eb { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.engine .eh { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 6px; }
+.engine .en { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.engine .etime { display: inline-flex; gap: 5px; white-space: nowrap; font-size: 10.5px; }
+.engine .et { color: var(--ink3); }
+.engine .et.old { opacity: 0.7; }
+.engine .ewarn { color: var(--q-hot); }
+.engine .eq { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 5px; font-size: 11.5px; color: var(--ink2); line-height: 1.4; }
+.engine .eq .ew { display: inline-block; min-width: 3.3em; margin-right: 4px; color: var(--ink3); }
+.engine .eq b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.engine .eq .er { font-size: 10.5px; color: var(--ink3); white-space: nowrap; }
+.engine .eq.none { font-size: 11px; color: var(--ink3); }
 
 .team { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .member {
@@ -932,6 +942,8 @@ dialog::backdrop { background: rgba(20, 22, 40, 0.22); backdrop-filter: blur(3px
 
 @media (max-width: 1180px) {
   .app { grid-template-columns: 210px minmax(0, 1fr) 260px; }
+  .engine { column-gap: 8px; }
+  .engine .eq .ew { margin-right: 2px; }
 }
 @media (max-width: 960px) {
   .app { grid-template-columns: 64px minmax(0, 1fr); }
