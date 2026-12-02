@@ -44,7 +44,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '21';
+export const ZK_VERSION = '22';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -586,7 +586,10 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
     } catch (e) { console.error('出报失败', e.message); }
     sampleQuota().catch((e) => console.error('额度采样失败', e.message));
   }
-  setInterval(() => {
+  // 定时的活（出报表、读额度、进度监控、冻结提醒、会议落实提醒）只在用户正在用的那个中控（配置里的端口）上跑：
+  // 开发时另起的测试后台（ZK_PORT 换了端口）和它共用数据，一起跑会重复派单、重复花额度、重复提醒
+  const primary = PORT === Number(cfg.port || 7788);
+  if (primary) setInterval(() => {
     financeTick();
     try {
       history.runMainWatchdog();
@@ -602,7 +605,8 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   };
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, shutdown);
   server.listen(PORT, HOST, () => {
-    financeTick();
+    if (primary) financeTick();
+    else console.log('这是测试用的后台：不跑出报表、读额度、各种提醒这些定时的活。');
     console.log(`中控已启动：http://127.0.0.1:${PORT}`);
     console.log('关掉这个窗口会停掉中控网页，但正在进行的 Claude 对话和外派任务不受影响。');
   });

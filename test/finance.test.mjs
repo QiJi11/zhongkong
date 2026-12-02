@@ -301,6 +301,8 @@ if (fs.existsSync('hang')) setInterval(() => {}, 1000);`);
     f.C.appendEvent({ t: at(2, 8, minute), session: 's', project: '甲', transcript: chat, event });
   }
   f.C.saveJob({ id: 'cc-nopid', kind: 'claude', status: 'running', started: iso(at(2, 8, 30)) });
+  // 活着、但还没有任何计量的后台 Claude 也不算用过
+  f.C.saveJob({ id: 'cc-quiet', kind: 'claude', status: 'running', pid: process.pid, started: iso(at(2, 8, 40)) });
   await sample(at(2, 8));
   await sample(at(2, 9));
   await f.quotaSampler(source)(at(2, 9, 30)); // 重启后同一小时不再采
@@ -325,6 +327,7 @@ if (fs.existsSync('hang')) setInterval(() => {}, 1000);`);
   // 已结束的后台 Claude 在这一小时有计量、活着的后台 Claude：都探测
   job(f, 'cc-done', 'claude', '甲', '顾问', at(2, 10, 20), at(2, 10, 40), {}, assistant(at(2, 10, 30), 'cc1', 8, 6));
   await sample(at(2, 11));
+  fs.writeFileSync(f.C.jobLog('cc-alive'), lines(assistant(at(2, 11, 45), 'cc2', 5, 3), assistant(at(2, 12, 30), 'cc3', 4, 2)));
   f.C.saveJob({ id: 'cc-alive', kind: 'claude', status: 'running', pid: process.pid, started: iso(at(2, 11, 30)) });
   await sample(at(2, 12));
   assert.equal(probes().length, 3);
@@ -352,7 +355,7 @@ if (fs.existsSync('hang')) setInterval(() => {}, 1000);`);
   assert.deepEqual(f.quotaSamples().map((s) => [s.t, !!s.claude]), [[at(2, 8), false], [at(2, 9), false], [at(2, 10), true],
     [at(2, 11), true], [at(2, 12), true], [at(2, 13), true], [at(2, 14), true], [at(2, 15), false]]);
   // 探针自己不留外派任务和事件
-  assert.deepEqual(f.C.readJobs().map((j) => j.id).sort(), ['cc-alive', 'cc-done', 'cc-nopid']);
+  assert.deepEqual(f.C.readJobs().map((j) => j.id).sort(), ['cc-alive', 'cc-done', 'cc-nopid', 'cc-quiet']);
   assert.deepEqual(f.H.historyEvents().map((e) => e.event), ['start', 'idle', 'end', 'prompt']);
 });
 
