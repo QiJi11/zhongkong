@@ -319,7 +319,7 @@
     if (!visible) return;
     await loadFeed();
     const p = currentProject();
-    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix]), S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.sel, S.roles.map((r) => r.id + r.avatarUrl)]);
+    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix]), S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.avatarUrl, r.faceUrl, r.crop?.face])]);
     if (s !== sig || force) {
       sig = s;
       render();

@@ -229,7 +229,7 @@
 
   // ---------- 编辑 ----------
   const clean = (r) => {
-    const { readOnly, engineLabel, modeLabel, avatarUrl, crop, customAvatar, ...rest } = r;
+    const { readOnly, engineLabel, modeLabel, avatarUrl, faceUrl, crop, customAvatar, ...rest } = r;
     return rest;
   };
 
@@ -286,7 +286,7 @@
       { class: 'lib' },
       lib.map((l) => {
         const a = h('span', { class: 'av', title: l.name });
-        setBg(a, l.url, l.crop.face);
+        setBg(a, l.faceUrl, l.crop.face);
         return h(
           'button',
           {

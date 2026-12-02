@@ -158,7 +158,7 @@ function avatar(who, cls = '', title) {
   const el = h('span', { class: `av ${cls}`, title: title ?? (r ? r.name : '') });
   if (!r) return el;
   el.style.setProperty('--tint', r.color || 'var(--ink3)');
-  setBg(el, r.avatarUrl, r.crop?.face);
+  setBg(el, r.faceUrl, r.crop?.face);
   return el;
 }
 function teamFaces(n = 6) {
@@ -174,7 +174,7 @@ function teamFaces(n = 6) {
     if (seen.has(l.url)) continue;
     seen.add(l.url);
     const el = h('span', { class: 'av', title: l.name });
-    setBg(el, l.url, l.crop.face);
+    setBg(el, l.faceUrl, l.crop.face);
     out.push(el);
   }
   return out.slice(0, n);
@@ -752,7 +752,7 @@ function renderEngines() {
     const l = lib.find((x) => x.engine === engine);
     const el = h('span', { class: 'av', title: ENGINE_NAME[engine] });
     el.style.setProperty('--tint', ENGINE_COLOR[engine]);
-    if (l) setBg(el, l.url, l.crop.face);
+    if (l) setBg(el, l.faceUrl, l.crop.face);
     return el;
   };
   const now = Date.now();

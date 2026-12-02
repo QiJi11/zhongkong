@@ -19,12 +19,22 @@ const PUBLIC = path.join(APP, 'public');
 const ZK = path.join(C.ZK_HOME, 'lib', 'zk.mjs');
 const AVATARS = path.join(C.ZK_HOME, 'avatars');
 // 头像：avatars/library.json 是头像库（去掉背景的透明图）；职位没选头像时按背后的工具配默认的
+// 圆头像一律用 faceUrl + crop.face：配了近照（head）的是近照和它的裁切，没配的就是这张图本身和 face
 function avatarLibrary() {
   const lib = C.readJSON(path.join(AVATARS, 'library.json'), {}) || {};
   const out = [];
   for (const [file, v] of Object.entries(lib)) {
     if (file.startsWith('_') || !v || !fs.existsSync(path.join(AVATARS, file))) continue;
-    out.push({ file, name: v.name || file, engine: v.engine || null, url: `/avatars/${encodeURIComponent(file)}`, crop: { face: v.face || ['cover', 50, 20], card: v.card || ['cover', 50, 0] } });
+    const url = `/avatars/${encodeURIComponent(file)}`;
+    const head = v.head?.file && fs.existsSync(path.join(AVATARS, path.basename(v.head.file))) ? v.head : null;
+    out.push({
+      file,
+      name: v.name || file,
+      engine: v.engine || null,
+      url,
+      faceUrl: head ? `/avatars/${encodeURIComponent(path.basename(head.file))}` : url,
+      crop: { face: head ? head.crop || ['cover', 50, 50] : v.face || ['cover', 50, 20], card: v.card || ['cover', 50, 0] },
+    });
   }
   return out;
 }
@@ -32,20 +42,21 @@ function avatarLibrary() {
 function roleAvatar(r, lib) {
   if (r.image) {
     const hit = lib.find((x) => x.file === r.image);
-    if (hit) return { url: hit.url, crop: hit.crop, custom: true };
+    if (hit) return { url: hit.url, faceUrl: hit.faceUrl, crop: hit.crop, custom: true };
     if (fs.existsSync(path.join(AVATARS, path.basename(r.image)))) {
       const f = r.focus ?? 20;
-      return { url: `/avatars/${encodeURIComponent(path.basename(r.image))}`, crop: { face: ['cover', 50, f], card: ['cover', 50, f] }, custom: true };
+      const url = `/avatars/${encodeURIComponent(path.basename(r.image))}`;
+      return { url, faceUrl: url, crop: { face: ['cover', 50, f], card: ['cover', 50, f] }, custom: true };
     }
   }
   const d = lib.find((x) => x.engine === r.engine) || lib[0];
-  return d ? { url: d.url, crop: d.crop, custom: false } : { url: null, crop: null, custom: false };
+  return d ? { url: d.url, faceUrl: d.faceUrl, crop: d.crop, custom: false } : { url: null, faceUrl: null, crop: null, custom: false };
 }
 
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '25';
+export const ZK_VERSION = '26';
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -96,6 +107,7 @@ function snapshotState() {
         engineLabel: C.ENGINES[r.engine].label,
         modeLabel: C.MODE_LABEL[r.mode],
         avatarUrl: av.url,
+        faceUrl: av.faceUrl,
         crop: av.crop,
         customAvatar: av.custom,
       };

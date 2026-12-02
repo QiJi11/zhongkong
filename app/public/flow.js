@@ -1122,7 +1122,7 @@
     }
     if (f.drag || f.link) return; // 拖着卡片、拉着线的时候不重画
     const p = currentProject();
-    const sig = JSON.stringify([T.tasks, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.status, j.outcome, j.mustFix]), mainAction(p), MON.events.length, MON.events[MON.events.length - 1]?.t, f.hideDone]);
+    const sig = JSON.stringify([T.tasks, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.status, j.outcome, j.mustFix]), mainAction(p), MON.events.length, MON.events[MON.events.length - 1]?.t, f.hideDone]);
     if (sig === f.sig) return;
     f.sig = sig;
     render();

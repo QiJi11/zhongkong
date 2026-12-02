@@ -1389,7 +1389,7 @@
     const gateErr = retryable().has('gate');
     const gateWait = gateErr && isBusy();
     const gateBusy = gateWait || (gateErr && R.retrying.has('gate'));
-    const sig = JSON.stringify([ph, st, notes.map((n) => [n.seq, n.verification, ago(n.t), R.fresh.has(n.seq)]), verdictSig(), hl, gateErr, gateWait, gateBusy, R.meta.round, countPublic(), S.roles.map((r) => r.avatarUrl)]);
+    const sig = JSON.stringify([ph, st, notes.map((n) => [n.seq, n.verification, ago(n.t), R.fresh.has(n.seq)]), verdictSig(), hl, gateErr, gateWait, gateBusy, R.meta.round, countPublic(), S.roles.map((r) => [r.avatarUrl, r.faceUrl, r.crop?.face])]);
     patch(ui.side, sig, () => {
       const row = (s) => {
         const x = seatStatus(s);

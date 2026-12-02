@@ -168,6 +168,20 @@ test('职位头像小图用哪张图、怎么裁：选了库里的用库里的 f
   assert.equal(roleFace('nobody', home), null);
 });
 
+test('库里的图配了近照（head）：小图用近照和它的裁切；近照文件不在了就退回原图和 face', (t) => {
+  const { home, dir } = avatarHome(t, [
+    { id: 'a', engine: 'claude', image: 'ai-claude.webp' },
+    { id: 'b', engine: 'gemini', image: 'ai-gemini.webp' },
+  ]);
+  const lib = JSON.parse(fs.readFileSync(path.join(dir, 'library.json'), 'utf8'));
+  fs.writeFileSync(path.join(dir, 'ai-claude-head.webp'), 'head');
+  lib['ai-claude.webp'].head = { file: 'ai-claude-head.webp', crop: [100, 50, 40] };
+  lib['ai-gemini.webp'].head = { file: 'ai-gemini-head.webp', crop: [100, 50, 40] };
+  fs.writeFileSync(path.join(dir, 'library.json'), JSON.stringify(lib));
+  assert.deepEqual(roleFace('a', home), { file: path.join(dir, 'ai-claude-head.webp'), crop: [100, 50, 40], tint: '#7b8494' });
+  assert.deepEqual(roleFace('b', home), { file: path.join(dir, 'ai-gemini.webp'), crop: [310, 48, 8], tint: '#7b8494' });
+});
+
 test('没有职位表时按默认职位表找', (t) => {
   const { home } = avatarHome(t);
   assert.equal(roleFace('copywriter', home).file.endsWith('ai-gemini.webp'), true);
