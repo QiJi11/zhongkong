@@ -152,6 +152,12 @@ function eventLine(e, mainRecent = false) {
       return { who: main, to: 'user', text: mainRecent ? e.title || '' : firstLine(e.title, 80), cls: 'ask' };
     case 'answered':
       return { who: 'user', text: `处理了：${firstLine(e.title || '', 60)}`, cls: 'good' };
+    case 'decision': {
+      const lv = e.level === 'big' ? '大决定' : '小决定';
+      const what = firstLine(e.what || '', 80);
+      if (e.action === 'revert') return { who: 'user', text: `撤回了${lv}：${what}`, cls: 'ask' };
+      return { who: main, text: `做了${lv}：${what}`, cls: e.level === 'big' ? 'ask' : '' };
+    }
     case 'watchdog': {
       // 进度监控（代码里叫 watchdog）：外派任务的事件带着那一项的职位；主控对话、进程退出的没有，算在「进度监控」名下
       const who = (jobById(e.job) ? evWorker(e) : roleRef(e.role)) || { name: '进度监控' };
