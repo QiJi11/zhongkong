@@ -1,8 +1,10 @@
-// 「中控通知」的图片工具，两种用法：
-// 1. 做小程序的图标：按头像库里的 face 位置裁出 AI 娘的脸，画在 Mac 标准的圆角方块底色上，存成 1024×1024 的 png。
-//    make-icon <头像库目录> <图片文件名> <输出 png>
+// 「中控通知」的图片工具，三种用法：
+// 1. 做小程序的图标（直接用中控 Mac 软件的 mac/icon.png，整理成 1024×1024 标准透明 png）：
+//    make-icon app <源图标 png> <输出 png>
 // 2. 做通知右边的职位头像小图：和页面上的圆形头像同一张图、同一个裁切、同样的底色，存成 256×256 透明底的圆形 png。
 //    make-icon face <图片路径> <缩放%|cover> <横%> <纵%> <职位颜色 #RRGGBB> <输出 png>
+// 3. 兼容旧用法：按头像库里的 face 位置裁出 AI 娘的脸做成 1024×1024 png。
+//    make-icon <头像库目录> <图片文件名> <输出 png>
 import AppKit
 
 let args = CommandLine.arguments
@@ -170,8 +172,23 @@ func makeAppIcon(_ a: [String]) {
   save(ctx, output)
 }
 
+// ---------- 小程序的图标（直接用中控 Mac 软件图标 mac/icon.png） ----------
+func makeAppIconFromImage(_ a: [String]) {
+  guard a.count == 2 else { fail("用法：make-icon app <源图标 png> <输出 png>") }
+  let image = loadImage(URL(fileURLWithPath: a[0]))
+  let size = 1024.0
+  let imageW = Double(image.width), imageH = Double(image.height)
+  let scale = min(size / imageW, size / imageH)
+  let w = imageW * scale, h = imageH * scale
+  let ctx = canvas(size)
+  drawUpright(ctx, image, in: CGRect(x: (size - w) / 2, y: (size - h) / 2, width: w, height: h))
+  save(ctx, URL(fileURLWithPath: a[1]))
+}
+
 if args.count > 1 && args[1] == "face" {
   makeFace(Array(args.dropFirst(2)))
+} else if args.count > 1 && args[1] == "app" {
+  makeAppIconFromImage(Array(args.dropFirst(2)))
 } else {
   makeAppIcon(Array(args.dropFirst()))
 }

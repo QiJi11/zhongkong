@@ -1662,15 +1662,36 @@ async function showDiff(j) {
 }
 
 // ---------- 从通知点进来 ----------
-// 点 Mac 通知打开中控时，网址 # 后面写着要看哪里（lib/core.mjs 的 pageLink 生成）：
-// job=<号> 外派任务详情；inbox=<号> 待处理里的那一条（展开全文、闪一下）；project=<名>&view=now|flow|time；
+// 点 Mac 通知或侧边栏打开中控时，网址 # 后面写着要看哪里（lib/core.mjs 的 pageLink 生成，带 flash=1）：
+// job=<号> 外派任务详情；inbox=<号> 待处理里的那一条（展开全文、闪 2.5 秒）；project=<名>&view=now|flow|time；
 // report=<daily|7d|weekly>/<号> 报表的那一期；meeting=<号> 会议室。跳完把 # 清掉，免得刷新又跳一次
-let inboxFocus = null; // { id, at }：从通知点进来要看的那条待处理
+const FLASH_MS = 2500;
+const flashTimers = new WeakMap();
+function flashTarget(el) {
+  if (!el?.classList) return;
+  clearTimeout(flashTimers.get(el));
+  el.classList.remove('notify-flash');
+  void el.offsetWidth;
+  el.classList.add('notify-flash');
+  flashTimers.set(
+    el,
+    setTimeout(() => {
+      el.classList.remove('notify-flash');
+      flashTimers.delete(el);
+    }, FLASH_MS),
+  );
+}
+
+let inboxFocus = null; // { id, at, flash }：从通知点进来要看的那条待处理
+let inboxFocusTimer = null;
 function inboxItemAttrs(it) {
   const attrs = { class: 'inbox-item', 'data-id': it.id };
-  const t = inboxFocus?.id === it.id ? Date.now() - inboxFocus.at : Infinity;
-  // 待处理每 2 秒重画一次，闪烁接着上次的进度放，不从头来
-  if (t < 2400) attrs.style = { animation: `node-flash 1.2s ease-in-out -${t}ms 2` };
+  const t = inboxFocus?.id === it.id && inboxFocus.flash ? Date.now() - inboxFocus.at : Infinity;
+  if (t < FLASH_MS) {
+    attrs.class += ' notify-flash';
+    // 待处理每 2 秒重画一次，闪烁接着上次的进度放，不从头来
+    attrs.style = { animationDelay: `-${t}ms` };
+  }
   return attrs;
 }
 async function followLink() {
@@ -1678,6 +1699,7 @@ async function followLink() {
   if (!raw) return;
   window.history.replaceState(null, '', location.pathname + location.search);
   const q = new URLSearchParams(raw);
+  const shouldFlash = q.get('flash') === '1';
   await refresh();
   if (q.has('job')) {
     const id = q.get('job');
@@ -1691,23 +1713,38 @@ async function followLink() {
     }
     if (j.project && S.projects.some((p) => p.name === j.project)) selectProject(j.project);
     else showPage('project');
-    openJob(id);
+    await openJob(id);
+    if (shouldFlash) flashTarget($('jobDetail'));
   } else if (q.has('inbox')) {
     const id = q.get('inbox');
     if (!S.inbox.some((it) => it.id === id)) return toast('这一条已经处理过了');
-    inboxFocus = { id, at: Date.now() };
+    clearTimeout(inboxFocusTimer);
+    inboxFocus = { id, at: Date.now(), flash: shouldFlash };
     $('inboxPanel').hidden = false;
     renderInbox();
     $('inboxPanel').querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    if (shouldFlash) {
+      inboxFocusTimer = setTimeout(() => {
+        if (inboxFocus?.id === id) inboxFocus.flash = false;
+        $('inboxPanel').querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.remove('notify-flash');
+      }, FLASH_MS);
+    }
   } else if (q.has('project')) {
     const name = q.get('project');
     if (!S.projects.some((p) => p.name === name)) return toast('找不到这个项目了', true);
     selectProject(name);
     if (['now', 'flow', 'time'].includes(q.get('view'))) showView(q.get('view'));
+    if (shouldFlash) flashTarget($('projectView'));
   } else if (q.has('report')) {
     const [kind, id] = q.get('report').split('/');
-    if (['daily', '7d', 'weekly'].includes(kind) && id) views.report?.open(kind, id);
-  } else if (q.has('meeting')) views.meeting?.openRoom(q.get('meeting'));
+    if (['daily', '7d', 'weekly'].includes(kind) && id) {
+      views.report?.open(kind, id);
+      if (shouldFlash) flashTarget($('reportView'));
+    }
+  } else if (q.has('meeting')) {
+    views.meeting?.openRoom(q.get('meeting'));
+    if (shouldFlash) flashTarget($('meetingView'));
+  }
 }
 window.addEventListener('hashchange', followLink);
 
