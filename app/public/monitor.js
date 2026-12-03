@@ -162,6 +162,9 @@ function eventLine(e, mainRecent = false) {
       if (e.action === 'revert') return { who: 'user', text: `撤回了${lv}：${what}`, cls: 'ask' };
       return { who: main, text: `做了${lv}：${what}`, cls: e.level === 'big' ? 'ask' : '' };
     }
+    case 'project':
+      if (e.action === 'register') return { who: { name: '中控' }, text: e.text || `新项目接上了：${e.project || ''}`, cls: 'good' };
+      return null;
     case 'watchdog': {
       // 进度监控（代码里叫 watchdog）：外派任务的事件带着那一项的职位；主控对话、进程退出的没有，算在「进度监控」名下
       const who = (jobById(e.job) ? evWorker(e) : roleRef(e.role)) || { name: '进度监控' };
