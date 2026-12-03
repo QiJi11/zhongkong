@@ -157,7 +157,7 @@ test('Claude 上的职位带 --task：任务标成进行中、记在这个职位
 
 test('后台钩子无输出、无事件和对话状态，self 职位只打印提示和它的职责说明', async (t) => {
   const { C, zk, project, home } = await setup(t);
-  assert.deepEqual(C.ENGINES.claude.modes, ['self', 'consult']);
+  assert.deepEqual(C.ENGINES.claude.modes, ['self', 'write', 'review', 'read', 'plan', 'copy', 'ask', 'consult']);
   assert.equal(C.MODE_LABEL.consult, '后台顾问（只读）');
   assert.equal(C.roleReadOnly(C.findRole(sage.name)), true);
   const editor = C.findRole('主编');

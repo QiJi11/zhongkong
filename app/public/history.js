@@ -159,7 +159,7 @@
   // ---------- 一条调用 ----------
   const callRole = (c) => (c.kind === 'turn' ? mainRole() : roleForJob({ role: c.role, kind: c.engine, mode: c.mode }));
   const callName = (c) => (c.kind === 'turn' ? `主控 · 第 ${c.turn} 轮` : callRole(c)?.name || c.role?.name || ENGINE_NAME[c.engine] || '');
-  const kindText = (c) => KIND_TEXT[`${c.engine}:${c.mode}`] || c.mode || '';
+  const kindText = (c) => KIND_TEXT[`${c.engine}:${c.mode}`] || MODE_TEXT[c.mode] || c.mode || '';
   function callStatus(c) {
     if (c.kind === 'turn') return c.ended ? { cls: 'done', text: '已完成' } : { cls: 'running', text: '进行中' };
     return jobStatus(c);

@@ -80,7 +80,8 @@ test('职位表读出来的颜色统一成 #RRGGBB', async (t) => {
     { id: 'c', name: '丙', engine: 'gemini', mode: 'ask' },
     { id: 'd', name: '丁', engine: 'gemini', mode: 'ask', color: ['#123456'] },
   ]);
-  assert.deepEqual(C.loadRoles().map((r) => r.color), ['#12abEF', '#7b8494', '#7b8494', '#7b8494']);
+  // 新加的默认职位会补进已有的职位表（seats.test.mjs 里测），这里只看原来那几个
+  assert.deepEqual(C.loadRoles().filter((r) => !C.ADDED_ROLES.includes(r.id)).map((r) => r.color), ['#12abEF', '#7b8494', '#7b8494', '#7b8494']);
   assert.equal(C.ENGINES.gemini.label, 'Gemini');
 });
 

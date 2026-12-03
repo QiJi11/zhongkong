@@ -196,7 +196,7 @@ function taskJobs(t) {
   return S.jobs.filter((j) => j.project === T.project && (j.taskId === t.id || ids.has(j.id))).sort((a, b) => String(a.started).localeCompare(String(b.started)));
 }
 // 主控兼任的 Claude 职位（工作方式是「主控处理」）；后台顾问（比如大贤者）是派出去跑的，不算
-const isClaudeWho = (who) => who !== 'user' && roleForWho(who)?.engine === 'claude' && roleForWho(who)?.mode !== 'consult';
+const isClaudeWho = (who) => who !== 'user' && roleForWho(who)?.mode === 'self';
 // 小时工、秘书也跑在 Claude 上，但不是主控本人：他们手上的活单独算
 const HELPER_ROLES = new Set(['temp', 'secretary']);
 const isHelperWho = (who) => HELPER_ROLES.has(roleForWho(who)?.id);

@@ -118,7 +118,7 @@ test('快用完时按预设换人顶班，没预设的进待处理（每个窗�
   assert.deepEqual(C.readJSON(path.join(C.STATE, 'cover.json')), {});
 });
 
-test('预设的那家来不了就问；写代码的位子只有 Claude 能顶；关掉接力只还不换', async (t) => {
+test('预设的那家来不了就问；写代码的位子按 writeOrder 三家都能顶；关掉接力只还不换', async (t) => {
   const f = await fixture(t);
   const { C } = f;
   const { R } = await load(f);
@@ -130,8 +130,10 @@ test('预设的那家来不了就问；写代码的位子只有 Claude 能顶；
   assert.match(ev.item.detail, /预设的小时工（Gemini）现在来不了/);
   assert.deepEqual(ev.item.choices.map((c) => c.label), ['交给小时工', '不换']);
 
-  assert.deepEqual(R.coverCandidates(C.findRole('backend'), { cool: {}, order: ORDER }), ['claude']);
-  assert.deepEqual(R.coverCandidates(C.findRole('backend'), { cool: { claude: {} }, order: ORDER }), []);
+  const WRITE = ['gemini', 'codex', 'claude'];
+  assert.deepEqual(R.coverCandidates(C.findRole('backend'), { cool: {}, order: ORDER, writeOrder: WRITE }), ['gemini', 'claude']);
+  assert.deepEqual(R.coverCandidates(C.findRole('backend'), { cool: { claude: {} }, low: { gemini: {} }, order: ORDER, writeOrder: WRITE }), []);
+  assert.deepEqual(R.coverCandidates(C.findRole('frontend'), { cool: {}, order: ORDER, writeOrder: WRITE }), ['codex', 'claude']);
   assert.deepEqual(R.coverCandidates(C.findRole('ideas'), { cool: {}, low: { claude: {} }, order: ORDER }), ['codex']);
   assert.equal(R.coverable(C.findRole('pm')), false, '主控兼任的职位换不了');
   assert.equal(R.coverable(C.findRole('sage')), true, 'Claude 后台顾问能换');
@@ -173,7 +175,7 @@ test('待处理里选人顶班；职位页手动换人、提前还回去和出�
   assert.ok(Math.abs(rec.until - (Date.now() + 5 * HOUR)) < 60000, '不知道什么时候恢复就顶 5 小时');
   for (const [body, error] of [
     [{ role: '项目经理', engine: 'codex' }, /主控兼任/],
-    [{ role: 'backend', engine: 'gemini' }, /只能由 Claude/],
+    [{ role: 'backend', engine: 'codex' }, /选一家别的/],
     [{ role: 'research', engine: 'codex' }, /选一家别的/],
     [{ role: 'research', engine: 'openai' }, /选一家别的/],
     [{ role: '不存在', engine: 'claude' }, /没有这个职位/],

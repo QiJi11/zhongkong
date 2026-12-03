@@ -911,7 +911,7 @@ function memberStatus(r, p) {
   const cov = S.covers?.[r.id];
   if (cov) return { cls: '', text: `${standIn(cov.engine)}顶班中 · 约 ${hhmm(cov.until)} 换回来` };
   const low = S.lowQuota?.[r.engine];
-  if (low && !(r.engine === 'claude' && r.mode !== 'consult')) return { cls: 'needs', text: `额度快用完 · 已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` };
+  if (low && r.mode !== 'self') return { cls: 'needs', text: `额度快用完 · 已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` };
   if (r.main) {
     // 开着两个及以上对话：写几个对话在工作（有等批准的先说），悬停列出每个对话的标题和状态
     if (multiSession(p)) {
@@ -928,7 +928,7 @@ function memberStatus(r, p) {
     if (p.state === 'off') return { cls: '', text: '未运行' };
   }
   const t = T.project === p.name && T.tasks.find((x) => x.who === r.id && x.status === 'doing');
-  if (t && r.engine === 'claude') return { cls: p.state === 'working' ? 'busy' : '', text: `在做：${t.title}` };
+  if (t && r.mode === 'self') return { cls: p.state === 'working' ? 'busy' : '', text: `在做：${t.title}` };
   return { cls: '', text: '空闲' };
 }
 // 成员按分组列出（职位上的 group，分组的先后按组里第一个成员的位置）；没建过分组就是一整列。
