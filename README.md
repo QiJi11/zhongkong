@@ -122,6 +122,7 @@
 - `gemini.planModel`：出独立方案时用的模型（默认 `gemini-4-neon-xhigh`，想得更深）
   可用的名字在终端运行 `agy models` 查看，名字后缀就是思考档位（low / medium / high / xhigh）。
 - `gemini.writeSettings`：Gemini 写代码时的权限（默认能读副本以外的文件、命令一律拒绝）。不要放开命令：放开后它跑的命令能写到副本以外。
+- `gemini.readSettings`：Gemini 做只读的活（审查、调研、方案、开会发言……）时的权限，默认和上面一样。不要删掉「命令一律拒绝」：不带的话它想跑一次命令（比如看 git diff），这一单就整个停掉。
 - `notify.claudeDone`：Claude 每做完一轮都弹通知（默认关）
 - 任务冻结提醒在 `watchdog` 里设置。手头的活做完后等 `freezeIdleMin` 分钟提醒（默认 10），冻结后连续 `freezeQuietMin` 分钟没改任务图也提醒（默认 30）。之后还冻着，每 `freezeRepeatMin` 分钟再提醒（默认 120）。
 - `port`：网页端口（默认 7788）

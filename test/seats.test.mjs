@@ -7,6 +7,8 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { geminiAbort, splitGeminiExtra, GEMINI_GUARDED, GEMINI_SWITCHES } from '../lib/zk.mjs';
+import { commandFor } from '../lib/meeting.mjs';
+import * as CORE from '../lib/core.mjs';
 import { fixture, until, api } from './fixture.mjs';
 
 // agy 在无人值守时碰到要人点头的权限，整单停下，输出只剩这一行（退出码 0）
@@ -170,7 +172,7 @@ test('Gemini 只读的单都带 --mode plan：直接派的、顶别家只读位�
   for (const call of calls('agy')) {
     assert.equal(argOf(call, '--mode'), 'plan');
     assert.equal(argOf(call, '--add-dir'), C.ROOT);
-    assert.ok(!call.args.includes('--settings'));
+    assert.deepEqual(JSON.parse(argOf(call, '--settings')), C.loadConfig().gemini.readSettings, '只读的单带上 readSettings，命令被拒后接着做，不整单停掉');
   }
   const [first, second] = calls('agy');
   assert.ok(promptOf(first).includes('不用写计划文件，也不要问「要不要执行」'));
@@ -298,9 +300,11 @@ test('config 里 gemini.extraArgs 放宽工作区或权限的参数不带上（�
   assert.deepEqual([count(w, '--mode'), argOf(w, '--mode'), count(w, '--settings'), count(w, '--add-dir')], [1, 'accept-edits', 1, 0]);
   assert.deepEqual(JSON.parse(argOf(w, '--settings')), C.loadConfig().gemini.writeSettings);
   // 只读：只有自己的 plan 和 --add-dir C.ROOT
-  assert.deepEqual([count(a, '--mode'), argOf(a, '--mode'), count(a, '--add-dir'), argOf(a, '--add-dir'), count(a, '--settings')], [1, 'plan', 1, C.ROOT, 0]);
+  assert.deepEqual([count(a, '--mode'), argOf(a, '--mode'), count(a, '--add-dir'), argOf(a, '--add-dir'), count(a, '--settings')], [1, 'plan', 1, C.ROOT, 1]);
+  assert.deepEqual(JSON.parse(argOf(a, '--settings')), C.loadConfig().gemini.readSettings);
   // 出报表的：plan，没有 --add-dir
-  assert.deepEqual([count(fc, '--mode'), argOf(fc, '--mode'), count(fc, '--add-dir'), count(fc, '--settings')], [1, 'plan', 0, 0]);
+  assert.deepEqual([count(fc, '--mode'), argOf(fc, '--mode'), count(fc, '--add-dir'), count(fc, '--settings')], [1, 'plan', 0, 1]);
+  assert.deepEqual(JSON.parse(argOf(fc, '--settings')), C.loadConfig().gemini.readSettings);
   for (const call of [w, a, fc]) {
     for (const bad of ['/x', 'auto', '--yolo']) assert.ok(!call.args.includes(bad), `${bad} 被带上了`);
     assert.equal(argOf(call, '--print-timeout'), '30m');
@@ -336,7 +340,8 @@ test('extraArgs 的单横线长选项也去掉（agy 是 Go 风格解析）：�
   const named = (call, name) => call.args.filter((x) => /^--?[^-=]/.test(x) && x.replace(/^--?/, '').split('=')[0] === name);
   assert.deepEqual([named(w, 'mode'), argOf(w, '--mode'), named(w, 'settings'), named(w, 'add-dir'), named(w, 'y')], [['--mode'], 'accept-edits', ['--settings'], [], []]);
   assert.deepEqual(JSON.parse(argOf(w, '--settings')), C.loadConfig().gemini.writeSettings);
-  assert.deepEqual([named(a, 'mode'), argOf(a, '--mode'), named(a, 'add-dir'), argOf(a, '--add-dir'), named(a, 'settings')], [['--mode'], 'plan', ['--add-dir'], C.ROOT, []]);
+  assert.deepEqual([named(a, 'mode'), argOf(a, '--mode'), named(a, 'add-dir'), argOf(a, '--add-dir'), named(a, 'settings')], [['--mode'], 'plan', ['--add-dir'], C.ROOT, ['--settings']]);
+  assert.deepEqual(JSON.parse(argOf(a, '--settings')), C.loadConfig().gemini.readSettings, '只读单只有中控自己加的 readSettings，配置里的 -settings 没带上');
   for (const call of [w, a]) {
     assert.ok(!call.args.includes('/x') && !call.args.includes('{}'));
     assert.equal(argOf(call, '-print-timeout'), '30m');
@@ -520,4 +525,13 @@ test('两个窗口：A 先打开职位弹窗，B 改了模型存好，A 只改�
   const st = (await request('/api/state')).body;
   assert.equal(st.rolesVersion, C.rolesVersion());
   assert.deepEqual(st.roles.map(clean).map((r) => r.desc), C.readJSON(C.ROLES_FILE).map((r) => r.desc));
+});
+
+test('开会时 Gemini 的席位也带 readSettings：plan 模式下想跑一次命令不会让这次发言整个停掉', () => {
+  const cfg = CORE.loadConfig();
+  const { args } = commandFor({ engine: 'gemini', model: 'gemini-4-neon-high' }, { text: '发言', images: [] }, cfg);
+  const at = (f) => args[args.indexOf(f) + 1];
+  assert.equal(at('--mode'), 'plan');
+  assert.deepEqual(JSON.parse(at('--settings')), cfg.gemini.readSettings);
+  assert.deepEqual(cfg.gemini.readSettings.permissions.deny, ['command(*)']);
 });
