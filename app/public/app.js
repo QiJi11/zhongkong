@@ -897,12 +897,17 @@ function renderEngines() {
 // ---------- 右侧：成员（每个职位这会儿在做什么） ----------
 function memberStatus(r, p) {
   if (!p) return { cls: '', text: '空闲' };
-  const jobs = S.jobs.filter((j) => j.project === p.name && j.status === 'running' && roleForJob(j)?.id === r.id);
+  const running = S.jobs.filter((j) => j.project === p.name && j.status === 'running');
+  const jobs = running.filter((j) => jobWorker(j)?.id === r.id);
   if (jobs.length) {
     const j = jobs[0];
-    const cover = j.coveringFor ? `${standInTag(j.kind)} · ` : '';
-    return { cls: 'busy', text: `${cover}${jobs.length > 1 ? jobs.length + ' 项外派任务 · ' : ''}${firstLine(j.title || j.task, 40)} · ${dur(j.started)}`, job: j };
+    // 同时接替几个不同的位子：写「接替 2 个位子」，不只写第一个
+    const seats = new Set(jobs.filter(isCover).map(coverText));
+    const text = [jobs.length > 1 ? `${jobs.length} 项外派任务` : '', seats.size > 1 ? `接替 ${seats.size} 个位子` : coverText(j), firstLine(j.title || j.task, 40), dur(j.started)].filter(Boolean).join(' · ');
+    return { cls: 'busy', text, job: j };
   }
+  const handed = running.find((j) => isCover(j) && seatRole(j)?.id === r.id);
+  if (handed) return { cls: 'handed', text: `活外派给${jobWorkerName(handed)} · ${firstLine(handed.title || handed.task, 40)}`, job: handed };
   // 这一家额度用完、在冷却：派给这个职位的活会自动换小时工接替
   const cool = S.cooldowns?.[r.engine];
   if (cool && !r.main) return { cls: 'needs', text: `额度用完 · 约 ${Math.max(1, Math.ceil((cool.until - Date.now()) / 60000))} 分钟后恢复，派来的活由${tempName()}接替` };
@@ -1140,14 +1145,14 @@ function renderJobs() {
   fill(
     $('jobList'),
     list.map((j) => {
-      const r = roleForJob(j);
       const st = jobStatus(j);
+      const meta = [jobWorkerName(j), coverText(j), scope === 'all' && j.project, j.status === 'running' ? dur(j.started) : ago(j.ended || j.started)].filter(Boolean).join(' · ');
       return h(
         'li',
         { class: 'job-row', onclick: () => openJob(j.id), title: '点击查看详情' },
-        avatar(r),
+        avatar(jobWorker(j)),
         h('div', { class: 'jt', text: firstLine(j.title || j.task, 60) }),
-        h('div', { class: 'jm', text: `${r?.name || j.kind}${scope === 'all' && j.project ? ' · ' + j.project : ''} · ${j.status === 'running' ? dur(j.started) : ago(j.ended || j.started)}` }),
+        h('div', { class: 'jm', text: meta, title: meta }),
         h('span', { class: `js ${st.cls}`, text: st.text }),
       );
     }),
@@ -1247,7 +1252,7 @@ function memberEl(roleId) {
 }
 function plane(j, back) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const target = roleForJob(j);
+  const target = jobWorker(j);
   const main = mainRole();
   if (!target || !main || target.id === main.id) return;
   const a = memberEl(main.id);
@@ -1393,7 +1398,9 @@ async function renderJobDetail() {
   }
   if (openJobId !== id) return;
   const j = data.job;
-  const r = roleForJob(j);
+  const r = jobWorker(j);
+  const name = jobWorkerName(j);
+  const hand = handText(j);
   const st = jobStatus(j);
   const running = j.status === 'running';
   const logBox = h('div', { class: 'box log' });
@@ -1408,7 +1415,7 @@ async function renderJobDetail() {
         type: 'button',
         text: '停止',
         onclick: async () => {
-          if (!(await confirmDlg('停止这项外派任务？', `${r?.name || '它'}手上的工作会马上中断，已经完成的内容会保留。`, '停止', true))) return;
+          if (!(await confirmDlg('停止这项外派任务？', `${name || '它'}手上的工作会马上中断，已经完成的内容会保留。`, '停止', true))) return;
           await api(`/api/jobs/${enc(id)}/stop`, { method: 'POST' });
           renderJobDetail();
         },
@@ -1430,7 +1437,7 @@ async function renderJobDetail() {
   if (meetingHold) resumeBox = h('div', { class: 'warn', text: '这项外派任务因紧急会议暂停，散会后会自动接着做。' });
   else if (!running && j.sessionId && !j.outcome && busy) resumeBox = h('div', {}, h('div', { class: 'block-title', text: '继续补充要求' }), busyNote(busy));
   else if (!running && j.sessionId && !j.outcome) {
-    const ta = h('textarea', { placeholder: `告诉${r?.name || '它'}还需要补充或修改什么` });
+    const ta = h('textarea', { placeholder: `告诉${name || '它'}还需要补充或修改什么` });
     const note = h('div', {});
     resumeBox = h(
       'div',
@@ -1476,7 +1483,8 @@ async function renderJobDetail() {
       h(
         'div',
         { style: { flex: '1', minWidth: '0' } },
-        h('h3', {}, r ? [r.name, nowrap('的外派任务')] : '外派任务'),
+        h('h3', {}, name ? [name, nowrap('的外派任务')] : '外派任务'),
+        hand ? h('small', { text: hand, title: hand }) : null,
         h('small', { text: `${prettyModel(j.model)}${j.effort ? ' · 思考强度' + effortText(j.effort) : ''} · ${running ? '已耗时 ' + dur(j.started) : '用时 ' + dur(j.started, j.ended)}` }),
         h('button', { class: 'link sh-hist', type: 'button', text: '在历史里看', title: '打开历史页，查看这项外派任务的运行信息、每一步和用量', onclick: () => (closeJob(), views.history?.open({ call: { kind: 'job', id } })) }),
       ),
@@ -1488,8 +1496,16 @@ async function renderJobDetail() {
       { class: 'sb' },
       j.needsHuman ? h('div', { class: 'warn', text: j.statusNote || '需要人工干预' }) : null,
       retryNote,
-      // 下面已经写了「因紧急会议暂停，散会后会自动接着做」的，不再重复后台记的那句
-      ...(j.warnings || []).filter((w) => !(meetingHold && w === '因紧急会议暂停')).map((w) => h('div', { class: 'warn', text: w })),
+      // 顶班、冷却时的旧提示也记了换人的经过。头部已经说明了人选，这里只补恢复时间。
+      ...(j.warnings || []).filter((w) => !(meetingHold && w === '因紧急会议暂停')).map((w) => {
+        if (isCover(j)) {
+          const cover = w.match(/^「.+」这段时间由 .+ 顶班（约 (.+?) 还给 .+?），/);
+          if (cover) return h('div', { class: 'warn', text: `约 ${cover[1]} 换回${seatName(j, j.coveringFor)}。` });
+          const cool = w.match(/^(.+?（约 \d+ 分钟后恢复）)，.+ 接替来做。$/);
+          if (cool) return h('div', { class: 'warn', text: cool[1] });
+        }
+        return h('div', { class: 'warn', text: w });
+      }),
       acts.length ? h('div', { class: 'row-acts' }, ...acts) : null,
       h('div', {}, h('div', { class: 'block-title', text: '任务内容' }), h('div', { class: 'box', text: j.task })),
       !running ? h('div', {}, h('div', { class: 'block-title', text: '返回结果' }), h('div', { class: 'box result', text: data.result || '暂无输出' })) : null,
@@ -1521,7 +1537,7 @@ async function renderJobDetail() {
   if (running) detailTimer = setTimeout(renderJobDetail, 1500);
 }
 async function showDiff(j) {
-  $('diffTitle').textContent = `${roleForJob(j)?.name || j.kind} 的改动`;
+  $('diffTitle').textContent = `${jobWorkerName(j)} 的改动`;
   const body = $('diffBody');
   body.textContent = '读取中…';
   $('diffDlg').showModal();

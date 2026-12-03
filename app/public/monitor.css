@@ -104,6 +104,7 @@
 
 .now-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 0.95fr); gap: 12px; align-items: start; }
 .col-h { font-size: 12px; color: var(--ink3); margin: 0 2px 8px; display: flex; justify-content: space-between; align-items: center; }
+.dispatch-heading { margin: 0 2px 6px; font-size: 12px; color: var(--ink2); }
 .box2 { display: block; width: 100%; text-align: left; border: 0; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--line2); padding: 12px 13px; margin-bottom: 10px; color: var(--ink); }
 button.box2 { cursor: pointer; }
 button.box2:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
@@ -129,6 +130,7 @@ button.box2:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, 
 .box2 .ttl .id { font-family: var(--mono); color: var(--ink3); margin-right: 5px; }
 .box2 .act { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 12.5px; color: var(--st-doing); }
 .box2 .meta { font-size: 12px; color: var(--ink2); margin-top: 6px; }
+.box2 .hand { margin-top: 4px; font-size: 12px; color: var(--ink2); }
 .box2 .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 /* 主控开着几个对话：每个对话一行 */
 .sess-list { list-style: none; margin: 10px 0 0; padding: 0; }
@@ -143,6 +145,7 @@ button.box2:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, 
 .recent { list-style: none; margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); }
 .recent li { display: flex; gap: 8px; font-size: 12px; color: var(--ink2); padding: 2px 0; }
 .recent .when { font-family: var(--mono); font-size: 11px; color: var(--ink3); flex: none; width: 36px; }
+.main-recent .entry { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .next { list-style: none; margin: 0; padding: 0; }
 .next li { display: flex; gap: 8px; align-items: center; font-size: 12.5px; padding: 6px 2px; border-bottom: 1px solid var(--line); color: var(--ink2); cursor: pointer; }
 .next li:hover { color: var(--ink); }

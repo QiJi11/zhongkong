@@ -18,7 +18,7 @@ const BANNED = [
   [/没归属项目|没归到项目/, '写「未归属项目」'],
   [/(?<!Claude )桌面软件/, '写「Claude 桌面软件」'],
   [/Claude Code/, '界面上统一写「Claude」'],
-  [/(Claude|Codex|Gemini) ?(接替|顶班|顶上|替 )|交给 ?(Claude|Codex|Gemini)/, '接手、顶班的人写「小时工」（用 standIn / standInTag），原来的位子写职位名'],
+  [/(Claude|Codex|Gemini) ?(接替|顶班|顶上|替 )|交给 ?(Claude|Codex|Gemini)/, '接手、顶班的人写「小时工」（用 standIn），原来的位子写职位名'],
   // 主控开着几个对话时：写人用职位名（mainRole().name），不把工具名当人称呼
   [/(Claude|Codex|Gemini) ?(开着|的对话|个对话|在工作|在做|等你批准|空闲)/, '写人用职位名（mainRole().name），对话写对话标题'],
 ];
@@ -43,6 +43,8 @@ test('页面上没有用户定过要换掉的旧说法', () => {
     const hits = [];
     lines.forEach((line, i) => {
       for (const [re, fix] of BANNED) if (re.test(line)) hits.push(`  ${file}:${i + 1}「${line.match(re)[0]}」→ ${fix}`);
+      if (['now.js', 'flow.js', 'time.js', 'app.js'].includes(file) && /\bstandInTag\s*\(/.test(line))
+        hits.push(`  ${file}:${i + 1} → 干活的人写小时工，接替说明写原职位`);
     });
     const allowed = DEBT[file] || 0;
     if (hits.length > allowed) problems.push(`${file} 有 ${hits.length} 处旧说法（欠账 ${allowed} 处）：\n${hits.join('\n')}`);

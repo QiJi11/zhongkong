@@ -1,5 +1,50 @@
 'use strict';
 // 「现在」：先回答现在怎么样了——主控在干嘛、派出去的活到哪了、什么在等你；全部任务压成一条进度线。
+const importantEvents = new Set(['dispatch', 'return', 'adopt', 'discard', 'permission', 'ask', 'watchdog', 'failover']);
+function importantEvent(e) {
+  if (e.event === 'notification') return e.waitKind === 'permission';
+  if (e.event === 'task') return ['freeze', 'unfreeze'].includes(e.action) || (e.status && (!e.fields || e.fields.includes('status')));
+  return importantEvents.has(e.event);
+}
+
+const recentJob = (j) => Date.now() - new Date(j.ended || j.started).getTime() < 6 * 3600e3;
+function dispatchCards(jobs) {
+  // 每条引用的两端并入同一组。先连完再收卡片，这样六小时以外的记录也能把前后两段连上。
+  const parents = new Map();
+  function rootId(id) {
+    while (parents.has(id)) id = parents.get(id);
+    return id;
+  }
+  for (const j of jobs) {
+    const root = rootId(j.id);
+    for (const link of [j.parent, j.substituteFor, j.substitutedBy, j.retriedBy]) {
+      if (!link) continue;
+      const other = rootId(link);
+      if (other !== root) parents.set(other, root);
+    }
+  }
+  const chains = new Map();
+  for (const j of jobs) {
+    const root = rootId(j.id);
+    if (!chains.has(root)) chains.set(root, []);
+    chains.get(root).push(j);
+  }
+  const running = [];
+  const recent = [];
+  for (const chain of chains.values()) {
+    const active = chain.filter((j) => j.status === 'running');
+    if (active.length) {
+      for (const j of active) running.push({ j, count: chain.length });
+    } else {
+      // 状态接口按开始时间从新到旧返回，组内保留了这个顺序。
+      const j = chain[0];
+      if (recentJob(j)) recent.push({ j, count: chain.length });
+    }
+  }
+  recent.sort((a, b) => new Date(b.j.ended || b.j.started) - new Date(a.j.ended || a.j.started));
+  return { running, recent: recent.slice(0, 4) };
+}
+
 (() => {
   const root = $('nowBody');
   let visible = false;
@@ -31,16 +76,13 @@
       if (act) parts.push(`，正在${firstLine(act, 30)}`);
     } else if (p.state === 'idle') parts.push('主控当前空闲');
     else parts.push('主控当前未运行');
-    if (running.length) {
-      parts.push('；');
-      running.slice(0, 2).forEach((j, i) => {
-        if (i) parts.push('，');
-        parts.push(`${roleForJob(j)?.name || ''}在`, h('span', { class: 'hi', text: jobKindText(j) }), j.taskId ? `（${j.taskId}）` : '');
-      });
-      if (running.length > 2) parts.push(`，还有 ${running.length - 2} 项外派任务在进行`);
-    }
     parts.push('。');
     const out = [h('div', { class: 'say' }, ...parts)];
+    if (running.length) {
+      const lines = running.slice(0, 2).map((j) => `${jobWorkerName(j)}${coverText(j)}在${jobKindBase(j)}${j.taskId ? `（${j.taskId}）` : ''}`);
+      if (running.length > 2) lines.push(`还有 ${running.length - 2} 项外派任务在进行`);
+      out.push(h('div', { class: 'say-sub', text: `外派：${lines.join('；')}。` }));
+    }
     if (waitCount) out.push(h('div', { class: 'say-sub wt', text: `有 ${waitCount} 件事待你处理。` }));
     if (p.state === 'off') out.push(h('div', { class: 'say-sub', text: '下一步：在 Claude 桌面软件中打开本项目文件夹并开始对话，主控就会自动接入。' }));
     return out;
@@ -110,7 +152,7 @@
         const job = taskJobs(t).find((j) => j.status === 'running');
         // 开着几个对话时，主控名下的写是哪个对话在做
         const sess = taskSession(t);
-        const who = t.status === 'blocked' ? '' : job ? roleForJob(job)?.name || '' : isMainHat(t.who) ? (sess ? `「${sessionLabel(sess, 8)}」` : '主控') : whoLabel(t.who);
+        const who = t.status === 'blocked' ? '' : job ? jobWorkerName(job) : isMainHat(t.who) ? (sess ? `「${sessionLabel(sess, 8)}」` : '主控') : whoLabel(t.who);
         return { id: t.id, pos: pos(i), what: t.status === 'blocked' ? '已卡住' : `${who}在做`, bad: t.status === 'blocked' };
       });
     const groups = [];
@@ -175,8 +217,9 @@
     const asks = p.approvals || [];
     const stText = asks.length ? '待批准' : { working: '工作中', idle: '空闲', off: '未运行' }[p.state] || p.state;
     const mine = feedItems(
-      MON.events.filter((e) => ['dispatch', 'adopt', 'discard', 'ask'].includes(e.event) || (e.event === 'task' && e.by !== 'user' && e.by !== 'zk')),
-      5,
+      MON.events, 4,
+      (e) => ['dispatch', 'adopt', 'discard', 'ask'].includes(e.event) || (e.event === 'task' && e.by !== 'user' && e.by !== 'zk'),
+      (e) => eventLine(e, true),
     );
     return h(
       'div',
@@ -191,21 +234,27 @@
       mine.length
         ? h(
             'ul',
-            { class: 'recent' },
-            mine.map(({ e, line }) => h('li', {}, h('span', { class: 'when', text: hhmm(evTime(e)) }), h('span', { text: (line.to ? `→ ${whoName(line.to)}：` : '') + line.text }))),
+            { class: 'recent main-recent' },
+            mine.map(({ e, line }) => {
+              const text = (line.to ? `→ ${whoName(line.to)}：` : '') + line.text;
+              return h('li', { title: text }, h('span', { class: 'when', text: hhmm(evTime(e)) }), h('span', { class: 'entry', text }));
+            }),
           )
         : null,
     );
   }
 
-  function jobCard(j) {
-    const r = roleForJob(j);
+  const cardMeta = (j, count, ...extra) => [jobKindBase(j), coverText(j), ...extra, count > 1 ? `前后派了 ${count} 次` : ''].filter(Boolean).join(' · ');
+
+  function jobCard(j, count) {
     const t = j.taskId ? T.tasks.find((x) => x.id === j.taskId) : null;
+    const hand = handText(j);
     return h(
       'div',
       { class: 'box2 live' },
-      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: jobKindText(j) })), h('span', { class: 'tm', 'data-clock': j.started, text: dur(j.started) })),
+      h('div', { class: 'who' }, avatar(jobWorker(j)), h('div', {}, h('b', { text: jobWorkerName(j) }), h('small', { text: cardMeta(j, count) })), h('span', { class: 'tm', 'data-clock': j.started, text: dur(j.started) })),
       h('div', { class: 'ttl static' }, t ? h('span', { class: 'id', text: t.id }) : null, t ? t.title : firstLine(j.title || j.task, 80)),
+      hand ? h('div', { class: 'hand', title: hand, text: hand }) : null,
       tailBox(j.id, 3),
       h(
         'div',
@@ -227,8 +276,8 @@
     );
   }
 
-  function doneCard(j) {
-    const r = roleForJob(j);
+  function doneCard(j, count) {
+    const meta = cardMeta(j, count, j.taskId, `${ago(j.ended || j.started)}${j.status === 'done' ? '提交' : '结束'}`);
     const bits = [];
     if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 项必改` : '没有必改项');
     if (j.suggestions) bits.push(`${j.suggestions} 条建议`);
@@ -254,7 +303,7 @@
     return h(
       'button',
       { class: 'box2 mini', type: 'button', onclick: () => (j.taskId ? openProcess(j.taskId) : openJob(j.id)) },
-      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: `${jobKindText(j)}${j.taskId ? ' · ' + j.taskId : ''} · ${ago(j.ended || j.started)}${j.status === 'done' ? '提交' : '结束'}` })), h('span', { class: `pill2 ${st[0]}`, text: st[1] })),
+      h('div', { class: 'who' }, avatar(jobWorker(j)), h('div', {}, h('b', { text: jobWorkerName(j) }), h('small', { text: meta })), h('span', { class: `pill2 ${st[0]}`, text: st[1] })),
       bits.length || j.summary ? h('div', { class: 'meta', text: bits.length ? bits.join('，') : firstLine(j.summary, 90) }) : null,
     );
   }
@@ -313,11 +362,15 @@
       'ul',
       { class: 'recent' },
       rows.map((e) => {
-        const r = roleById(e.role?.id) || e.role;
-        const how = e.coveringFor ? `（${standInTag(e.engine)}）` : '';
+        if (e.kind === 'handoff') {
+          const who = roleRef(e.role)?.name || e.role?.name || engineText(e.engine);
+          return h('li', { title: e.handoff }, h('span', { class: 'when', text: hhmm(e.t) }), h('span', { text: `${who}写了交接：${firstLine(e.handoff, 60)}` }));
+        }
+        const j = { ...e, kind: e.engine };
+        const who = isCover(j) ? jobWorkerName(j) + coverText(j) : roleRef(e.role)?.name || e.role?.name || engineText(e.engine);
         const tail = [e.summary, e.open ? '还剩：' + e.open : ''].filter(Boolean).join('；');
         return h('li', { title: tail }, h('span', { class: 'when', text: hhmm(e.t) }),
-          h('span', { text: `${r?.name || engineText(e.engine)}${how}「${firstLine(e.task, 24)}」${e.status === 'done' ? '' : '没做完'}${tail ? '：' + firstLine(tail, 60) : ''}` }));
+          h('span', { text: `${who}「${firstLine(e.task, 24)}」${e.status === 'done' ? '完成' : '没做完'}${tail ? '：' + firstLine(tail, 60) : ''}` }));
       }),
     );
   }
@@ -341,15 +394,14 @@
     const p = currentProject();
     if (!p) return root.replaceChildren();
     const jobs = S.jobs.filter((j) => j.project === p.name);
-    const running = jobs.filter((j) => j.status === 'running');
-    const helpers = T.tasks.filter((t) => t.status === 'doing' && isHelperWho(t.who));
-    const recent = jobs.filter((j) => j.status !== 'running' && Date.now() - new Date(j.ended || j.started).getTime() < 6 * 3600 * 1000).slice(0, 4);
+    const { running, recent } = dispatchCards(jobs);
+    const helpers = T.tasks.filter((t) => t.status === 'doing' && isHelperWho(t.who) && !taskJobs(t).some((j) => j.status === 'running'));
     const waits = waitCol(p);
     const done = T.tasks.filter((t) => t.status === 'done').length;
     const next = nextList();
     fill(
       root,
-      h('div', { class: 'now-banner' }, h('div', { class: 'now-say' }, sentence(p, running, waits.length)), T.tasks.length ? h('div', { class: 'frac' }, h('b', { text: `${done} / ${T.tasks.length}` }), h('small', { text: '任务已完成' })) : null),
+      h('div', { class: 'now-banner' }, h('div', { class: 'now-say' }, sentence(p, running.map(({ j }) => j), waits.length)), T.tasks.length ? h('div', { class: 'frac' }, h('b', { text: `${done} / ${T.tasks.length}` }), h('small', { text: '任务已完成' })) : null),
       route(T.tasks),
       h(
         'div',
@@ -366,9 +418,11 @@
           'section',
           {},
           h('div', { class: 'col-h' }, h('span', { text: '外派任务' }), h('span', { text: running.length + helpers.length ? `${running.length + helpers.length} 项进行中` : '' })),
-          ...running.map(jobCard),
+          running.length || helpers.length ? h('h3', { class: 'dispatch-heading', text: '进行中' }) : null,
+          ...running.map(({ j, count }) => jobCard(j, count)),
           ...helpers.map(helperCard),
-          ...recent.map(doneCard),
+          recent.length ? h('h3', { class: 'dispatch-heading', text: '最近 6 小时' }) : null,
+          ...recent.map(({ j, count }) => doneCard(j, count)),
           running.length || helpers.length || recent.length ? null : h('div', { class: 'hud-empty', text: '暂无外派任务。' }),
         ),
         h(
@@ -384,7 +438,7 @@
         'section',
         { class: 'now-feed' },
         h('div', { class: 'col-h' }, h('span', { text: '动态' }), h('button', { class: 'link', type: 'button', text: '全部动态', onclick: openFeedPanel })),
-        feedList(feedItems(MON.events, 10)),
+        feedList(feedItems(MON.events, 10, importantEvent)),
       ),
     );
   }
@@ -394,7 +448,8 @@
     if (!visible) return;
     await loadFeed();
     const p = currentProject();
-    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix]), S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.avatarUrl, r.faceUrl, r.crop?.face])]);
+    const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, recentJob(j)]);
+    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face])]);
     if (s !== sig || force) {
       sig = s;
       render();
