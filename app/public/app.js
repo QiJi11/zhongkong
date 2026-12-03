@@ -137,12 +137,69 @@ function whoLabel(who) {
   if (who === 'user') return '你';
   return roleForWho(who)?.name || who;
 }
+function pickAvatarSource(el, url, crop) {
+  if (!url || !el?.classList?.contains('av')) return { url, crop };
+  const entry = (S.avatarLibrary || []).find((x) => x.faceUrl === url);
+  const fb = entry?.faceFallback;
+  if (!fb?.url || !entry.facePixels) return { url, crop };
+  const dpr = Math.max(1, (typeof window !== 'undefined' && Number(window.devicePixelRatio)) || 1);
+  const rectW = el.getBoundingClientRect?.().width || 0;
+  const displayPx = rectW > 0 ? rectW : 52;
+  if (entry.facePixels < Math.ceil(displayPx * dpr) && fb.pixels > entry.facePixels) {
+    return { url: fb.url, crop: fb.crop };
+  }
+  return { url, crop };
+}
 function setBg(el, url, crop) {
-  if (!url) return;
-  const [size, x, y] = crop || ['cover', 50, 20];
-  el.style.backgroundImage = `url("${url}")`;
-  el.style.backgroundSize = size === 'cover' ? 'cover' : `${size}% auto`;
-  el.style.backgroundPosition = `${x}% ${y}%`;
+  if (!el) return;
+  el.style.backgroundImage = '';
+  el.style.backgroundSize = '';
+  el.style.backgroundPosition = '';
+  if (!url) {
+    el.classList?.remove('has-pic');
+    el.querySelector?.(':scope > .av-clip, :scope > .av-img')?.remove();
+    return;
+  }
+  const picked = pickAvatarSource(el, url, crop);
+  const [size, x, y] = picked.crop || ['cover', 50, 20];
+  const isCircle = !!el.classList?.contains('av');
+  let host = el;
+  if (isCircle) {
+    el.classList.add('has-pic');
+    host = el.querySelector(':scope > .av-clip');
+    if (!host) {
+      host = document.createElement('span');
+      host.className = 'av-clip';
+      host.setAttribute('aria-hidden', 'true');
+      el.prepend(host);
+    }
+  }
+  let img = host.querySelector(':scope > img.av-img');
+  if (!img) {
+    img = document.createElement('img');
+    img.alt = '';
+    img.draggable = false;
+    img.decoding = 'async';
+    host.append(img);
+  }
+  if (img.getAttribute('src') !== picked.url) img.src = picked.url;
+  if (size === 'cover') {
+    img.className = 'av-img cover';
+    img.style.width = '';
+    img.style.height = '';
+    img.style.left = '';
+    img.style.top = '';
+    img.style.transform = '';
+    img.style.objectPosition = `${x}% ${y}%`;
+  } else {
+    img.className = 'av-img';
+    img.style.objectPosition = '';
+    img.style.width = `${size}%`;
+    img.style.height = 'auto';
+    img.style.left = `${x}%`;
+    img.style.top = `${y}%`;
+    img.style.transform = `translate(${-x}%, ${-y}%)`;
+  }
 }
 // 圆形头像。who：职位对象 / 'user'
 function avatar(who, cls = '', title) {
@@ -248,6 +305,14 @@ const sessionLabel = (s, n) => (s.title ? (n ? firstLine(s.title, n) : s.title) 
 const sessionStateText = (s) => (s.approval ? '待批准' : s.state === 'working' ? '工作中' : '空闲');
 const sessionOf = (p, id) => projectSessions(p).find((s) => s.session === id) || null;
 
+function projectStageOf(p) {
+  if (p.stage?.id && p.stage?.label) return p.stage;
+  const waiting = (S.inbox || []).filter((i) => i && i.project === p.name && (!i.status || i.status === 'open')).length;
+  if (waiting > 0) return { id: 'waiting', label: `有 ${waiting} 件事等你`, count: waiting };
+  if (p.state === 'working' || p.runningJobs > 0) return { id: 'working', label: '工作中' };
+  return { id: 'off', label: '未运行' };
+}
+
 // ---------- 左侧栏 ----------
 function renderSide() {
   const list = $('projectList');
@@ -259,9 +324,10 @@ function renderSide() {
     fill(
       list,
       shown.map((p) => {
-        const sub = [p.missing ? '文件夹找不到了' : PROJECT_STATE[p.state] || p.state];
-        if (multiSession(p)) sub.push(`${projectSessions(p).length} 个对话`);
-        if (p.runningJobs) sub.push(`${p.runningJobs} 项外派任务进行中`);
+        const stage = projectStageOf(p);
+        const subText = p.missing ? '文件夹找不到了' : stage.label;
+        const subClass = p.missing ? 'sub' : `sub stage stage-${stage.id}`;
+        const dotClass = p.missing ? 'dot' : `dot stage-${stage.id}`;
         const more = h('button', { class: 'more', type: 'button', title: '更多', 'aria-label': `${p.name} 的更多操作` }, icon('more'));
         more.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -278,9 +344,9 @@ function renderSide() {
               projectMenu(p, more, e);
             },
           },
-          h('span', { class: `dot ${p.state}${p.approvals?.length ? ' needs' : ''}` }),
+          h('span', { class: dotClass }),
           h('span', { class: 'name', text: p.name }),
-          h('span', { class: 'sub' }, approvalTag(p), sub.join(' · ')),
+          h('span', { class: subClass, text: subText }),
           more,
         );
       }),
@@ -1598,7 +1664,7 @@ async function showDiff(j) {
 // ---------- 从通知点进来 ----------
 // 点 Mac 通知打开中控时，网址 # 后面写着要看哪里（lib/core.mjs 的 pageLink 生成）：
 // job=<号> 外派任务详情；inbox=<号> 待处理里的那一条（展开全文、闪一下）；project=<名>&view=now|flow|time；
-// report=<daily|weekly>/<号> 报表的那一期；meeting=<号> 会议室。跳完把 # 清掉，免得刷新又跳一次
+// report=<daily|7d|weekly>/<号> 报表的那一期；meeting=<号> 会议室。跳完把 # 清掉，免得刷新又跳一次
 let inboxFocus = null; // { id, at }：从通知点进来要看的那条待处理
 function inboxItemAttrs(it) {
   const attrs = { class: 'inbox-item', 'data-id': it.id };
@@ -1640,7 +1706,7 @@ async function followLink() {
     if (['now', 'flow', 'time'].includes(q.get('view'))) showView(q.get('view'));
   } else if (q.has('report')) {
     const [kind, id] = q.get('report').split('/');
-    if (['daily', 'weekly'].includes(kind) && id) views.report?.open(kind, id);
+    if (['daily', '7d', 'weekly'].includes(kind) && id) views.report?.open(kind, id);
   } else if (q.has('meeting')) views.meeting?.openRoom(q.get('meeting'));
 }
 window.addEventListener('hashchange', followLink);
