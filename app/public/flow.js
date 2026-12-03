@@ -90,12 +90,13 @@
   }
   const heightOf = (x) => NODE_H + (x.chips.length ? EXTRA : 0) + (x.live ? EXTRA : 0);
   function jobChip(j) {
-    const r = roleForJob(j);
+    const r = jobWorker(j);
+    const name = jobWorkerName(j);
     let cls = '';
     let text = jobKindText(j);
     if (j.status === 'running') {
       cls = 'running';
-      return h('span', { class: 'jobchip running', title: `${r?.name || ''}在${text}` }, avatar(r), h('span', { class: 'spin' }), h('span', { 'data-clock': j.started, text: dur(j.started) }));
+      return h('span', { class: 'jobchip running', title: `${name}在${text}` }, avatar(r), h('span', { class: 'spin' }), h('span', { 'data-clock': j.started, text: dur(j.started) }));
     }
     if (j.mustFix) {
       cls = 'bad';
@@ -105,7 +106,7 @@
       cls = 'bad';
       text += j.needsHuman ? ' · 需要人工干预' : j.status === 'lost' ? ' · 已中断' : ' · 已失败';
     }
-    return h('span', { class: `jobchip ${cls}`, title: `${r?.name || ''} · ${text}` }, avatar(r), text);
+    return h('span', { class: `jobchip ${cls}`, title: `${name} · ${text}` }, avatar(r), text);
   }
 
   // all：完整任务图（定列）；tasks：要画出来的（收起已完成时不含已完成的）

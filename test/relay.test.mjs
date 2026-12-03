@@ -131,7 +131,7 @@ test('写代码的额度用完：Claude 在同一个副本里接着写，任务�
   assert.deepEqual([j2.kind, j2.coveringFor, j2.status], ['claude', 'codex', 'done']);
   const p2 = claudeCalls()[1].args[claudeCalls()[1].args.indexOf('-p') + 1];
   assert.match(p2, /# 团队共享上下文（这个项目最近 2 件事/);
-  assert.match(p2, /后端大师（小时工接替）「做个功能：写两个文件」完成：rest\.txt：写完了（改了 2 个文件）；还剩：还差文档/);
+  assert.match(p2, /小时工接替后端大师「做个功能：写两个文件」完成：rest\.txt：写完了（改了 2 个文件）；还剩：还差文档/);
   // 接替写的也能采纳
   zk(['adopt', sub.id, '接替写完的功能']);
   for (const n of ['half.txt', 'rest.txt']) assert.ok(fs.existsSync(path.join(project, n)), n);
@@ -141,7 +141,7 @@ test('写代码的额度用完：Claude 在同一个副本里接着写，任务�
   assert.deepEqual(R.cooldowns(), {});
   // 新开的主控对话：开头带上共享上下文
   const start = JSON.parse(zk(['hook', 'start'], '{"session_id":"main"}'));
-  assert.match(start.hookSpecificOutput.additionalContext, /团队共享上下文[\s\S]*后端大师（小时工接替）/);
+  assert.match(start.hookSpecificOutput.additionalContext, /团队共享上下文[\s\S]*小时工接替后端大师/);
 });
 
 test('任务这期间被对话 B 用 --take 接走：对话 A 派的那一单额度用完，接替单照常挂上任务，任务还是 B 的', async (t) => {

@@ -111,7 +111,12 @@
     // 行：你、主控，再加这段时间里干过活的职位（按职位表顺序）
     const rows = [{ key: 'user', label: '你', sub: '拍板、回复', av: avatar('user') }, { key: 'main', label: '主控', sub: main?.name || '', av: avatar(main) }];
     const helpers = helperSpans(events, now).filter((s) => s.to >= from);
-    for (const r of S.roles) if (jobs.some((j) => roleForJob(j)?.id === r.id) || helpers.some((s) => roleForWho(s.who)?.id === r.id)) rows.push({ key: r.id, label: r.name, sub: ENGINE_NAME[r.engine], av: avatar(r) });
+    const roles = jobs.some(isCover) && !roleById('temp') ? [...S.roles, tempRole()] : S.roles;
+    for (const r of roles) {
+      const engines = new Set(jobs.filter((j) => jobWorker(j)?.id === r.id).map((j) => j.kind));
+      if (helpers.some((s) => roleForWho(s.who)?.id === r.id)) engines.add(r.engine);
+      if (engines.size) rows.push({ key: r.id, label: r.name, sub: [...engines].map(engineText).join('、'), av: avatar(r) });
+    }
     const rowIdx = new Map(rows.map((r, i) => [r.key, i]));
     const track = h('div', { class: 'tl-track' });
     const wrap = h('div', { class: 'tl' });
@@ -123,7 +128,7 @@
     for (const s of askSpans(events, now)) bars.push({ row: 'user', from: s.from, to: s.to, cls: 'waitbar' + (s.open ? ' open' : ''), label: `${s.open ? '待处理：' : ''}${firstLine(s.title || '', 30)}`, tint: 'var(--st-review)' });
     for (const e of events) if (e.event === 'prompt' && evTime(e) >= from) marks.push({ row: 'user', at: evTime(e), title: `${hhmm(evTime(e))} 你发了消息` });
     for (const j of jobs) {
-      const r = roleForJob(j);
+      const r = jobWorker(j);
       const end = j.status === 'running' ? now : new Date(j.ended || j.started).getTime();
       const bits = [];
       if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 项必改` : '没有必改项');
@@ -134,7 +139,7 @@
         to: end,
         cls: j.status === 'running' ? 'running' : j.needsHuman || j.status === 'failed' || j.status === 'lost' ? 'bad' : '',
         label: `${j.taskId ? j.taskId + ' ' : ''}${jobKindText(j)}${bits.length ? ' · ' + bits.join('，') : ''}`,
-        tint: ENGINE_COLOR[r?.engine] || 'var(--ink3)',
+        tint: ENGINE_COLOR[j.kind] || 'var(--ink3)',
         task: j.taskId,
         job: j,
       });
@@ -183,7 +188,7 @@
     const links = [];
     const mi = rowIdx.get('main');
     for (const j of jobs) {
-      const ri = rowIdx.get(roleForJob(j)?.id);
+      const ri = rowIdx.get(jobWorker(j)?.id);
       if (ri == null) continue;
       const hot = sel && j.taskId === sel;
       const top = (a, b) => Math.min(a, b) * ROW_H + ROW_H / 2;
@@ -231,9 +236,9 @@
     const jobs = taskJobs(t);
     const byRole = new Map();
     for (const j of jobs) {
-      const r = roleForJob(j);
+      const key = JSON.stringify([jobWorker(j)?.id, j.kind]);
       const ms = (j.status === 'running' ? Date.now() : new Date(j.ended || j.started).getTime()) - new Date(j.started).getTime();
-      byRole.set(r?.id, { r, ms: (byRole.get(r?.id)?.ms || 0) + ms });
+      byRole.set(key, { name: jobWorkerName(j), tint: ENGINE_COLOR[j.kind] || 'var(--ink3)', ms: (byRole.get(key)?.ms || 0) + ms });
     }
     const total = [...byRole.values()].reduce((a, b) => a + b.ms, 0);
     const first = jobs[0] ? new Date(jobs[0].started).getTime() : null;
@@ -249,8 +254,8 @@
           ? h(
               'div',
               {},
-              h('div', { class: 'split' }, [...byRole.values()].map((v) => h('i', { style: { flex: String(v.ms), background: ENGINE_COLOR[v.r?.engine] || 'var(--ink3)' }, title: v.r?.name || '' }))),
-              h('div', { class: 'legend2' }, [...byRole.values()].map((v) => h('span', {}, h('i', { style: { background: ENGINE_COLOR[v.r?.engine] || 'var(--ink3)' } }), `${v.r?.name || ''} ${dur(new Date(0).toISOString(), new Date(v.ms).toISOString())}`))),
+              h('div', { class: 'split' }, [...byRole.values()].map((v) => h('i', { style: { flex: String(v.ms), background: v.tint }, title: v.name }))),
+              h('div', { class: 'legend2' }, [...byRole.values()].map((v) => h('span', {}, h('i', { style: { background: v.tint } }), `${v.name} ${dur(new Date(0).toISOString(), new Date(v.ms).toISOString())}`))),
             )
           : null,
         h('div', { class: 'block-title', style: { marginTop: '10px' }, text: '进程' }),
