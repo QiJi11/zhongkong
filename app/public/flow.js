@@ -85,7 +85,8 @@
   // 卡片上的实时信息：派出去的活（最近 3 个）、主控正在做的那一步（live：liveActions 给的，每个对话在做的那张卡写它自己的）、
   // 开着两个及以上对话时被哪个对话认领了（sess）
   function extrasOf(t, live) {
-    const chips = t.status === 'done' ? [] : taskJobs(t).slice(-3);
+    const jobs = taskJobs(t);
+    const chips = t.status === 'done' ? [] : jobs.filter((j) => !j.netRetryAt || !j.retriedBy).slice(-3);
     return { chips, live: live.get(t.id) || '', sess: taskSession(t) };
   }
   const heightOf = (x) => NODE_H + (x.chips.length ? EXTRA : 0) + (x.live ? EXTRA : 0);
@@ -94,6 +95,9 @@
     const name = jobWorkerName(j);
     let cls = '';
     let text = jobKindText(j);
+    const prior = j.status === 'running' && j.parent && jobById(j.parent);
+    const note = networkNote(j) || (prior?.netRetryAt && prior.statusNote);
+    if (note) return h('span', { class: 'jobchip net-retry', title: `${name} · ${note}`, text: note });
     if (j.status === 'queued') {
       return h('span', { class: 'jobchip queued', title: `${name} · 排队中：额度暂停` }, avatar(r), '排队中：额度暂停');
     }
@@ -1121,7 +1125,7 @@
     }
     if (f.drag || f.link) return; // 拖着卡片、拉着线的时候不重画
     const p = currentProject();
-    const sig = JSON.stringify([T.tasks, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.status, j.outcome, j.mustFix]), mainAction(p), projectSessions(p).map((s) => [s.session, s.title, s.state, s.action?.text]), MON.events.length, MON.events[MON.events.length - 1]?.t, f.hideDone]);
+    const sig = JSON.stringify([T.tasks, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.status, j.outcome, j.mustFix, j.statusNote, j.retriedBy]), mainAction(p), projectSessions(p).map((s) => [s.session, s.title, s.state, s.action?.text]), MON.events.length, MON.events[MON.events.length - 1]?.t, f.hideDone]);
     if (sig === f.sig) return;
     f.sig = sig;
     render();

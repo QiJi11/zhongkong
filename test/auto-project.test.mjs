@@ -17,7 +17,7 @@ const COPY_FILES = [
   'lib/feed.mjs', 'lib/project-stage.mjs', 'lib/avatar-meta.mjs', 'lib/sidebar.mjs',
   'lib/meeting.mjs', 'lib/meeting-brief.mjs', 'lib/peers.mjs', 'lib/freeze.mjs',
   'lib/task-plan.mjs', 'lib/finance.mjs', 'lib/finance-data.mjs', 'lib/finance-text.mjs',
-  'lib/relay.mjs', 'lib/models.mjs', 'lib/usage.mjs', 'lib/pause.mjs',
+  'lib/net-retry.mjs', 'lib/relay.mjs', 'lib/models.mjs', 'lib/usage.mjs', 'lib/pause.mjs',
   'lib/decisions.mjs', 'lib/secretary.mjs',
   'rules/MEETING.md', 'rules/CLAUDE-BG.md', 'rules/CLAUDE-WRITE.md', 'rules/CODEX.md',
   'rules/GEMINI.md', 'rules/review-schema.json', 'templates/CLAUDE.md',

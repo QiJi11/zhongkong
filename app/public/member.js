@@ -89,6 +89,7 @@
     if (j.outcome === 'adopted') return ['done', '已采纳'];
     if (j.outcome === 'discarded') return ['', '已放弃'];
     if (j.needsHuman) return ['bad', '需要人工干预'];
+    if (networkNote(j)) return ['wait', j.statusNote];
     if (j.substitutedBy) return ['wait', `已换${tempName()}接着做`];
     if (['failed', 'lost', 'stopped'].includes(j.status)) return [j.status === 'stopped' ? '' : 'bad', JOB_ST[j.status]];
     return j.mode === 'write' ? ['wait', '等主控验收'] : ['done', '已提交'];

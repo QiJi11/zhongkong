@@ -162,6 +162,8 @@ button.box2:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, 
 .node .jobs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
 .node .jobchip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px 1px 2px; border-radius: 999px; font-size: 11px; color: var(--ink2); background: var(--sunk); white-space: nowrap; }
 .node .jobchip .av { width: 16px; height: 16px; }
+.node .jobchip.net-retry { padding: 1px 3px; white-space: normal; color: var(--st-review); }
+.job-row.network-retry .js { grid-row: 3; grid-column: 2 / -1; white-space: normal; }
 .node .jobchip.running { color: var(--st-doing); background: var(--accent-soft); }
 .node .jobchip.bad { color: var(--st-review); background: color-mix(in srgb, var(--st-review) 12%, transparent); }
 .node .jobchip.ok { color: var(--st-done); }

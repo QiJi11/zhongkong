@@ -85,3 +85,13 @@ test('现在页过滤日常对话，全部动态保留；接替任务的结束�
   assert.equal(n.title, '甲 · 替班（接替后端大师）写完了「核对结果」');
   assert.equal(n.sender, 'temp');
 });
+
+test('动态、任务进程和外派记录保留网络重试时间，接替时显示小时工身份', () => {
+  const note = '网络断了，第 2 次自动重试（约 09:03）';
+  const run = page([{ ...cover, status: 'failed', networkError: true, retrying: true, netRetryAt: 1, statusNote: note }]);
+  assert.equal(run('jobStatus(jobs[0]).text'), note);
+  assert.equal(run("eventLine({ event: 'return', job: 'b', netRetryNote: jobs[0].statusNote }).text"), note);
+  assert.equal(run("eventLine({ event: 'return', job: 'b', netRetryNote: jobs[0].statusNote }).who.id"), 'temp');
+  assert.ok(run("processSteps({ id: 't20' }).map(s => s.what)").some(s => s.includes('替班') && s.includes(note)));
+  assert.equal(run("dispatchCards(jobs).running[0].j.id"), 'b');
+});

@@ -98,6 +98,7 @@ function eventLine(e, mainRecent = false) {
     }
     case 'return': {
       const r = evWorker(e);
+      if (e.netRetryNote) return { who: r, text: e.netRetryNote + tid, cls: 'ask' };
       if (jobById(e.job)?.needsHuman) return { who: r, text: `需要人工干预${tid}`, cls: 'bad' };
       if (e.status === 'failed' && jobById(e.job)?.quota) {
         const j = jobById(e.job);
@@ -387,6 +388,10 @@ function processSteps(t) {
       continue;
     }
     const end = j.ended ? new Date(j.ended).getTime() : start;
+    if (networkNote(j)) {
+      steps.push({ t: end, cls: 'warn', what: `${name}：${j.statusNote}`, job: j });
+      continue;
+    }
     const bits = [];
     if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 项必改` : '没有必改项');
     if (j.suggestions) bits.push(`${j.suggestions} 条建议`);

@@ -126,11 +126,17 @@ test('08:00 出报，经真实职位入口派两次（模型拿不到原话、�
   // 提醒指向一项失败的外派任务：模型只拿到它的编号，页面按编号在本地报表里找回原文跳到历史
   const cfoTip = { ...cfo, tips: [{ fact: '一项外派任务失败。', action: '先看失败原因。', ref_id: 'cx-secret' }] };
   const copyTip = { ...copy, tips: [{ text: '有一项失败了，先看原因。', ref_id: 'cx-secret' }] };
+  // 两份财务官任务都要跨过第二次 08:00 检查，才能验证重启时从 cfo 推进到 copy。
+  const releaseCfo = path.join(f.home, 'release-cfo');
+  fs.writeFileSync(releaseCfo, '');
   const codex = fakeCommand(f, 'fake-codex', `const fs = require('node:fs'), args = process.argv.slice(2);
 const kind = JSON.parse(args.at(-1).split('\\n本期数据\\n')[1]).kind;
 fs.writeFileSync('cfo-args-' + kind + '.json', JSON.stringify(args));
 fs.writeFileSync(args[args.indexOf('-o')+1], ${JSON.stringify(JSON.stringify(cfoTip))});
-console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:4}}));`);
+console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:4}}));
+const release = ${JSON.stringify(releaseCfo)};
+const watcher = fs.watch(release, () => watcher.close());
+if (fs.readFileSync(release, 'utf8') === 'go') watcher.close();`);
   const gemini = fakeCommand(f, 'fake-gemini', `const fs = require('node:fs'), args = process.argv.slice(2);
 const kind = JSON.parse(args[1].split('\\n本期数据\\n')[1]).kind;
 fs.writeFileSync('copy-args-' + kind + '.json', JSON.stringify(args));
@@ -160,6 +166,8 @@ console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSO
   assert.equal(recent.status, 'cfo', '每天同时生成最近 7 天报告');
   assert.deepEqual(f.listReports('weekly'), [], '不再生成周报');
   tick(at(3, 8));
+  assert.deepEqual([read().status, read7d().status], ['cfo', 'cfo'], '财务官仍在运行，重复检查应停在原阶段');
+  fs.writeFileSync(releaseCfo, 'go');
   assert.ok(await until(() => C.getJob(daily.jobs.cfo)?.status === 'done' && C.getJob(recent.jobs.cfo)?.status === 'done'));
   tick = scheduler();
   tick(at(3, 8, 1));
