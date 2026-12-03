@@ -9,7 +9,7 @@ if (/Electron/.test(navigator.userAgent)) document.documentElement.classList.add
 let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {} };
 let T = { project: null, type: null, tasks: [] }; // 当前项目的任务图
 let current = localStorage.getItem('zk.project') || null;
-let page = 'project'; // project | roles | history | report | meeting
+let page = 'project'; // project | roles | history | decisions | report | meeting
 // 项目页的三个视图：当前进展（now）、任务图、时间轴（以前存的「对话」「终端」已经拆掉了，落回「当前进展」）
 let view = ['now', 'flow', 'time'].includes(localStorage.getItem('zk.view')) ? localStorage.getItem('zk.view') : 'now';
 let scope = 'project';
@@ -353,6 +353,7 @@ function renderSide() {
     );
   $('rolesBtn').classList.toggle('on', page === 'roles');
   $('historyBtn').classList.toggle('on', page === 'history');
+  $('decisionsBtn').classList.toggle('on', page === 'decisions');
   $('reportBtn').classList.toggle('on', page === 'report');
   // 紧急会议：有开着的会时亮一个小点，点了回会议室
   const meets = views.meeting?.openList() || [];
@@ -403,8 +404,9 @@ function renderInbox() {
   if (!S.inbox.length) return fill(panel, h('div', { class: 'hud-empty', style: { padding: '10px' }, text: '暂无待处理事项' }));
   fill(
     panel,
-    S.inbox.map((it) =>
-      h(
+    S.inbox.map((it) => {
+      const decisionId = it.choices?.find((c) => c.decisionId)?.decisionId || (String(it.key || '').startsWith('decision:') ? it.key.slice('decision:'.length) : null);
+      return h(
         'div',
         inboxItemAttrs(it),
         h('div', { class: 'meta' }, h('span', { text: it.project || '通用' }), h('span', { text: ago(it.created) })),
@@ -415,32 +417,55 @@ function renderInbox() {
           { class: 'acts' },
           (it.choices || []).map((c, i) =>
             h('button', {
-              class: 'btn small' + ((c.action === 'cover' && i === 0) || c.action === 'pause-resume' ? ' primary' : ''),
+              class: 'btn small' + ((c.action === 'cover' && i === 0) || c.action === 'pause-resume' ? ' primary' : c.action === 'decision-revert' ? ' danger' : ''),
               type: 'button',
               text: c.label,
               onclick: async () => {
+                if (c.action === 'decision-revert') {
+                  const ok = await confirmDlg('推翻这项决定？', `${it.title}\n确认后会撤回这项决定。`, '推翻', true);
+                  if (!ok) return;
+                }
                 try {
-                  await api(`/api/inbox/${enc(it.id)}/choose`, { method: 'POST', body: { index: i } });
-                  toast(c.action === 'cover' ? `已${c.label}顶班，额度恢复后自动换回来` : c.action === 'pause-resume' ? '已恢复派活' : '已处理');
+                  const res = await api(`/api/inbox/${enc(it.id)}/choose`, { method: 'POST', body: { index: i } });
+                  toast(
+                    c.action === 'cover'
+                      ? `已${c.label}顶班，额度恢复后自动换回来`
+                      : c.action === 'pause-resume'
+                        ? '已恢复派活'
+                        : c.action === 'decision-revert'
+                          ? res.message || '已推翻并撤回'
+                          : '已处理',
+                  );
                   refresh();
+                  views.decisions?.reload?.();
                 } catch (e) {
                   toast(e.message, true);
                 }
               },
             }),
           ),
-          it.project
+          decisionId
             ? h('button', {
                 class: 'btn small',
                 type: 'button',
-                text: '去看看',
+                text: '看记录',
                 onclick: () => {
-                  selectProject(it.project);
-                  if (it.jobId) openJob(it.jobId);
+                  views.decisions?.open(decisionId, { flash: true });
                   panel.hidden = true;
                 },
               })
-            : null,
+            : it.project
+              ? h('button', {
+                  class: 'btn small',
+                  type: 'button',
+                  text: '去看看',
+                  onclick: () => {
+                    selectProject(it.project);
+                    if (it.jobId) openJob(it.jobId);
+                    panel.hidden = true;
+                  },
+                })
+              : null,
           it.choices?.length ? null : h('button', {
             class: 'btn small',
             type: 'button',
@@ -456,8 +481,8 @@ function renderInbox() {
             },
           }),
         ),
-      ),
-    ),
+      );
+    }),
   );
 }
 $('inboxBtn').addEventListener('click', (e) => {
@@ -510,6 +535,7 @@ function showPage(p) {
   $('projectView').hidden = p !== 'project';
   $('rolesView').hidden = p !== 'roles';
   $('historyView').hidden = p !== 'history';
+  $('decisionsView').hidden = p !== 'decisions';
   $('reportView').hidden = p !== 'report';
   $('meetingView').hidden = p !== 'meeting';
   syncSide();
@@ -517,6 +543,7 @@ function showPage(p) {
   if (was === 'meeting' && p !== 'meeting') views.meeting?.leave();
   if (p === 'roles') views.roles?.render();
   else if (p === 'history') views.history?.enter();
+  else if (p === 'decisions') views.decisions?.enter();
   else if (p === 'report') views.report?.enter();
   else if (p === 'meeting') views.meeting?.enter();
   else showView(view);
@@ -1772,6 +1799,8 @@ async function followLink() {
   } else if (q.has('meeting')) {
     views.meeting?.openRoom(q.get('meeting'));
     if (shouldFlash) flashTarget($('meetingView'));
+  } else if (q.has('decision')) {
+    await views.decisions?.open(q.get('decision'), { flash: shouldFlash });
   }
 }
 window.addEventListener('hashchange', followLink);

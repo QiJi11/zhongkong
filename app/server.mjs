@@ -21,6 +21,7 @@ import { dispatchQueuedJobs } from '../lib/zk.mjs';
 import { projectStage } from '../lib/project-stage.mjs';
 import { avatarEntryMeta } from '../lib/avatar-meta.mjs';
 import { buildSidebar } from '../lib/sidebar.mjs';
+import { listDecisions, revertDecision } from '../lib/decisions.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -398,6 +399,30 @@ async function handleApi(req, res, url) {
     return send(res, 200, buildSidebar({ record: true }));
   }
 
+  if (parts[1] === 'decisions') {
+    if (method === 'GET' && parts.length === 2) {
+      const items = listDecisions({
+        q: url.searchParams.get('q') || '',
+        project: url.searchParams.get('project') || '',
+        level: url.searchParams.get('level') || '',
+        status: url.searchParams.get('status') || '',
+      });
+      return send(res, 200, { items, total: items.length });
+    }
+    if (method === 'POST' && parts.length === 4 && parts[3] === 'revert') {
+      try {
+        const r = revertDecision(parts[2]);
+        return send(res, 200, { ok: true, decision: r.decision, message: r.message });
+      } catch (e) {
+        return send(res, e.status || (e.code ? 500 : 400), {
+          error: e.message,
+          ...(e.conflicts ? { conflicts: e.conflicts } : {}),
+        });
+      }
+    }
+    return send(res, 404, { error: '没有这个决定记录接口' });
+  }
+
   if (parts[1] === 'roles' && parts[2] === 'arrange' && method === 'POST' && parts.length === 3) {
     return send(res, 200, C.arrangeRoles(body));
   }
@@ -567,23 +592,31 @@ async function handleApi(req, res, url) {
     }
   }
 
-  // 待处理里点了选项（比如额度快用完时「交给小时工」、7 天额度暂停时「继续」）：照选的做，再把这一条标成已处理
+  // 待处理里点了选项（比如额度快用完时「交给小时工」、7 天额度暂停时「继续」、大决定「推翻」「知道了」）：照选的做，再把这一条标成已处理
   if (parts[1] === 'inbox' && parts[2] && parts[3] === 'choose' && method === 'POST') {
     const item = C.listInbox().find((i) => i.id === parts[2]);
     if (!item) return send(res, 404, { error: '这一条已经处理过了' });
     const choice = item.choices?.[Number(body?.index)];
     if (!choice) return send(res, 400, { error: '没有这个选项' });
+    let decisionResult = null;
     try {
       if (choice.action === 'cover') chooseCover(choice);
       else if (choice.action === 'pause-resume') {
         resumePause(choice.engine, { resetAt: choice.resetAt, usage: engineUsage(), cfg: C.loadConfig() });
         dispatchQueuedJobs();
+      } else if (choice.action === 'decision-revert') {
+        decisionResult = revertDecision(choice.decisionId);
       }
     } catch (e) {
-      return send(res, 400, { error: e.message });
+      return send(res, e.status || 400, { error: e.message, ...(e.conflicts ? { conflicts: e.conflicts } : {}) });
     }
     C.resolveInbox(item.id);
-    return send(res, 200, { ok: true, covers: covers(), pauses: allPauseStates({ usage: engineUsage(), cfg: C.loadConfig() }) });
+    return send(res, 200, {
+      ok: true,
+      covers: covers(),
+      pauses: allPauseStates({ usage: engineUsage(), cfg: C.loadConfig() }),
+      ...(decisionResult ? { decision: decisionResult.decision, message: decisionResult.message } : {}),
+    });
   }
   // 解除某家工具的 7 天额度暂停，并立即派出排队中的外派任务
   if (parts[1] === 'pause' && parts[2] === 'resume' && !parts[3] && method === 'POST') {
