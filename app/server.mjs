@@ -15,7 +15,9 @@ import { financeDir, getReport, listReports, quotaSampler, reportScheduler } fro
 import { chooseCover, covers, cooldowns, readContext, releaseCover, startCover, watchQuota } from '../lib/relay.mjs';
 import { span } from '../lib/voices.mjs';
 import { modelCatalog, modelLabels } from '../lib/models.mjs';
-import { claudeUsage, codexUsage, engineUsage, lowQuota, refreshGeminiUsage } from '../lib/usage.mjs';
+import { claudeUsage, codexUsage, engineUsage, lowQuota, refreshClaudeUsage, refreshGeminiUsage } from '../lib/usage.mjs';
+import { allPauseStates, resumePause, watchPause } from '../lib/pause.mjs';
+import { dispatchQueuedJobs } from '../lib/zk.mjs';
 import { projectStage } from '../lib/project-stage.mjs';
 import { avatarEntryMeta } from '../lib/avatar-meta.mjs';
 import { buildSidebar } from '../lib/sidebar.mjs';
@@ -149,8 +151,9 @@ function snapshotState() {
     engines: C.ENGINES,
     cooldowns: cooldowns(),
     usage,
-    // 额度快用完的（过了 failover.warnAt）和正在顶班的职位：成员栏、职位页标出来
+    // 额度快用完的（过了 failover.warnAt）、达到阈值暂停派活的、正在顶班的职位：成员栏、额度面板、职位页标出来
     lowQuota: Object.fromEntries(Object.keys(C.ENGINES).map((e) => [e, lowQuota(e, { usage, cfg })]).filter(([, l]) => l)),
+    pauses: allPauseStates({ usage, cfg, now: nowMs }),
     covers: covers(),
     warnAt: cfg.failover?.warnAt ?? 85,
     modelLabels: modelLabels(),
@@ -552,19 +555,19 @@ async function handleApi(req, res, url) {
       // 同一个会话或工作树上已经有一单在跑（这一单自己、或者自动重来的那一单）：409，带上那一单的号
       const busy = () => {
         const cur = C.markLostJob(job.id);
-        return cur?.status === 'running' ? cur : C.busyJob(cur || job);
+        return cur?.status === 'running' || cur?.status === 'queued' ? cur : C.busyJob(cur || job);
       };
       let b = busy();
-      if (b) return send(res, 409, { error: `${b.id} 还在跑，等它结束`, job: b.id });
+      if (b) return send(res, 409, { error: `${b.id} ${b.status === 'queued' ? '还在排队中' : '还在跑'}，等它结束`, job: b.id });
       const r = runZk([job.kind, 'resume', job.id, text]);
-      if (!r.ok && (b = busy())) return send(res, 409, { error: `${b.id} 还在跑，等它结束`, job: b.id });
+      if (!r.ok && (b = busy())) return send(res, 409, { error: `${b.id} ${b.status === 'queued' ? '还在排队中' : '还在跑'}，等它结束`, job: b.id });
       // 被拒绝（比如开会期间被会议暂停的）：把原因当报错回给页面
       if (!r.ok) return send(res, 400, { error: r.out.split('\n').filter(Boolean).pop() || '没能接着做' });
       return send(res, 200, r);
     }
   }
 
-  // 待处理里点了选项（比如额度快用完时「交给小时工」）：照选的做，再把这一条标成已处理
+  // 待处理里点了选项（比如额度快用完时「交给小时工」、7 天额度暂停时「继续」）：照选的做，再把这一条标成已处理
   if (parts[1] === 'inbox' && parts[2] && parts[3] === 'choose' && method === 'POST') {
     const item = C.listInbox().find((i) => i.id === parts[2]);
     if (!item) return send(res, 404, { error: '这一条已经处理过了' });
@@ -572,11 +575,32 @@ async function handleApi(req, res, url) {
     if (!choice) return send(res, 400, { error: '没有这个选项' });
     try {
       if (choice.action === 'cover') chooseCover(choice);
+      else if (choice.action === 'pause-resume') {
+        resumePause(choice.engine, { resetAt: choice.resetAt, usage: engineUsage(), cfg: C.loadConfig() });
+        dispatchQueuedJobs();
+      }
     } catch (e) {
       return send(res, 400, { error: e.message });
     }
     C.resolveInbox(item.id);
-    return send(res, 200, { ok: true, covers: covers() });
+    return send(res, 200, { ok: true, covers: covers(), pauses: allPauseStates({ usage: engineUsage(), cfg: C.loadConfig() }) });
+  }
+  // 解除某家工具的 7 天额度暂停，并立即派出排队中的外派任务
+  if (parts[1] === 'pause' && parts[2] === 'resume' && !parts[3] && method === 'POST') {
+    try {
+      const engine = String(body?.engine || '').trim().toLowerCase();
+      const r = resumePause(engine, { usage: engineUsage(), cfg: C.loadConfig() });
+      const dispatched = dispatchQueuedJobs();
+      return send(res, 200, {
+        ok: true,
+        resumed: r.resumed,
+        reason: r.reason || null,
+        dispatched: dispatched.map((j) => j.id),
+        pauses: allPauseStates({ usage: engineUsage(), cfg: C.loadConfig() }),
+      });
+    } catch (e) {
+      return send(res, 400, { error: e.message });
+    }
   }
   // 顶班：{ role, engine } 让这一家临时坐这个职位；{ role, off: true } 提前还回去
   if (parts[1] === 'cover' && method === 'POST' && !parts[2]) {
@@ -660,6 +684,34 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       else if (ev.kind === 'end') C.macNotify(...C.noticeArgs('cover-end', { 职位 }));
     }
   }
+  // 额度暂停巡检：7 天额度到阈值进待处理发通知，5 小时重置或用户点继续后自动派出排队中的外派任务
+  function pauseTick() {
+    try {
+      const usage = engineUsage();
+      const curCfg = C.loadConfig();
+      watchPause({ usage, cfg: curCfg });
+      dispatchQueuedJobs({ usage, cfg: curCfg });
+    } catch (e) { console.error('额度暂停检查失败', e.message); }
+  }
+  // Claude 额度：活跃或暂停期间在后台读，refreshClaudeUsage 自己管 5 分钟缓存（5 分钟内直接返回缓存，过期再读）
+  function claudeTick(startup = false) {
+    try {
+      const curCfg = C.loadConfig();
+      const nowMs = Date.now();
+      let active = startup;
+      if (!active) {
+        const jobs = C.listJobs(200);
+        active = jobs.some((j) => j.kind === 'claude' && (j.status === 'running' || j.status === 'queued' || (j.ended && nowMs - Date.parse(j.ended) < 10 * 60000)));
+      }
+      if (!active) {
+        const recs = C.readSessionStates(10 * 60000);
+        active = !!recs?.some((r) => r.event !== 'end');
+      }
+      if (!active) active = allPauseStates({ usage: engineUsage(), cfg: curCfg, now: nowMs }).claude.paused;
+      if (!active) return;
+      refreshClaudeUsage({ cfg: curCfg }).then(() => pauseTick()).catch((e) => console.error('读 Claude 额度失败', e.message));
+    } catch (e) { console.error('读 Claude 额度失败', e.message); }
+  }
   // Gemini 的额度：agy usage 要跑几秒，放在后台读，写进 state/usage-gemini.json。
   // 启动时读一次；之后满 10 分钟读一次；有 Gemini 外派任务结束后的下一次定时里再读一次。同一时间只跑一个（refreshGeminiUsage 自己管）
   let geminiAt = 0;
@@ -673,16 +725,18 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
     } catch {}
     if (!force && !ended && Date.now() - geminiAt < 10 * 60000) return;
     geminiAt = Date.now();
-    refreshGeminiUsage({ cfg: C.loadConfig() }).catch((e) => console.error('读 Gemini 额度失败', e.message));
+    refreshGeminiUsage({ cfg: C.loadConfig() }).then(() => pauseTick()).catch((e) => console.error('读 Gemini 额度失败', e.message));
   }
   if (primary) setInterval(() => {
     financeTick();
+    claudeTick();
     geminiTick();
     try {
       history.runMainWatchdog();
       runFreezeReminders();
       followUp();
       quotaTick();
+      pauseTick();
     } catch (e) { console.error('看门狗检查失败', e.message); }
   }, 60000).unref();
   const shutdown = async () => {
@@ -695,7 +749,9 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   server.listen(PORT, HOST, () => {
     if (primary) {
       financeTick();
+      claudeTick(true);
       geminiTick(true);
+      pauseTick();
     } else console.log('这是测试用的后台：不跑出报表、读额度、各种提醒这些定时的活。');
     console.log(`中控已启动：http://127.0.0.1:${PORT}`);
     console.log('关掉这个窗口会停掉中控网页，但正在进行的 Claude 对话和外派任务不受影响。');

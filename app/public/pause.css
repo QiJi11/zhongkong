@@ -1,0 +1,43 @@
+/* 额度暂停提示（右侧额度面板）与排队状态 */
+.engine.paused .ring .av { opacity: 0.72; }
+.epause {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 4px;
+  padding: 4px 7px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  background: color-mix(in srgb, var(--st-review) 12%, transparent);
+  color: color-mix(in srgb, var(--st-review) 85%, var(--ink));
+}
+.epause-7d {
+  background: color-mix(in srgb, var(--q-hot) 12%, transparent);
+  color: color-mix(in srgb, var(--q-hot) 85%, var(--ink));
+}
+.epause-txt {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pause-resume-btn {
+  flex: none;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.4;
+  color: #fff;
+  background: var(--q-hot);
+  cursor: pointer;
+}
+.pause-resume-btn:hover { opacity: 0.9; }
+.pause-resume-btn:disabled { opacity: 0.55; cursor: default; }
+
+.js.queued { color: var(--st-review); }
+.node .jobchip.queued {
+  color: var(--st-review);
+  background: color-mix(in srgb, var(--st-review) 12%, transparent);
+}

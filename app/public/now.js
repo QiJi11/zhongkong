@@ -32,7 +32,7 @@ function dispatchCards(jobs) {
   const running = [];
   const recent = [];
   for (const chain of chains.values()) {
-    const active = chain.filter((j) => j.status === 'running');
+    const active = chain.filter((j) => j.status === 'running' || j.status === 'queued');
     if (active.length) {
       for (const j of active) running.push({ j, count: chain.length });
     } else {
@@ -79,8 +79,12 @@ function dispatchCards(jobs) {
     parts.push('。');
     const out = [h('div', { class: 'say' }, ...parts)];
     if (running.length) {
-      const lines = running.slice(0, 2).map((j) => `${jobWorkerName(j)}${coverText(j)}在${jobKindBase(j)}${j.taskId ? `（${j.taskId}）` : ''}`);
-      if (running.length > 2) lines.push(`还有 ${running.length - 2} 项外派任务在进行`);
+      const lines = running.slice(0, 2).map((j) =>
+        j.status === 'queued'
+          ? `${jobWorkerName(j)}${coverText(j)}排队中：额度暂停${j.taskId ? `（${j.taskId}）` : ''}`
+          : `${jobWorkerName(j)}${coverText(j)}在${jobKindBase(j)}${j.taskId ? `（${j.taskId}）` : ''}`,
+      );
+      if (running.length > 2) lines.push(`还有 ${running.length - 2} 项外派任务在进行或排队`);
       out.push(h('div', { class: 'say-sub', text: `外派：${lines.join('；')}。` }));
     }
     if (waitCount) out.push(h('div', { class: 'say-sub wt', text: `有 ${waitCount} 件事待你处理。` }));
@@ -150,6 +154,8 @@ function dispatchCards(jobs) {
       .map(({ t, i }) => {
         if (cold(t) === 'frozen') return { id: t.id, pos: pos(i), what: '已冻结', cold: true };
         const job = taskJobs(t).find((j) => j.status === 'running');
+        const qJob = !job && taskJobs(t).find((j) => j.status === 'queued');
+        if (qJob && t.status !== 'blocked') return { id: t.id, pos: pos(i), what: '排队中：额度暂停' };
         // 开着几个对话时，主控名下的写是哪个对话在做
         const sess = taskSession(t);
         const who = t.status === 'blocked' ? '' : job ? jobWorkerName(job) : isMainHat(t.who) ? (sess ? `「${sessionLabel(sess, 8)}」` : '主控') : whoLabel(t.who);
@@ -249,6 +255,21 @@ function dispatchCards(jobs) {
   function jobCard(j, count) {
     const t = j.taskId ? T.tasks.find((x) => x.id === j.taskId) : null;
     const hand = handText(j);
+    if (j.status === 'queued') {
+      return h(
+        'div',
+        { class: 'box2 ask' },
+        h('div', { class: 'who' }, avatar(jobWorker(j)), h('div', {}, h('b', { text: jobWorkerName(j) }), h('small', { text: cardMeta(j, count) })), h('span', { class: 'pill2 needs', text: '排队中：额度暂停' })),
+        h('div', { class: 'ttl static' }, t ? h('span', { class: 'id', text: t.id }) : null, t ? t.title : firstLine(j.title || j.task, 80)),
+        h('div', { class: 'meta', text: '额度恢复或你点「继续」后会自动派出。' }),
+        h(
+          'div',
+          { class: 'acts' },
+          h('button', { class: 'btn small', type: 'button', text: '看详情', onclick: () => openJob(j.id) }),
+          t ? h('button', { class: 'btn small', type: 'button', text: '看这件事的进程', onclick: () => openProcess(t.id) }) : null,
+        ),
+      );
+    }
     return h(
       'div',
       { class: 'box2 live' },
@@ -291,6 +312,8 @@ function dispatchCards(jobs) {
             ? ['bad', '需要人工干预']
             : j.substitutedBy
             ? ['wait', `已换${tempName()}接着做`]
+            : j.status === 'queued'
+            ? ['wait', '排队中：额度暂停']
             : j.status === 'failed'
             ? ['bad', '已失败']
             : j.status === 'lost'
@@ -395,7 +418,7 @@ function dispatchCards(jobs) {
     if (!p) return root.replaceChildren();
     const jobs = S.jobs.filter((j) => j.project === p.name);
     const { running, recent } = dispatchCards(jobs);
-    const helpers = T.tasks.filter((t) => t.status === 'doing' && isHelperWho(t.who) && !taskJobs(t).some((j) => j.status === 'running'));
+    const helpers = T.tasks.filter((t) => t.status === 'doing' && isHelperWho(t.who) && !taskJobs(t).some((j) => j.status === 'running' || j.status === 'queued'));
     const waits = waitCol(p);
     const done = T.tasks.filter((t) => t.status === 'done').length;
     const next = nextList();

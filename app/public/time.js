@@ -129,7 +129,8 @@
     for (const e of events) if (e.event === 'prompt' && evTime(e) >= from) marks.push({ row: 'user', at: evTime(e), title: `${hhmm(evTime(e))} 你发了消息` });
     for (const j of jobs) {
       const r = jobWorker(j);
-      const end = j.status === 'running' ? now : new Date(j.ended || j.started).getTime();
+      const queued = j.status === 'queued';
+      const end = j.status === 'running' || queued ? now : new Date(j.ended || j.started).getTime();
       const bits = [];
       if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 项必改` : '没有必改项');
       if (j.changes) bits.push(`改了 ${j.changes.length} 个文件`);
@@ -137,9 +138,9 @@
         row: r?.id,
         from: new Date(j.started).getTime(),
         to: end,
-        cls: j.status === 'running' ? 'running' : j.needsHuman || j.status === 'failed' || j.status === 'lost' ? 'bad' : '',
-        label: `${j.taskId ? j.taskId + ' ' : ''}${jobKindText(j)}${bits.length ? ' · ' + bits.join('，') : ''}`,
-        tint: ENGINE_COLOR[j.kind] || 'var(--ink3)',
+        cls: queued ? 'waitbar open' : j.status === 'running' ? 'running' : j.needsHuman || j.status === 'failed' || j.status === 'lost' ? 'bad' : '',
+        label: `${j.taskId ? j.taskId + ' ' : ''}${queued ? '排队中：额度暂停' : jobKindText(j)}${bits.length ? ' · ' + bits.join('，') : ''}`,
+        tint: queued ? 'var(--st-review)' : ENGINE_COLOR[j.kind] || 'var(--ink3)',
         task: j.taskId,
         job: j,
       });
@@ -195,7 +196,7 @@
       const height = Math.abs(ri - mi) * ROW_H;
       const st = new Date(j.started).getTime();
       if (st >= from) links.push(h('span', { class: 'tl-link' + (hot ? ' hl' : ''), style: { left: x(st), top: top(ri, mi) + 'px', height: height + 'px' } }));
-      if (j.status !== 'running' && j.ended) links.push(h('span', { class: 'tl-link back' + (hot ? ' hl' : ''), style: { left: x(new Date(j.ended).getTime()), top: top(ri, mi) + 'px', height: height + 'px' } }));
+      if (j.status !== 'running' && j.status !== 'queued' && j.ended) links.push(h('span', { class: 'tl-link back' + (hot ? ' hl' : ''), style: { left: x(new Date(j.ended).getTime()), top: top(ri, mi) + 'px', height: height + 'px' } }));
     }
     wrap.append(axis, h('div', { class: 'tl-body' }, h('div', { class: 'tl-grids', style: { left: LABEL_W + 'px' } }, grid, h('span', { class: 'tl-now', style: { left: x(now) } }), h('div', { class: 'tl-links' }, links)), rowEls));
     track.append(wrap);
@@ -237,7 +238,7 @@
     const byRole = new Map();
     for (const j of jobs) {
       const key = JSON.stringify([jobWorker(j)?.id, j.kind]);
-      const ms = (j.status === 'running' ? Date.now() : new Date(j.ended || j.started).getTime()) - new Date(j.started).getTime();
+      const ms = (j.status === 'running' || j.status === 'queued' ? Date.now() : new Date(j.ended || j.started).getTime()) - new Date(j.started).getTime();
       byRole.set(key, { name: jobWorkerName(j), tint: ENGINE_COLOR[j.kind] || 'var(--ink3)', ms: (byRole.get(key)?.ms || 0) + ms });
     }
     const total = [...byRole.values()].reduce((a, b) => a + b.ms, 0);
