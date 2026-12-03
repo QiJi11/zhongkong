@@ -151,7 +151,11 @@ function eventLine(e, mainRecent = false) {
     case 'ask':
       return { who: main, to: 'user', text: mainRecent ? e.title || '' : firstLine(e.title, 80), cls: 'ask' };
     case 'answered':
-      return { who: 'user', text: `处理了：${firstLine(e.title || '', 60)}`, cls: 'good' };
+      return {
+        who: e.auto ? { name: '中控' } : 'user',
+        text: e.auto ? `${e.note || '你做完了，自动确认'}：${firstLine(e.title || '', 60)}` : `处理了：${firstLine(e.title || '', 60)}`,
+        cls: 'good',
+      };
     case 'decision': {
       const lv = e.level === 'big' ? '大决定' : '小决定';
       const what = firstLine(e.what || '', 80);
@@ -229,8 +233,8 @@ function taskJobs(t) {
 }
 // 主控兼任的 Claude 职位（工作方式是「主控处理」）；后台顾问（比如大贤者）是派出去跑的，不算
 const isClaudeWho = (who) => who !== 'user' && roleForWho(who)?.mode === 'self';
-// 小时工、秘书也跑在 Claude 上，但不是主控本人：他们手上的活单独算
-const HELPER_ROLES = new Set(['temp', 'secretary']);
+// 小时工、秘书、总秘书也跑在 Claude 上，但不是主控本人：他们手上的活单独算
+const HELPER_ROLES = new Set(['temp', 'secretary', 'chief-secretary']);
 const isHelperWho = (who) => HELPER_ROLES.has(roleForWho(who)?.id);
 const isMainHat = (who) => isClaudeWho(who) && !isHelperWho(who);
 // 主控这会儿在做的那件事：主控自己名下进行中的、最近动过的那个；没有就看小时工、秘书名下的（主控兼任它们时也是在这个对话里做）

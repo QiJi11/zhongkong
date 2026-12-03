@@ -409,7 +409,7 @@ function renderInbox() {
       return h(
         'div',
         inboxItemAttrs(it),
-        h('div', { class: 'meta' }, h('span', { text: it.project || '通用' }), h('span', { text: ago(it.created) })),
+        h('div', { class: 'meta' }, h('span', { text: it.project || '通用' }), h('span', { text: ago(it.createdAt || it.created) + (it.relayedAt ? ' · 总秘书已转告' : '') })),
         h('div', { class: 'title', text: it.title }),
         it.detail ? h('div', { class: 'detail', text: it.detail, style: inboxFocus?.id === it.id ? { maxHeight: 'none' } : null }) : null,
         h(

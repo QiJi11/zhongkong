@@ -3,6 +3,7 @@
 const importantEvents = new Set(['dispatch', 'return', 'adopt', 'discard', 'permission', 'ask', 'watchdog', 'failover']);
 function importantEvent(e) {
   if (e.event === 'notification') return e.waitKind === 'permission';
+  if (e.event === 'answered') return !!e.auto;
   if (e.event === 'task') return ['freeze', 'unfreeze'].includes(e.action) || (e.status && (!e.fields || e.fields.includes('status')));
   return importantEvents.has(e.event);
 }
@@ -344,7 +345,7 @@ function dispatchCards(jobs) {
         h(
           'div',
           { class: 'box2 ask' },
-          h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: it.source === 'zk' ? '中控提醒你' : '主控问你' }), h('small', { text: ago(it.created) }))),
+          h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: it.source === 'zk' ? '中控提醒你' : '主控问你' }), h('small', { text: ago(it.createdAt || it.created) + (it.relayedAt ? ' · 总秘书已转告' : '') }))),
           h('div', { class: 'ttl static', text: it.title }),
           it.detail ? h('div', { class: 'meta', text: firstLine(it.detail, 160) }) : null,
           h(
@@ -472,7 +473,7 @@ function dispatchCards(jobs) {
     await loadFeed();
     const p = currentProject();
     const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, recentJob(j)]);
-    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, S.inbox.map((i) => i.id), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face])]);
+    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, S.inbox.map((i) => [i.id, i.relayedAt]), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face])]);
     if (s !== sig || force) {
       sig = s;
       render();
