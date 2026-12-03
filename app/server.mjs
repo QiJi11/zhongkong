@@ -18,6 +18,7 @@ import { modelCatalog, modelLabels } from '../lib/models.mjs';
 import { claudeUsage, codexUsage, engineUsage, lowQuota, refreshGeminiUsage } from '../lib/usage.mjs';
 import { projectStage } from '../lib/project-stage.mjs';
 import { avatarEntryMeta } from '../lib/avatar-meta.mjs';
+import { buildSidebar } from '../lib/sidebar.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -390,6 +391,10 @@ async function handleApi(req, res, url) {
     return send(res, 200, snapshotState());
   }
 
+  if (method === 'GET' && parts[1] === 'sidebar' && parts.length === 2) {
+    return send(res, 200, buildSidebar({ record: true }));
+  }
+
   if (parts[1] === 'roles' && parts[2] === 'arrange' && method === 'POST' && parts.length === 3) {
     return send(res, 200, C.arrangeRoles(body));
   }
@@ -605,6 +610,10 @@ export const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET') return send(res, 405, '不支持', 'text/plain; charset=utf-8');
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const html = C.readText(path.join(PUBLIC, 'index.html')).replace('__ZK_TOKEN__', TOKEN);
+      return send(res, 200, html, MIME['.html']);
+    }
+    if (url.pathname === '/sidebar' || url.pathname === '/sidebar.html') {
+      const html = C.readText(path.join(PUBLIC, 'sidebar.html')).replace('__ZK_TOKEN__', TOKEN);
       return send(res, 200, html, MIME['.html']);
     }
     if (url.pathname.startsWith('/avatars/')) {

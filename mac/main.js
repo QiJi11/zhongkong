@@ -2,7 +2,7 @@
 // 中控 Mac 软件：一个装着中控网页的窗口。
 // 打开时如果中控后台没在跑，就顺手启动它；退出软件时，只停掉由软件启动的那个后台。
 // 桌面软件里的 Claude 对话和派出去的活不受影响。
-const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, screen, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -27,6 +27,20 @@ function port() {
 }
 const PORT = port();
 const APP_URL = `http://127.0.0.1:${PORT}/`;
+
+// 侧边栏设置：默认开启（在 config.json 里把 sidebar.enabled 设成 false 可关掉）
+function sidebarEnabled() {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(ZK, 'config.json'), 'utf8'));
+    if (cfg?.sidebar?.enabled === false) return false;
+  } catch {}
+  return true;
+}
+
+const SIDEBAR_COLLAPSED_W = 18;
+const SIDEBAR_COLLAPSED_H = 120;
+const SIDEBAR_EXPANDED_W = 340;
+const SIDEBAR_EXPANDED_H = 520;
 
 // 后台的版本号，和 server.mjs 里的 ZK_VERSION 对上才算是新版
 function wantVersion() {
@@ -146,6 +160,95 @@ function createWindow() {
   win.on('closed', () => (win = null));
 }
 
+// ---------- 右侧屏幕边缘侧边栏 ----------
+// 无边框、透明、置顶、不进任务切换，贴屏幕右边缘竖直居中；收起约 18px，鼠标碰到扩到 340px，离开收回
+let sidebarWin = null;
+let sidebarExpanded = false;
+let sidebarWatch = null;
+let serverReady = false;
+
+function sidebarBounds(expanded) {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const width = expanded ? SIDEBAR_EXPANDED_W : SIDEBAR_COLLAPSED_W;
+  const height = expanded ? Math.min(SIDEBAR_EXPANDED_H, Math.max(320, wa.height - 80)) : SIDEBAR_COLLAPSED_H;
+  const x = wa.x + wa.width - width;
+  const y = Math.round(wa.y + (wa.height - height) / 2);
+  return { x, y, width, height };
+}
+
+function setSidebarExpanded(expanded) {
+  sidebarExpanded = !!expanded;
+  if (!sidebarWin || sidebarWin.isDestroyed()) return;
+  sidebarWin.setBounds(sidebarBounds(sidebarExpanded), false);
+  clearInterval(sidebarWatch);
+  sidebarWatch = null;
+  if (sidebarExpanded) {
+    // 兜底：无边框透明窗口在鼠标快速移出时可能收不到页面 mouseleave，定时核对光标位置
+    sidebarWatch = setInterval(() => {
+      if (!sidebarWin || sidebarWin.isDestroyed() || !sidebarExpanded) {
+        clearInterval(sidebarWatch);
+        sidebarWatch = null;
+        return;
+      }
+      const pt = screen.getCursorScreenPoint();
+      const b = sidebarWin.getBounds();
+      const pad = 10;
+      const inside = pt.x >= b.x - pad && pt.x <= b.x + b.width + pad && pt.y >= b.y - pad && pt.y <= b.y + b.height + pad;
+      if (!inside) sidebarWin.webContents.send('sidebar:force-collapse');
+    }, 250);
+  }
+}
+
+function createSidebarWindow() {
+  if (!sidebarEnabled() || (sidebarWin && !sidebarWin.isDestroyed())) return;
+  const bounds = sidebarBounds(false);
+  sidebarWin = new BrowserWindow({
+    ...bounds,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hiddenInMissionControl: true,
+    acceptFirstMouse: true,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      sandbox: true,
+      spellcheck: false,
+      preload: path.join(__dirname, 'sidebar-preload.js'),
+    },
+  });
+  sidebarWin.setAlwaysOnTop(true, 'floating');
+  sidebarWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  sidebarWin.loadURL(APP_URL + 'sidebar.html');
+  sidebarWin.once('ready-to-show', () => {
+    if (sidebarWin && !sidebarWin.isDestroyed()) sidebarWin.showInactive();
+  });
+  sidebarWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  sidebarWin.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith(APP_URL)) {
+      e.preventDefault();
+      if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    }
+  });
+  sidebarWin.on('closed', () => {
+    clearInterval(sidebarWatch);
+    sidebarWatch = null;
+    sidebarExpanded = false;
+    sidebarWin = null;
+  });
+}
+
 function buildMenu() {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
@@ -202,11 +305,11 @@ function linkOf(url) {
   const i = s.indexOf('#');
   return i < 0 ? '' : s.slice(i + 1);
 }
-function openLink(url) {
-  const link = linkOf(url);
-  if (link == null) return;
+function openInMain(rawLink) {
+  const link = String(rawLink || '').replace(/^#/, '');
   if (!win) {
     pendingLink = link || null;
+    if (app.isReady() && serverReady) createWindow();
     return;
   }
   if (win.isMinimized()) win.restore();
@@ -214,9 +317,18 @@ function openLink(url) {
   win.focus();
   app.focus({ steal: true });
   if (!link) return;
-  const go = () => win?.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + link)}`).catch(() => {});
+  const hash = '#' + link;
+  const go = () =>
+    win?.webContents
+      .executeJavaScript(`if (location.hash === ${JSON.stringify(hash)}) window.followLink?.(); else location.hash = ${JSON.stringify(hash)};`)
+      .catch(() => {});
   if (win.webContents.isLoading()) win.webContents.once('did-finish-load', go);
   else go();
+}
+function openLink(url) {
+  const link = linkOf(url);
+  if (link == null) return;
+  openInMain(link);
 }
 // 软件还没打开时系统也会发 open-url，要在启动完成之前就接
 app.on('open-url', (e, url) => {
@@ -232,6 +344,8 @@ else {
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
+    } else if (serverReady) {
+      createWindow();
     }
   });
   // 认领 zhongkong:// 网址（打包好的软件才登记，直接 npx electron . 运行时不登记）
@@ -248,13 +362,31 @@ else {
       app.quit();
       return;
     }
+    serverReady = true;
+    ipcMain.on('sidebar:expand', () => setSidebarExpanded(true));
+    ipcMain.on('sidebar:collapse', () => setSidebarExpanded(false));
+    ipcMain.on('sidebar:open', (_, link) => openInMain(link));
+    const alignSidebar = () => {
+      if (sidebarWin && !sidebarWin.isDestroyed()) sidebarWin.setBounds(sidebarBounds(sidebarExpanded), false);
+    };
+    screen.on('display-metrics-changed', alignSidebar);
+    screen.on('display-added', alignSidebar);
+    screen.on('display-removed', alignSidebar);
     createWindow();
+    createSidebarWindow();
   });
   app.on('activate', () => {
-    if (!win) createWindow();
+    if (!win && serverReady) createWindow();
   });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => {
+    clearInterval(sidebarWatch);
+    sidebarWatch = null;
+    if (sidebarWin && !sidebarWin.isDestroyed()) {
+      try {
+        sidebarWin.destroy();
+      } catch {}
+    }
     if (server) {
       try {
         server.kill('SIGTERM');

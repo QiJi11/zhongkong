@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { notify, sourceHash, roleFace, faceImage, parseSend } from '../lib/notify.mjs';
 
 function setup(t) {
@@ -215,4 +216,26 @@ test('头像小图按图和裁切缓存：没变不重做，换了头像或裁�
   assert.equal(faceImage('a', { home, make: () => false }), null);
   assert.deepEqual(fs.readdirSync(path.join(home, 'state', 'notifier', 'faces')).filter((f) => f.startsWith('.')), [], '做失败的临时文件不留');
   assert.equal(faceImage('nobody', { home, make }), null);
+});
+
+test('通知小程序打包脚本引用 mac/icon.png 生成 AppIcon.icns，Info.plist 配好图标且换图会触发重建', (t) => {
+  const repo = fileURLToPath(new URL('..', import.meta.url));
+  const buildSh = fs.readFileSync(path.join(repo, 'mac', 'notifier', 'build.sh'), 'utf8');
+  const plist = fs.readFileSync(path.join(repo, 'mac', 'notifier', 'Info.plist'), 'utf8');
+  const iconSwift = fs.readFileSync(path.join(repo, 'mac', 'notifier', 'icon.swift'), 'utf8');
+
+  assert.ok(fs.existsSync(path.join(repo, 'mac', 'icon.png')), 'mac/icon.png 存在');
+  assert.match(buildSh, /mac\/icon\.png/, 'build.sh 应引用 mac/icon.png');
+  assert.match(buildSh, /iconutil\s+-c\s+icns[\s\S]*AppIcon\.icns/, 'build.sh 应生成 AppIcon.icns');
+  assert.match(plist, /<key>CFBundleIconFile<\/key>\s*<string>AppIcon<\/string>/, 'Info.plist 应指向 AppIcon');
+  assert.match(iconSwift, /args\[1\] == "app"/, 'icon.swift 应支持从应用图标 png 生成 1024 图标');
+
+  // 替换 mac/icon.png 内容会使 sourceHash 变化并触发重建
+  const s = setup(t);
+  fs.writeFileSync(path.join(s.home, 'mac', 'icon.png'), 'icon-v1');
+  s.built();
+  assert.equal(s.send('中控', '版本一'), 'app');
+  fs.writeFileSync(path.join(s.home, 'mac', 'icon.png'), 'icon-v2');
+  assert.equal(s.send('中控', '版本二'), 'osascript');
+  assert.equal(s.calls.filter(isBuild).length, 1);
 });

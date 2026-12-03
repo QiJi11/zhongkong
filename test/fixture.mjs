@@ -15,7 +15,7 @@ export async function fixture(t) {
   // 后台跑的工单进程可能还在往里写最后几行（ENOTEMPTY）：删的时候多试几次
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const home = path.join(root, '_zk');
-  for (const f of ['lib/core.mjs','lib/voices.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/project-stage.mjs','lib/avatar-meta.mjs','lib/meeting.mjs','lib/meeting-brief.mjs','lib/peers.mjs','lib/freeze.mjs','lib/task-plan.mjs','lib/finance.mjs','lib/finance-data.mjs','lib/finance-text.mjs','lib/relay.mjs','lib/models.mjs','lib/usage.mjs','rules/MEETING.md','rules/CLAUDE-BG.md','rules/CLAUDE-WRITE.md','rules/CODEX.md','rules/GEMINI.md','rules/review-schema.json','templates/CLAUDE.md']) {
+  for (const f of ['lib/core.mjs','lib/voices.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/project-stage.mjs','lib/avatar-meta.mjs','lib/sidebar.mjs','lib/meeting.mjs','lib/meeting-brief.mjs','lib/peers.mjs','lib/freeze.mjs','lib/task-plan.mjs','lib/finance.mjs','lib/finance-data.mjs','lib/finance-text.mjs','lib/relay.mjs','lib/models.mjs','lib/usage.mjs','rules/MEETING.md','rules/CLAUDE-BG.md','rules/CLAUDE-WRITE.md','rules/CODEX.md','rules/GEMINI.md','rules/review-schema.json','templates/CLAUDE.md']) {
     fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });
     fs.copyFileSync(path.join(repo, f), path.join(home, f));
   }
@@ -52,6 +52,8 @@ export async function api(f) {
   fs.mkdirSync(path.join(f.home, 'app/public'), { recursive: true });
   fs.copyFileSync(path.join(repo, 'app/server.mjs'), path.join(f.home, 'app/server.mjs'));
   fs.writeFileSync(path.join(f.home, 'app/public/index.html'), '__ZK_TOKEN__');
+  const sidebarHtml = path.join(repo, 'app/public/sidebar.html');
+  if (fs.existsSync(sidebarHtml)) fs.copyFileSync(sidebarHtml, path.join(f.home, 'app/public/sidebar.html'));
   const { server } = await import(pathToFileURL(path.join(f.home, 'app/server.mjs')));
   const host = '127.0.0.1:' + (process.env.ZK_PORT || f.C.loadConfig().port);
   let token;

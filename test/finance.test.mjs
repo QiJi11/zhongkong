@@ -222,8 +222,8 @@ console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSO
   assert.deepEqual(saved.top.find((x) => x.kind === 'turn'), { ref: 'cl-ssssssss-1', kind: 'turn', session: 'ssssssss', turn: 1,
     label: '机密原话：甲方报价', total: 10, engine: 'claude', role: C.loadRoles().find((r) => r.main).id });
   assert.deepEqual(notices, [
-    ['中控 · 首席财务官：日报已出', copy.headline, { sender: 'cfo', subtitle: '6月2日', link: 'report=daily%2F2025-06-02' }],
-    ['中控 · 首席财务官：最近 7 天报告已出', copy.headline, { sender: 'cfo', subtitle: '最近 7 天', link: 'report=7d%2F2025-05-27' }],
+    ['中控 · 首席财务官：日报已出', copy.headline, { sender: 'cfo', subtitle: '6月2日', link: 'report=daily%2F2025-06-02&flash=1' }],
+    ['中控 · 首席财务官：最近 7 天报告已出', copy.headline, { sender: 'cfo', subtitle: '最近 7 天', link: 'report=7d%2F2025-05-27&flash=1' }],
   ]);
   const events = f.H.historyEvents().filter((e) => e.event === 'report');
   assert.deepEqual(events.map((e) => [e.kind, e.status]), [['daily', 'done'], ['7d', 'done']]);
@@ -465,7 +465,7 @@ test('每天发布最近 7 天报告（不再出周报），认领编号后退�
   for (let i = 2; i < 5; i++) scheduler()(now + i * 60000);
   assert.equal(dispatches.length, 2);
   assert.deepEqual(dispatches[0], ['cfo', r.jobs.cfo]);
-  assert.deepEqual(notices, [['中控 · 首席财务官：最近 7 天报告已出', copy.headline, { sender: 'cfo', subtitle: '最近 7 天', link: 'report=7d%2F' + r.id }]]);
+  assert.deepEqual(notices, [['中控 · 首席财务官：最近 7 天报告已出', copy.headline, { sender: 'cfo', subtitle: '最近 7 天', link: 'report=7d%2F' + r.id + '&flash=1' }]]);
   assert.deepEqual(f.listReports('weekly'), [], '周一也不再生成周报');
   assert.deepEqual(f.listReports('7d').map((i) => [i.id, i.status]), [
     ['2025-06-02', 'done'],
@@ -690,8 +690,8 @@ test('不再生成 weekly，每天生成最近 7 天报告（非周一起始七�
     copy.headline,
     { sender: 'cfo', subtitle: '最近 7 天', link: f.C.pageLink({ report: '7d/2025-06-02' }) },
   ]]);
-  assert.equal(f.C.pageLink({ report: '7d/2025-06-02' }), 'report=7d%2F2025-06-02');
-  assert.equal(f.C.pageLink({ report: 'weekly/2025-05-26' }), 'report=weekly%2F2025-05-26');
+  assert.equal(f.C.pageLink({ report: '7d/2025-06-02' }), 'report=7d%2F2025-06-02&flash=1');
+  assert.equal(f.C.pageLink({ report: 'weekly/2025-05-26' }), 'report=weekly%2F2025-05-26&flash=1');
 
   // 旧周报和新的最近 7 天报告通过函数和 HTTP 接口都可读
   assert.equal(f.getReport('weekly', '2025-05-26')?.status, 'done');
