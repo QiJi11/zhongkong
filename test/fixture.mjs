@@ -12,7 +12,8 @@ const repo = fileURLToPath(new URL('..', import.meta.url));
 
 export async function fixture(t) {
   const root = fs.mkdtempSync(path.join(repo, '.history-test-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // 后台跑的工单进程可能还在往里写最后几行（ENOTEMPTY）：删的时候多试几次
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const home = path.join(root, '_zk');
   for (const f of ['lib/core.mjs','lib/voices.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/meeting.mjs','lib/meeting-brief.mjs','lib/peers.mjs','lib/freeze.mjs','lib/task-plan.mjs','lib/finance.mjs','lib/finance-data.mjs','lib/finance-text.mjs','lib/relay.mjs','lib/models.mjs','lib/usage.mjs','rules/MEETING.md','rules/CLAUDE-BG.md','rules/CLAUDE-WRITE.md','rules/CODEX.md','rules/GEMINI.md','rules/review-schema.json','templates/CLAUDE.md']) {
     fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });

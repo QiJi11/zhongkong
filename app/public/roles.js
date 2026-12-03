@@ -201,6 +201,12 @@
     );
   }
 
+  // 存整张职位表：带上拿到这张表时的版本；这期间别处改过，后台会拒绝（「职位表在别处改过了，刷新后再改」），不会盖掉别人的改动
+  // 存完不在这里更新 S.rolesVersion：S.roles 还是旧的，要等 refresh 一起换，免得旧表配上新版本
+  function saveRoleList(roles, version) {
+    return api('/api/roles', { method: 'POST', body: { roles, version } });
+  }
+
   // 点一下就存：先改开关的样子，存的时候以后台最新的职位表为准
   function toggleSkill(s, role, btn, none) {
     const on = !btn.classList.contains('on');
@@ -222,7 +228,7 @@
           if (on) next.push(s.id);
           return next.length ? { ...rest, skills: next } : rest;
         });
-        await api('/api/roles', { method: 'POST', body: { roles } });
+        await saveRoleList(roles, st.rolesVersion);
         toast(on ? `已将「${s.name}」分配给「${role.name}」` : `已取消「${role.name}」的「${s.name}」技能`);
       } catch (e) {
         toast(e.message, true);
@@ -276,8 +282,14 @@
 
   function edit(role) {
     const isNew = !role;
+    // 打开弹窗时的快照：这个职位、整张职位表和版本都取自同一份 S。保存、删除都在这份表上改、带这份的版本，
+    // 期间别处改过就会被后台拒绝（409），不会拿弹窗里的旧字段配上轮询拿到的新版本，把别人刚存的盖掉
+    let snap = { roles: S.roles.map(clean), version: S.rolesVersion };
+    const cur = role ? snap.roles.find((x) => x.id === role.id) : null;
+    // 点的是还没刷新的旧卡片、职位已经不在最新的表里了：照旧打开，保存时报「改过了」
+    const gone = !!role && !cur;
     const r = role
-      ? { ...clean(role) }
+      ? { ...(cur || clean(role)) }
       : { id: 'r' + Math.random().toString(16).slice(2, 8), name: '', engine: 'codex', mode: 'read', model: S.models?.codexReview || '', effort: 'xhigh', color: COLORS[(S.roles.length + 3) % COLORS.length], desc: '' };
     const av = { library: null, dataUrl: null, reset: false, focus: role?.focus ?? 20, url: role?.avatarUrl || null, crop: role?.crop || null };
     const lib = S.avatarLibrary || [];
@@ -474,7 +486,7 @@
       syncEffort();
     });
     const effort = h('select');
-    const hasEffort = () => r.engine === 'codex' || (r.engine === 'claude' && r.mode === 'consult');
+    const hasEffort = () => r.engine === 'codex' || (r.engine === 'claude' && r.mode !== 'self');
     const effortList = () =>
       r.engine === 'codex' ? engineModels('codex').find((m) => m.id === curModel)?.efforts || CODEX_EFFORTS : r.engine === 'claude' ? CLAUDE_EFFORTS : [];
     const syncEffort = () => {
@@ -490,21 +502,23 @@
     const mainRow = h('label', { class: 'field', style: { flexDirection: 'row', alignItems: 'center', gap: '8px' } }, mainBox, h('span', { text: '设为主控（在 Claude 里跟你对话、给大家分配任务的就是它）' }));
     const note = h('p', { class: 'dlg-text', style: { fontSize: '12px', color: 'var(--ink3)' } });
     // 用不到职位上模型的 Claude 职位：模型那一项只显示在哪里切换，不能编辑
+    // 派出去跑的职位（工作方式不是「由主控直接处理」的）：说清用哪一家跑、改不改文件
+    const dispatchNote = () => {
+      const who = `派给它时，中控在后台用 ${S.engines?.[r.engine]?.label || r.engine} 跑${r.engine === 'claude' ? '这里选的模型' : ''}`;
+      if (r.mode === 'write') return `${who}，在独立的副本里改文件，采纳了才合并。${r.engine === 'codex' ? '' : '它跑不了命令，测试由主控验收时跑。'}`;
+      return `${who}，只读：只看文件，不改文件。${r.engine === 'gemini' ? '万一改了会在「待处理」里提醒你。' : ''}`;
+    };
     const syncModel = () => {
-      const consult = r.engine === 'claude' && r.mode === 'consult';
-      const fixed = r.engine === 'claude' && !consult && (mainBox.checked || MEETING_FIXED.has(r.id));
+      const bg = r.mode !== 'self';
+      const fixed = r.engine === 'claude' && !bg && (mainBox.checked || MEETING_FIXED.has(r.id));
       model.hidden = fixed;
       modelHint.hidden = !fixed;
-      mainRow.hidden = r.engine !== 'claude' || consult;
-      note.textContent = consult
-        ? '派给它时，中控在后台单独用 Claude 跑这里选的模型，只读：只看文件，不改文件。'
-        : r.engine === 'claude'
-          ? fixed
-            ? '由 Claude 直接切换为此身份处理，无需外派。'
-            : '由 Claude 直接切换为此身份处理，无需外派，平时用的是 Claude 桌面软件里选的模型；这里的模型只在它被请进紧急会议时使用。'
-          : r.engine === 'codex'
-            ? '派给它时，中控用 Codex 在后台跑。只有「写代码」会改文件，而且是在独立的副本里改，采纳了才合并。'
-            : '派给它时，中控在后台用 Gemini 跑，只读：按规矩不改文件，万一改了会在「待处理」里提醒你。';
+      mainRow.hidden = r.engine !== 'claude' || bg;
+      note.textContent = bg
+        ? dispatchNote()
+        : fixed
+          ? '由 Claude 直接切换为此身份处理，无需外派。'
+          : '由 Claude 直接切换为此身份处理，无需外派，平时用的是 Claude 桌面软件里选的模型；这里的模型只在它被请进紧急会议时使用。';
     };
     mainBox.addEventListener('change', syncModel);
     // 额度快用完时：自动交给谁顶班、先问我、不换；也能现在就让别家顶班或提前还回去。主控兼任的 Claude 职位换不了人，不显示
@@ -513,7 +527,8 @@
     const onLow = h('select');
     const coverInfo = h('small', { class: 'model-note' });
     const coverRow = h('div', { class: 'field' }, h('span', { text: '额度快用完时' }), onLow, coverInfo);
-    const coverTargets = () => (r.mode === 'write' ? ['claude'] : ['claude', 'codex', 'gemini']).filter((e) => e !== r.engine);
+    // 三家都能顶任何位子；写代码的位子按 failover.writeOrder 的默认顺序列（先 Gemini 分担，Claude 最后）
+    const coverTargets = () => (r.mode === 'write' ? ['gemini', 'codex', 'claude'] : ['claude', 'codex', 'gemini']).filter((e) => e !== r.engine);
     const coverAct = (text, body) =>
       h('button', {
         class: 'link',
@@ -531,7 +546,7 @@
         },
       });
     const syncCover = () => {
-      coverRow.hidden = r.engine === 'claude' && r.mode !== 'consult';
+      coverRow.hidden = r.mode === 'self';
       if (coverRow.hidden) return;
       const cur = onLow.dataset.touched ? onLow.value : r.onLow || '';
       fill(
@@ -572,7 +587,7 @@
     engine.addEventListener('change', syncEngine);
     mode.addEventListener('change', () => {
       r.mode = mode.value;
-      if (r.mode === 'consult') mainBox.checked = false;
+      if (r.mode !== 'self') mainBox.checked = false;
       syncEffort();
       syncModel();
       syncCover();
@@ -631,16 +646,25 @@
       if (!coverRow.hidden && onLow.value) r.onLow = onLow.value;
       else delete r.onLow;
       if (!r.name) throw new Error('请填写职位名称');
-      let list = S.roles.map(clean);
+      if (gone) throw new Error('职位表在别处改过了，刷新后再改');
+      // 在打开弹窗时的那份表上改，带那份的版本
+      let list = snap.roles.map((x) => ({ ...x }));
       if (r.main) list = list.map((x) => ({ ...x, main: false }));
       if (isNew && (!roleSaved || !list.some((x) => x.id === r.id))) list.push(r);
       else list = list.map((x) => (x.id === r.id ? r : x));
-      await api('/api/roles', { method: 'POST', body: { roles: list } });
+      const res = await saveRoleList(list, snap.version);
+      // 存成功后，后台返回的表和版本来自同一次写入：接着存（重试、换头像）就以它为准
+      snap = { roles: res.roles.map(clean), version: res.version };
       roleSaved = true;
     };
+    // 换头像也带快照的版本（刚存完职位时就是那次写入的版本）；后台对不上同样拒绝
+    const postAvatar = async (body) => {
+      const res = await api(`/api/roles/${enc(r.id)}/avatar`, { method: 'POST', body: { ...body, version: snap.version } });
+      snap = { roles: res.roles.map(clean), version: res.version };
+    };
     const saveAvatar = async () => {
-      if (av.reset || av.library || av.dataUrl) await api(`/api/roles/${enc(r.id)}/avatar`, { method: 'POST', body: av.reset ? { reset: true } : av.library ? { library: av.library } : { dataUrl: av.dataUrl, focus: av.focus } });
-      else if (!focusRow.hidden && av.focus !== role?.focus) await api(`/api/roles/${enc(r.id)}/avatar`, { method: 'POST', body: { focus: av.focus } });
+      if (av.reset || av.library || av.dataUrl) await postAvatar(av.reset ? { reset: true } : av.library ? { library: av.library } : { dataUrl: av.dataUrl, focus: av.focus });
+      else if (!focusRow.hidden && av.focus !== role?.focus) await postAvatar({ focus: av.focus });
     };
     let docOnly = false;
     const save = async () => {
@@ -680,7 +704,9 @@
       if (r.main) return (err.textContent = '主控不能删。先把别的 Claude 职位设为主控。');
       if (!(await confirmDlg(`删除职位「${r.name}」？`, '任务图中分配给它的任务会保留，并显示为「原职位已删除」，请记得改派给其他职位。', '删除', true))) return;
       try {
-        await api('/api/roles', { method: 'POST', body: { roles: S.roles.filter((x) => x.id !== r.id).map(clean) } });
+        if (gone) throw new Error('职位表在别处改过了，刷新后再改');
+        // 删的也是打开弹窗时那份表，带那份的版本（能不能删按那份表上的主控身份判断）
+        await saveRoleList(snap.roles.filter((x) => x.id !== r.id), snap.version);
         $('roleDlg').close();
         toast(`已删除「${r.name}」`);
         sig = '';

@@ -6,7 +6,11 @@
     "write": { "model": "gpt-6.2-astra", "effort": "xhigh" },
     "review": { "model": "gpt-6.2-sol", "effort": "xhigh" }
   },
-  "gemini": { "model": "gemini-4-neon-high", "planModel": "gemini-4-neon-xhigh" },
+  "gemini": {
+    "model": "gemini-4-neon-high",
+    "planModel": "gemini-4-neon-xhigh",
+    "writeSettings": { "permissions": { "allow": ["read_file(*)"], "deny": ["command(*)"] } }
+  },
   "sessions": { "staleHours": 4 },
   "watchdog": { "jobSilentMin": 30, "mainSilentMin": 30, "permissionRemindMin": 10, "freezeIdleMin": 10, "freezeQuietMin": 30, "freezeRepeatMin": 120 },
   "notify": { "mac": true, "jobs": true, "claudeDone": false }

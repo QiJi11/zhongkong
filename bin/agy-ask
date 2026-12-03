@@ -1,5 +1,5 @@
 #!/bin/sh
-# 请 Gemini（Antigravity CLI）出主意：plan（独立方案）/ copy（文案和交互）/ ask（咨询）/ resume
+# 派活给 Gemini（Antigravity CLI）：write（写代码，在独立工作树里改）/ plan（独立方案）/ copy（文案和交互）/ ask（咨询）/ resume（追加）
 DIR=$(cd "$(dirname "$0")" && pwd)
 # 从桌面软件里跑时 PATH 里可能没有 Homebrew 装的 node
 command -v node >/dev/null 2>&1 || PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"

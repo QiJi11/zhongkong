@@ -114,6 +114,56 @@ test('两单改了同一行：后采纳的冲突，自动退回，说明冲突�
   assert.ok(hasBranch(project, job.branch));
 });
 
+test('冲突时写这一单的不能跑命令（Gemini 写的）：提示分三步，主控在副本里 merge、resume 让它解决冲突、主控跑测试再采纳', async (t) => {
+  const { project, write, run, git, C } = await setup(t);
+  const first = await write(project, 'README.md', '甲写的第一行');
+  const second = await write(project, 'README.md', '乙写的第一行');
+  C.updateJob(second, { kind: 'gemini' });
+  assert.equal(run(['adopt', first, '甲']).status, 0);
+  const r = run(['adopt', second, '乙']);
+  assert.equal(r.status, 1);
+  const job = C.getJob(second);
+  for (const s of ['合并有冲突（README.md），已经退回，主目录没动。写这一单的不能跑命令，分三步：',
+    `1. 你在副本里合进最新的 main（会停在冲突上）：git -C ${C.shQuote(job.worktree)} merge 'main'`,
+    `2. 让原来的人解决冲突：agy-ask resume ${second} "副本里正在合 main，解决 README.md 里的冲突、去掉冲突标记，别的不动"`,
+    `3. 你在副本里跑测试，过了再 zk adopt ${second}（会把副本里这次合并提交完再合进来）。`,
+    `或者自己合：git merge 'zk/${second}'。`]) assert.ok(r.stderr.includes(s), r.stderr);
+  assert.doesNotMatch(r.stderr, /codex-worker|再跑测试"/);
+  assert.equal(git(project, 'status', '--porcelain'), '');
+});
+
+test('照三步提示走：副本里 merge 停在冲突上，冲突标记还在时不采纳；解决成和合并前一样的内容（暂存区没差异）也能把合并提交完再合进来', async (t) => {
+  const { project, write, run, read, git, C } = await setup(t);
+  const first = await write(project, 'README.md', '甲写的第一行');
+  const second = await write(project, 'README.md', '乙写的第一行');
+  C.updateJob(second, { kind: 'gemini' });
+  assert.equal(run(['adopt', first, '甲']).status, 0);
+  assert.equal(run(['adopt', second, '乙']).status, 1);
+  const job = C.getJob(second);
+  // 第 1 步：主控在副本里合进 main，停在冲突上
+  const m = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-C', job.worktree, 'merge', 'main'], { encoding: 'utf8' });
+  assert.notEqual(m.status, 0);
+  assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: job.worktree }).status, 0);
+  assert.match(read(job.worktree, 'README.md'), /^<<<<<<< /m);
+  // 冲突还没解决：不采纳，列出文件，副本和主目录都不动
+  const head = git(project, 'rev-parse', 'HEAD');
+  const early = run(['adopt', second, '乙']);
+  assert.equal(early.status, 1);
+  assert.match(early.stderr, /副本里正在合并，这些文件还有没解决的冲突（冲突标记还在）：README\.md。/);
+  assert.equal(git(project, 'rev-parse', 'HEAD'), head);
+  assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: job.worktree }).status, 0);
+  // 第 2 步：写的人把冲突解决成保留自己的那一行（和合并前的提交一样），它跑不了 git add
+  fs.writeFileSync(path.join(job.worktree, 'README.md'), '乙写的第一行\n');
+  // 第 3 步：采纳。先把副本里的合并提交完，再合进主目录
+  const ok = run(['adopt', second, '乙']);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(read(project, 'README.md'), '乙写的第一行\n');
+  assert.equal(git(project, 'status', '--porcelain'), '');
+  assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: project }).status, 1);
+  assert.ok(!fs.existsSync(job.worktree));
+  assert.match(git(project, 'log', '--format=%s', '-n', '5'), /合并 乙/);
+});
+
 test('采纳的锁：持锁的进程还在时排队，等它放了再合；持锁的进程不在了直接清掉', async (t) => {
   const { C, home, project, write, run, runAsync, read, lockDir } = await setup(t);
   const a = await write(project, 'a.txt', '排队后合进来');

@@ -45,7 +45,8 @@ async function setup(t) {
   const calls = path.join(home, 'claude-calls.jsonl');
   fs.writeFileSync(codex, FAKE_CODEX, { mode: 0o755 });
   fs.writeFileSync(claude, fakeClaude(calls), { mode: 0o755 });
-  f.config({ failover: { enabled: true }, codex: { command: codex }, claude: { command: claude, model: 'claude-test' } });
+  // 写代码的位子默认先找 Gemini：这里的测试测 Claude 接着写，只留 Claude（Gemini 接的在 seats.test.mjs 里测）
+  f.config({ failover: { enabled: true, writeOrder: ['claude'] }, codex: { command: codex }, claude: { command: claude, model: 'claude-test' } });
   const R = await import(pathToFileURL(path.join(home, 'lib/relay.mjs')));
   const claudeCalls = () => C.readText(calls).split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const settled = async (id) => {
@@ -65,10 +66,12 @@ test('认出额度用完、挑接替的人、取出还剩什么', async (t) => {
   assert.equal(q('Error: 额度不足，请充值').reason, '额度用完了');
   assert.equal(q('Too Many Requests, retry in 30 minutes').minutes, 30);
   assert.equal(q('TypeError: cannot read properties of undefined'), null);
-  // 写代码的位子只有 Claude 能接；只读的按顺序找没在冷却、没试过的
+  // 写代码的位子按 writeOrder 找（三家都能接）；只读的按 order。都要没在冷却、没试过的
   const until = Date.now() + 60000;
-  assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'write' }, { cool: {} }), 'claude');
-  assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'write' }, { cool: { claude: { until } } }), null);
+  const writeOrder = ['gemini', 'codex', 'claude'];
+  assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'write' }, { cool: {}, writeOrder }), 'gemini');
+  assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'write' }, { cool: { gemini: { until } }, writeOrder }), 'claude');
+  assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'write' }, { cool: { gemini: { until }, claude: { until } }, writeOrder }), null);
   assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'review' }, { cool: {}, order: ['claude', 'codex', 'gemini'] }), 'claude');
   assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'review' }, { cool: { claude: { until } }, order: ['claude', 'codex', 'gemini'] }), 'gemini');
   assert.equal(R.pickSubstitute({ kind: 'claude', mode: 'review', coveringFor: 'codex', failoverTried: ['codex', 'claude'] }, { cool: {}, order: ['claude', 'codex', 'gemini'] }), 'gemini');
@@ -97,7 +100,7 @@ test('写代码的额度用完：Claude 在同一个副本里接着写，任务�
   assert.equal(call.args[call.args.indexOf('--disallowedTools') + 1], 'Bash');
   assert.ok(!call.args.includes('--add-dir'));
   const prompt = call.args[call.args.indexOf('-p') + 1];
-  for (const s of ['接替写代码的规矩', '# 接替说明', '「后端大师」这个位子原来由 Codex 在做', '?? half.txt', '# 本次：写代码（接替）', '做个功能：写两个文件'])
+  for (const s of ['不能跑命令时写代码的规矩', '# 接替说明', '「后端大师」这个位子原来由 Codex 在做', '?? half.txt', '# 本次：写代码（接替）', '做个功能：写两个文件'])
     assert.ok(prompt.includes(s), '提示词里没有：' + s);
   // 任务图：两单都挂在 t1 上，接替的做完就待验收
   const task = C.loadTasks('甲').tasks.find((x) => x.id === 't1');
@@ -150,7 +153,7 @@ test('任务这期间被对话 B 用 --take 接走：对话 A 派的那一单额
   const codex = path.join(home, 'fake-codex-wait');
   fs.writeFileSync(codex, FAKE_CODEX.replace("const args = process.argv.slice(2);",
     `const args = process.argv.slice(2);\nconst end = Date.now() + 8000;\nwhile (!fs.existsSync(${JSON.stringify(go)}) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);`), { mode: 0o755 });
-  config({ failover: { enabled: true }, codex: { command: codex }, claude: C.loadConfig().claude });
+  config({ failover: { enabled: true, writeOrder: ['claude'] }, codex: { command: codex }, claude: C.loadConfig().claude });
   C.addTask('甲', { title: '做个功能', who: 'backend' });
   const id = zk(['codex', 'write', project, '做个功能', '--task', 't1'], undefined, { ZK_SESSION: A }).match(/工单号：(\S+)/)[1];
   assert.equal(C.loadTasks('甲').tasks[0].session, A);

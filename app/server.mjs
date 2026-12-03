@@ -99,6 +99,7 @@ function snapshotState() {
   const jobs = C.listJobs(200);
   const contexts = claudeContexts();
   const lib = avatarLibrary();
+  const rolesSnap = C.rolesSnapshot();
   const nowMs = Date.now();
   const projects = C.listProjects().map((p) => {
     const s = states.get(p.name);
@@ -122,7 +123,8 @@ function snapshotState() {
       ({ ...j, title: jobTitle(j.task), task: j.task?.length > 4000 ? j.task.slice(0, 4000) + '…' : j.task })),
     inbox: C.listInbox(),
     archived: C.listArchived(),
-    roles: C.loadRoles().map((r) => {
+    rolesVersion: rolesSnap.version,
+    roles: rolesSnap.roles.map((r) => {
       const av = roleAvatar(r, lib);
       return {
         ...r,
@@ -386,7 +388,9 @@ async function handleApi(req, res, url) {
     return send(res, 200, C.arrangeRoles(body));
   }
   if (parts[1] === 'roles' && method === 'POST' && !parts[2]) {
-    return send(res, 200, { roles: C.saveRoles(body.roles) });
+    // 页面存职位表必须带上拿到表时的版本（没带的是升级前打开的旧页面，同样按「改过了」拒绝）
+    // 返回的版本按这次实际写进去的内容算，和返回的表是同一份
+    return send(res, 200, C.saveRoles(body.roles, { version: typeof body.version === 'string' ? body.version : null, withVersion: true }));
   }
   if (parts[1] === 'roles' && parts.length === 4 && parts[3] === 'doc' && (method === 'GET' || method === 'POST')) {
     try {
@@ -399,6 +403,8 @@ async function handleApi(req, res, url) {
   }
   // 换头像：选头像库里的（body.library）、上传（body.dataUrl）、恢复默认（body.reset）
   if (parts[1] === 'roles' && parts[2] && parts[3] === 'avatar' && method === 'POST') {
+    // 版本已经对不上的先拒绝，免得上传的图片白存一份（写的时候在锁里还会再核对一次）
+    if (typeof body.version === 'string' && body.version !== C.rolesVersion()) throw new C.RolesChangedError();
     const roles = C.loadRoles();
     const r = roles.find((x) => x.id === parts[2]);
     if (!r) return send(res, 404, { error: '没有这个职位' });
@@ -420,7 +426,15 @@ async function handleApi(req, res, url) {
       r.image = file;
     }
     if (body.focus != null) r.focus = Math.max(0, Math.min(100, Number(body.focus) || 0));
-    return send(res, 200, { roles: C.saveRoles(roles) });
+    // 只把头像这两项写回最新的职位表，别的字段以锁里读到的为准。
+    // 页面的职位弹窗会带上它那份快照的版本：对不上（别处改过）就拒绝；没带版本的照旧按最新的表改
+    const pick = { image: r.image, focus: r.focus };
+    const saved = C.updateRoles((list) => list.map((x) => {
+      if (x.id !== r.id) return x;
+      const { image, focus, ...rest } = x;
+      return { ...rest, ...(pick.image != null ? { image: pick.image } : {}), ...(pick.focus != null ? { focus: pick.focus } : {}) };
+    }), { ...(typeof body.version === 'string' ? { version: body.version } : {}), withVersion: true });
+    return send(res, 200, saved);
   }
 
   // 技能库：在访达里打开（没有就先建好）、把一个技能移到废纸篓（职位上的勾选一起去掉）
