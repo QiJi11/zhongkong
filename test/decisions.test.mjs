@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { api, fixture, until } from './fixture.mjs';
@@ -195,6 +196,7 @@ test('zk adopt 自动记一条大决定（撤回点为合并前 main），不发
   assert.equal(d.project, '甲');
   assert.equal(d.job, jid);
   assert.equal(d.commit, afterHead);
+  assert.equal(d.branch, 'main');
   assert.equal(d.revertPoint, beforeHead);
   assert.equal(d.status, 'active');
   assert.equal(d.inboxId, undefined);
@@ -366,4 +368,118 @@ test('页面与链接接线：决定记录视图、侧栏入口、pageLink 与�
   assert.match(decJs, /confirmDlg/);
   assert.match(decJs, /views\.decisions\s*=/);
   assert.match(decCss, /prefers-reduced-motion:\s*reduce/);
+});
+
+test('合并类决定撤回前检查分支、祖先关系与 rebase 状态：切到别的分支时被拒绝且主目录不变', async (t) => {
+  const f = await setupRepo(t);
+  const { D, project, git, run, writeJob } = f;
+
+  const jid = await writeJob('【写 a.txt：合并版】');
+  assert.equal(run(['adopt', jid, '合进 main']).status, 0);
+  const d = D.listDecisions()[0];
+  assert.equal(d.branch, 'main');
+  const mainSha = git(project, 'rev-parse', 'HEAD').trim();
+
+  const request = await api(f);
+
+  // 1) 切到别的分支：CLI 和网页接口都拒绝，主目录和决定都不变
+  git(project, 'checkout', '-qb', 'other');
+  const otherHead = git(project, 'rev-parse', 'HEAD').trim();
+  const cliWrongBranch = run(['decide', 'revert', d.id]);
+  assert.equal(cliWrongBranch.status, 1);
+  assert.match(cliWrongBranch.stderr, /other[\s\S]*main/);
+  assert.equal(git(project, 'rev-parse', 'HEAD').trim(), otherHead);
+  assert.equal(fs.readFileSync(path.join(project, 'a.txt'), 'utf8'), '合并版\n');
+  assert.equal(D.getDecision(d.id).status, 'active');
+
+  const webWrongBranch = await request(`/api/decisions/${d.id}/revert`, 'POST');
+  assert.equal(webWrongBranch.code, 409);
+  assert.match(webWrongBranch.body.error, /other[\s\S]*main/);
+  assert.equal(git(project, 'rev-parse', 'HEAD').trim(), otherHead);
+  assert.equal(D.getDecision(d.id).status, 'active');
+
+  // 2) 在 other 分支多提一个提交，再切回 main；测旧记录（无 branch，默认 main）但提交不是 HEAD 祖先
+  fs.writeFileSync(path.join(project, 'only-other.txt'), '仅在 other\n');
+  git(project, 'add', 'only-other.txt');
+  git(project, 'commit', '-qm', 'other 独有提交');
+  const otherOnlySha = git(project, 'rev-parse', 'HEAD').trim();
+
+  const legacy = D.recordDecision({
+    project: '甲',
+    repo: project,
+    level: 'big',
+    kind: 'merge',
+    what: '旧记录无 branch 字段',
+    why: '测试默认 main 与祖先校验',
+    commit: otherOnlySha,
+    inbox: false,
+    notify: false,
+  });
+  assert.equal(legacy.branch, undefined);
+  // 当前在 other，旧记录默认要求在 main
+  const legacyWrongBranch = await request(`/api/decisions/${legacy.id}/revert`, 'POST');
+  assert.equal(legacyWrongBranch.code, 409);
+  assert.match(legacyWrongBranch.body.error, /main/);
+
+  // 切回 main，但 otherOnlySha 不是 main 的祖先
+  git(project, 'checkout', '-q', 'main');
+  const notAncestor = await request(`/api/decisions/${legacy.id}/revert`, 'POST');
+  assert.equal(notAncestor.code, 409);
+  assert.match(notAncestor.body.error, /历史/);
+  assert.equal(git(project, 'rev-parse', 'HEAD').trim(), mainSha);
+  assert.equal(D.getDecision(legacy.id).status, 'active');
+
+  // 3) .git/rebase-merge 存在时拒绝撤回
+  const rebaseDir = path.join(project, '.git', 'rebase-merge');
+  fs.mkdirSync(rebaseDir, { recursive: true });
+  try {
+    const rebasing = await request(`/api/decisions/${d.id}/revert`, 'POST');
+    assert.equal(rebasing.code, 409);
+    assert.match(rebasing.body.error, /rebase/);
+    assert.equal(git(project, 'rev-parse', 'HEAD').trim(), mainSha);
+    assert.equal(D.getDecision(d.id).status, 'active');
+  } finally {
+    fs.rmSync(rebaseDir, { recursive: true, force: true });
+  }
+
+  // 4) 回到正常 main 状态后可以正常撤回
+  const okRes = await request(`/api/decisions/${d.id}/revert`, 'POST');
+  assert.equal(okRes.code, 200);
+  assert.equal(D.getDecision(d.id).status, 'reverted');
+  assert.equal(fs.readFileSync(path.join(project, 'a.txt'), 'utf8'), '原始版本\n');
+});
+
+test('网页接口撤回或推翻合并决定时，仓库锁被占最多等 3 秒即返回 409', async (t) => {
+  const f = await setupRepo(t);
+  const { C, D, project, run, writeJob } = f;
+
+  const jid = await writeJob('【写 a.txt：锁测试版】');
+  assert.equal(run(['adopt', jid, '测网页锁超时']).status, 0);
+  const d = D.listDecisions()[0];
+  const inboxItem = D.ensureDecisionInbox(d, { notify: () => {} });
+  assert.ok(inboxItem);
+
+  const realRepo = fs.realpathSync(project);
+  const lockDir = path.join(C.STATE, 'locks', crypto.createHash('sha1').update(realRepo).digest('hex').slice(0, 12)) + '.lock';
+  fs.mkdirSync(lockDir, { recursive: true });
+  fs.writeFileSync(path.join(lockDir, 'owner-busy'), JSON.stringify({ pid: process.pid, t: Date.now() }));
+  t.after(() => fs.rmSync(lockDir, { recursive: true, force: true }));
+
+  const request = await api(f);
+
+  const t0 = Date.now();
+  const r1 = await request(`/api/decisions/${d.id}/revert`, 'POST');
+  const elapsed1 = Date.now() - t0;
+  assert.equal(r1.code, 409);
+  assert.equal(r1.body.error, '有对话正在合并，稍后再撤回');
+  assert.ok(elapsed1 >= 2500 && elapsed1 < 15000, `网页撤回等待时长应约 3 秒，实际 ${elapsed1}ms`);
+
+  const t1 = Date.now();
+  const r2 = await request(`/api/inbox/${inboxItem.id}/choose`, 'POST', { index: 0 });
+  const elapsed2 = Date.now() - t1;
+  assert.equal(r2.code, 409);
+  assert.equal(r2.body.error, '有对话正在合并，稍后再撤回');
+  assert.ok(elapsed2 >= 2500 && elapsed2 < 15000, `待处理推翻等待时长应约 3 秒，实际 ${elapsed2}ms`);
+  assert.equal(C.getInbox(inboxItem.id).status, 'open');
+  assert.equal(D.getDecision(d.id).status, 'active');
 });
