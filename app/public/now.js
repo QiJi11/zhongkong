@@ -1,6 +1,6 @@
 'use strict';
 // 「现在」：先回答现在怎么样了——主控在干嘛、派出去的活到哪了、什么在等你；全部任务压成一条进度线。
-const importantEvents = new Set(['dispatch', 'return', 'adopt', 'discard', 'permission', 'ask', 'watchdog', 'failover']);
+const importantEvents = new Set(['dispatch', 'return', 'adopt', 'discard', 'permission', 'ask', 'watchdog', 'failover', 'project']);
 function importantEvent(e) {
   if (e.event === 'notification') return e.waitKind === 'permission';
   if (e.event === 'answered') return !!e.auto;
