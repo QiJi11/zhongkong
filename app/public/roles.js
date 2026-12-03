@@ -28,6 +28,7 @@
   // 在会议里由固定席位代表（模型按会议设置）或不参会的职位，职位上的模型用不到（名单在 app.js）
   const MEETING_FIXED = { has: (id) => MEETING_COVERED.has(id) || MEETING_NO_JOIN.has(id) };
   const COLORS = ['#7b8494', '#4f4fc4', '#d6457a', '#2f62d6', '#1f8a64', '#d49a12', '#8a4fd1', '#1e8fa8', '#e0742f', '#c2410c'];
+  const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
   let sig = '';
   let tab = 'roles'; // 职位 | 技能库
   let queue = Promise.resolve(); // 技能库里点开关，一个一个排着存
@@ -73,7 +74,12 @@
     if (r.main) tags.push(h('span', { class: 'tag main', text: '主控' }));
     if (r.readOnly) tags.push(h('span', { class: 'tag', text: '只读' }));
     const cov = S.covers?.[r.id];
-    if (cov) tags.push(h('span', { class: 'tag cover', text: `${standIn(cov.engine)}顶班` }));
+    if (cov) {
+      const tip = cov.until ? `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` : `现在由${standIn(cov.engine)}顶班`;
+      tags.push(h('span', { class: 'tag cover', text: `${tempName()}顶班`, title: tip }));
+    }
+    const model = prettyModel(r.model);
+    const footTip = [model, r.modeLabel].filter(Boolean).join(' · ');
     const el = h(
       'div',
       { class: 'badge' },
@@ -83,9 +89,15 @@
         { class: 'badge-card', tabindex: '0', role: 'button', 'aria-label': `编辑职位：${r.name}`, onclick: () => edit(r), onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), edit(r)) },
         h('div', { class: 'slot' }),
         h('div', { class: 'portrait' }, fig, h('span', { class: 'engine-tag', text: r.engineLabel })),
-        h('div', { class: 'badge-body' }, h('div', { class: 'bn' }, h('h3', { text: r.name }), ...tags), h('p', { text: r.desc || '未填写职责' })),
+        h('div', { class: 'badge-body' }, h('div', { class: 'bn' }, h('h3', { text: r.name, title: r.name }), ...tags), h('p', { text: r.desc || '未填写职责' })),
         skillTags(r),
-        h('div', { class: 'badge-foot' }, h('span', { class: 'edot', style: { '--eng': ENGINE_COLOR[r.engine] } }), h('b', { text: prettyModel(r.model) }), `· ${r.modeLabel || ''}`),
+        h(
+          'div',
+          { class: 'badge-foot', title: footTip },
+          h('span', { class: 'edot', style: { '--eng': ENGINE_COLOR[r.engine] } }),
+          h('b', { text: model }),
+          r.modeLabel ? h('span', { class: 'mode', text: `· ${r.modeLabel}` }) : null,
+        ),
       ),
     );
     el.style.setProperty('--tint', r.color);
@@ -523,7 +535,6 @@
     mainBox.addEventListener('change', syncModel);
     // 额度快用完时：自动交给谁顶班、先问我、不换；也能现在就让别家顶班或提前还回去。主控兼任的 Claude 职位换不了人，不显示
     const engineName = (e) => S.engines?.[e]?.label || e;
-    const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
     const onLow = h('select');
     const coverInfo = h('small', { class: 'model-note' });
     const coverRow = h('div', { class: 'field' }, h('span', { text: '额度快用完时' }), onLow, coverInfo);

@@ -281,8 +281,8 @@ button.side-label { width: 100%; border: 0; background: none; text-align: left; 
 html.is-app .card-head { -webkit-app-region: drag; }
 html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region: no-drag; }
 .head-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1; }
-.head-title h1 { flex: 0 1 auto; min-width: 2em; max-width: 60%; margin: 0; font-size: 16px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.head-title .sub { flex: 0 100 auto; min-width: 0; color: var(--ink3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head-title h1 { flex: 0 1 auto; min-width: 0; max-width: 60%; margin: 0; font-size: 16px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head-title .sub { flex: 1 1 0; min-width: 0; color: var(--ink3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .head-acts { display: flex; gap: 6px; flex: 1; justify-content: flex-end; }
 .pill {
   display: inline-flex;
@@ -351,6 +351,8 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .icon-btn .i { width: 18px; height: 18px; }
 .tag {
   display: inline-block;
+  flex: none;
+  max-width: 100%;
   padding: 0 6px;
   border-radius: 5px;
   font-size: 11px;
@@ -358,6 +360,8 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
   background: var(--sunk);
   color: var(--ink2);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tag.main { background: color-mix(in srgb, var(--claude) 15%, transparent); color: color-mix(in srgb, var(--claude) 80%, var(--ink)); }
 .tag.cover { background: color-mix(in srgb, var(--st-review) 14%, transparent); color: var(--st-review); }
@@ -823,12 +827,15 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 /* ---------- 职位页 ---------- */
 .roles-scroll { flex: 1; overflow-y: auto; padding: 18px 26px 40px; }
 .badge-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 30px 20px; }
-.badge { position: relative; padding-top: 46px; transform-origin: 50% 0; }
+.badge { position: relative; display: flex; flex-direction: column; padding-top: 46px; transform-origin: 50% 0; }
 .badge:hover { animation: swing 1.1s ease-in-out; }
 @keyframes swing { 25% { transform: rotate(1.6deg); } 60% { transform: rotate(-1.1deg); } 85% { transform: rotate(0.4deg); } }
 .lanyard { position: absolute; left: 50%; top: 0; width: 96px; height: 56px; transform: translateX(-50%); pointer-events: none; }
 .badge-card {
   position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   border-radius: 18px;
   background: var(--card);
   box-shadow: 0 0 0 1px var(--line), 0 14px 30px rgba(28, 34, 80, 0.12), 0 2px 4px rgba(28, 34, 80, 0.05);
@@ -850,6 +857,7 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 }
 .portrait {
   position: relative;
+  flex: none;
   aspect-ratio: 1 / 1.02;
   background:
     radial-gradient(120% 80% at 50% 100%, color-mix(in srgb, var(--tint) 30%, transparent), transparent 70%),
@@ -870,20 +878,24 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
 }
 .badge-body { padding: 12px 14px 12px; }
-.badge-body .bn { display: flex; align-items: center; gap: 6px; }
-.badge-body h3 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: 0.01em; }
+.badge-body .bn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.badge-body h3 { flex: none; max-width: 100%; margin: 0; font-size: 17px; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .badge-body p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--ink2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; min-height: 4.6em; }
 .badge-foot {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: none;
+  margin-top: auto;
   padding: 9px 14px;
   border-top: 1px dashed var(--line2);
   font-size: 12px;
   color: var(--ink3);
+  overflow: hidden;
 }
-.badge-foot .edot { width: 7px; height: 7px; border-radius: 50%; background: var(--eng); }
-.badge-foot b { color: var(--ink2); font-weight: 550; }
+.badge-foot .edot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--eng); }
+.badge-foot b { flex: none; max-width: calc(100% - 13px); color: var(--ink2); font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge-foot .mode { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .badge.add .badge-card { display: grid; place-items: center; min-height: 360px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--line2); color: var(--ink3); }
 .badge.add .badge-card:hover { color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .badge.add .i { width: 30px; height: 30px; }
