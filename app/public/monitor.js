@@ -78,6 +78,8 @@ function eventLine(e, mainRecent = false) {
       return { who: main, text: '开始了新对话' };
     case 'end':
       return { who: main, text: '对话结束了' };
+    case 'compact':
+      return { who: main, text: '正在整理对话' };
     case 'resume':
       // 等你批准之后接着往下做：让「等你批准」那一条有个下文
       return { who: main, text: '继续工作了' };
@@ -161,14 +163,14 @@ function eventLine(e, mainRecent = false) {
       return null;
     }
     case 'report': {
-      // 首席财务官出的日报、周报（不属于哪个项目，只在「历史 → 事件」里看得到）。id 是那一天、或那一周周一的 YYYY-MM-DD
+      // 首席财务官出的日报、最近 7 天报告、旧周报（不属于哪个项目，只在「历史 → 事件」里看得到）。id 是那一天或起始日的 YYYY-MM-DD
       const who = roleById('cfo') || main;
       const [y, m, d] = String(e.id || '').split('-').map(Number);
       if (!d) return null;
       const end = new Date(y, m - 1, d + 6);
-      const weekly = e.kind === 'weekly';
-      const when = weekly ? `${m}月${d}日–${end.getMonth() + 1}月${end.getDate()}日` : `${m}月${d}日`;
-      const name = weekly ? '周报' : '日报';
+      const multi = e.kind === '7d' || e.kind === 'weekly';
+      const when = multi ? `${m}月${d}日–${end.getMonth() + 1}月${end.getDate()}日` : `${m}月${d}日`;
+      const name = e.kind === '7d' ? '最近 7 天报告' : e.kind === 'weekly' ? '周报' : '日报';
       if (e.status === 'done') return { who, text: `已生成 ${when} ${name}${e.headline ? '：' + firstLine(e.headline, 60) : ''}`, cls: 'good' };
       if (e.status === 'closed') return { who, text: `${when} 休市，无业务用量` };
       if (e.status === 'text-failed') return { who, text: `${when} ${name}的文字解读生成失败，已保留数据图表`, cls: 'bad' };

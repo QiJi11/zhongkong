@@ -18,6 +18,9 @@ import { modelCatalog, modelLabels } from '../lib/models.mjs';
 import { claudeUsage, codexUsage, engineUsage, lowQuota, refreshClaudeUsage, refreshGeminiUsage } from '../lib/usage.mjs';
 import { allPauseStates, resumePause, watchPause } from '../lib/pause.mjs';
 import { dispatchQueuedJobs } from '../lib/zk.mjs';
+import { projectStage } from '../lib/project-stage.mjs';
+import { avatarEntryMeta } from '../lib/avatar-meta.mjs';
+import { buildSidebar } from '../lib/sidebar.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -39,6 +42,7 @@ function avatarLibrary() {
       url,
       faceUrl: head ? `/avatars/${encodeURIComponent(path.basename(head.file))}` : url,
       crop: { face: head ? head.crop || ['cover', 50, 50] : v.face || ['cover', 50, 20], card: v.card || ['cover', 50, 0] },
+      ...avatarEntryMeta(AVATARS, file, v, head, url),
     });
   }
   return out;
@@ -72,8 +76,8 @@ if (!/UTF-?8/i.test(process.env.LANG || '')) process.env.LANG = 'en_US.UTF-8';
 // 一个状态文件都还没有（刚升级、还没有对话触发过新钩子）时，退回按事件文件里每个项目的最后一件事算。
 // 事件到状态的对应（STATE_OF_EVENT、isSessionEvent，含 resume：批准以后接着干活）在 lib/feed.mjs。
 // 等批准不改项目状态（之前在干活就还是干活中），还没批准的对话单独列在每个项目的 approvals 里
-function projectStates(records) {
-  return records ? projectSessionStates(records) : projectEventStates(C.recentEvents());
+function projectStates(records, events) {
+  return records ? projectSessionStates(records) : projectEventStates(events ?? C.recentEvents());
 }
 
 // 这个项目开着的每个主控对话（页面上两个及以上时按对话分开显示）：字段见开发说明的 projects[].sessions。
@@ -97,8 +101,10 @@ function snapshotState() {
   const usage = engineUsage();
   cfg = C.loadConfig();
   const records = C.readSessionStates();
-  const states = projectStates(records);
+  const events = C.recentEvents();
+  const states = projectStates(records, events);
   const jobs = C.listJobs(200);
+  const inbox = C.listInbox();
   const contexts = claudeContexts();
   const lib = avatarLibrary();
   const rolesSnap = C.rolesSnapshot();
@@ -109,6 +115,7 @@ function snapshotState() {
     return {
       ...p,
       state,
+      stage: projectStage({ project: p.name, inbox, sessions: records, events, jobs, now: nowMs }),
       since: s?.since ?? null,
       approvals: s?.approvals || [],
       mainAction: state === 'working' ? mainActionFor(p, s.transcript) : null,
@@ -123,7 +130,7 @@ function snapshotState() {
     // 技能证据和调用统计只在历史接口取，避免随状态轮询重复传输。
     jobs: jobs.map(({ assignedSkills, actualModel, usage, toolCount, errorCount, firstError, skills, context, ...j }) =>
       ({ ...j, title: jobTitle(j.task), task: j.task?.length > 4000 ? j.task.slice(0, 4000) + '…' : j.task })),
-    inbox: C.listInbox(),
+    inbox,
     archived: C.listArchived(),
     rolesVersion: rolesSnap.version,
     roles: rolesSnap.roles.map((r) => {
@@ -305,7 +312,7 @@ async function handleApi(req, res, url) {
   if (method === 'GET' && parts[1] === 'reports') {
     if (parts.length === 2) {
       const kind = url.searchParams.get('kind');
-      if (!['daily', 'weekly'].includes(kind)) return send(res, 400, { error: '请选择日报或周报' });
+      if (!['daily', '7d', 'weekly'].includes(kind)) return send(res, 400, { error: '请选择日报、最近 7 天或周报' });
       return send(res, 200, { items: listReports(kind) });
     }
     const report = parts.length === 4 && getReport(parts[2], parts[3]);
@@ -385,6 +392,10 @@ async function handleApi(req, res, url) {
 
   if (method === 'GET' && parts[1] === 'state') {
     return send(res, 200, snapshotState());
+  }
+
+  if (method === 'GET' && parts[1] === 'sidebar' && parts.length === 2) {
+    return send(res, 200, buildSidebar({ record: true }));
   }
 
   if (parts[1] === 'roles' && parts[2] === 'arrange' && method === 'POST' && parts.length === 3) {
@@ -623,6 +634,10 @@ export const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET') return send(res, 405, '不支持', 'text/plain; charset=utf-8');
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const html = C.readText(path.join(PUBLIC, 'index.html')).replace('__ZK_TOKEN__', TOKEN);
+      return send(res, 200, html, MIME['.html']);
+    }
+    if (url.pathname === '/sidebar' || url.pathname === '/sidebar.html') {
+      const html = C.readText(path.join(PUBLIC, 'sidebar.html')).replace('__ZK_TOKEN__', TOKEN);
       return send(res, 200, html, MIME['.html']);
     }
     if (url.pathname.startsWith('/avatars/')) {

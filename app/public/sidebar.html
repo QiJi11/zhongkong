@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="zk-token" content="__ZK_TOKEN__" />
+  <meta name="color-scheme" content="light dark" />
+  <title>中控侧边栏</title>
+  <link rel="stylesheet" href="/sidebar.css" />
+</head>
+<body>
+  <div class="sb-root" id="sbRoot" data-state="collapsed">
+    <div class="sb-pill" id="sbPill" role="button" tabindex="0" aria-label="展开中控侧边栏">
+      <span class="sb-badge" id="sbBadge" hidden>0</span>
+      <div class="sb-dots" id="sbDots" aria-label="三家额度状态">
+        <span class="sb-dot gray" data-engine="claude" title="Claude：读取中"></span>
+        <span class="sb-dot gray" data-engine="codex" title="Codex：读取中"></span>
+        <span class="sb-dot gray" data-engine="gemini" title="Gemini：读取中"></span>
+      </div>
+    </div>
+
+    <aside class="sb-drawer" id="sbDrawer" aria-label="中控速览" aria-hidden="true">
+      <header class="sb-head">
+        <button class="sb-brand" id="sbOpenMain" type="button" title="打开中控主窗口">
+          <span class="sb-title">中控</span>
+          <span class="sb-summary" id="sbSummary">读取中…</span>
+        </button>
+      </header>
+      <div class="sb-body" id="sbBody">
+        <section class="sb-sec">
+          <div class="sb-sec-h"><span>正在干活</span><span class="sb-sec-n" id="sbWorkCount"></span></div>
+          <div class="sb-list" id="sbWorking"></div>
+        </section>
+        <section class="sb-sec">
+          <div class="sb-sec-h"><span>三家额度</span></div>
+          <div class="sb-quotas" id="sbQuotas"></div>
+        </section>
+        <section class="sb-sec">
+          <div class="sb-sec-h"><span>等你处理</span><span class="sb-sec-badge" id="sbWaitCount" hidden>0</span></div>
+          <div class="sb-list" id="sbWaiting"></div>
+        </section>
+      </div>
+    </aside>
+  </div>
+  <script src="/sidebar.js"></script>
+</body>
+</html>
