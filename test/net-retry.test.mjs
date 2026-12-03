@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fixture, lines, until } from './fixture.mjs';
-import { isNetworkError, networkPlan } from '../lib/net-retry.mjs';
+import { FATAL_PREFIX, isNetworkError, networkPlan } from '../lib/net-retry.mjs';
 
 const message = 'There was a network issue connecting to the server, please try again.';
 const geminiError = lines('error: ' + message,
@@ -35,6 +35,30 @@ test('三家工具的网络诊断触发重试，额度、权限、成功、停�
   assert.equal(isNetworkError('codex', lines({ type: 'item.completed', item: { type: 'command_execution', aggregated_output: 'ECONNRESET' } },
     { type: 'turn.failed', error: { message: 'invalid model' } }), 1), false);
   assert.equal(isNetworkError('gemini', lines({ event: 'step_update', step_update: { text_delta: geminiError } }, 'error: invalid model'), 3), false);
+});
+
+test('只看最后那条致命错误：中途自己恢复过的网络报错，不会让别的原因的失败被认成断网', () => {
+  // Codex 原始输出：中途断流、自己重连上了，最后因为上下文用满失败
+  const codexLog = lines(
+    { type: 'error', message: 'Reconnecting... 1/5 (stream disconnected before completion: error sending request)' },
+    { type: 'error', message: 'stream disconnected, retrying' },
+    { type: 'item.completed', item: { type: 'agent_message', text: '接着做' } },
+    { type: 'turn.failed', error: { message: 'context window exceeded' } });
+  assert.equal(isNetworkError('codex', codexLog, 1), false);
+  // 运行器攒下的诊断（errorText）：中途有一条没带 retrying 字样、后来恢复了的 ECONNRESET，最后模型拒答
+  const runner = ['error: ECONNRESET', 'error: {"message":"stream disconnected, retrying"}',
+    FATAL_PREFIX + '{"message":"model refused to answer"}'].join('\n');
+  assert.equal(isNetworkError('codex', runner, 1), false);
+  assert.equal(networkPlan({ kind: 'codex' }, runner, 1, { netRetry: { max: 3, delaysMin: [1, 3, 10] } }), null);
+  // Claude：中途 529 自己重试过，最后提示词太长
+  assert.equal(isNetworkError('claude', lines(
+    { type: 'system', subtype: 'api_error', error: 'API Error: 529 overloaded_error, retrying in 5s' },
+    { type: 'result', is_error: true, result: 'Prompt is too long' }), 1), false);
+  // 最后那条致命错误确实是断网的，照样认
+  assert.ok(isNetworkError('codex', ['error: {"message":"invalid model"}',
+    FATAL_PREFIX + '{"message":"stream disconnected before completion"}'].join('\n'), 1));
+  assert.ok(isNetworkError('codex', lines({ type: 'error', message: 'stream disconnected, retrying' },
+    { type: 'turn.failed', error: { message: 'stream disconnected before completion' } }), 1));
 });
 
 test('重试到期时间按第几次分别读取设置', async (t) => {
@@ -169,6 +193,57 @@ test('重连后遇到额度错误走小时工接替，等待结果保留断网�
   assert.match(out, /中途网络断了 1 次，自动重试后做完/);
   assert.match(out, /中途换过人/);
   assert.match(out, /----- 回复 -----\n接替后完成/);
+});
+
+test('网络重试派出新单后，对原单号 zk stop 停的是正在跑的重试单', async (t) => {
+  const { C, zk, id } = await dispatch(t, `
+    sid();
+    if (!args.includes('--conversation')) fail();
+    else setTimeout(done, 60000);
+  `, [0, 0, 0]);
+  const retryId = await until(() => C.getJob(id).retriedBy, 10000);
+  assert.ok(retryId, '应派出网络重试单');
+  assert.ok(await until(() => C.getJob(retryId)?.status === 'running' && C.getJob(retryId).pid > 0, 10000));
+  assert.equal(C.getJob(id).status, 'failed');
+  const out = zk(['stop', id]);
+  assert.match(out, new RegExp(`工单 ${id} 已经由 ${retryId} 接着做，停的是 ${retryId}`));
+  assert.match(out, new RegExp(`已让工单 ${retryId} 停下`));
+  assert.doesNotMatch(out, /已经是「/);
+  assert.equal(await until(() => C.getJob(retryId).status === 'stopped', 10000), true);
+  assert.equal(C.getJob(id).status, 'failed');
+});
+
+test('等完以后工单锁一直拿不到：旧单不再停在等重试，任务图标受阻、进待处理', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const N = await import(path.join(f.home, 'lib/net-retry.mjs'));
+  C.addTask('甲', { title: '写两段文字', who: 'backend' });
+  const id = 'cx-1203-000000-ab01';
+  C.saveJob({ id, kind: 'codex', mode: 'write', status: 'failed', retrying: true, networkError: true, netRetryAt: Date.now(),
+    statusNote: '网络断了，第 1 次自动重试', project: '甲', taskId: 't1', cwd: f.project, task: '写两段文字',
+    started: C.now(), ended: C.now(), role: { id: 'backend', name: '后端大师' }, warnings: [] });
+  const graph = C.loadTasks('甲');
+  Object.assign(graph.tasks[0], { status: 'doing', jobs: [id] });
+  C.writeJSON(C.tasksFile('甲'), graph);
+  // 另一个还活着的进程一直拿着这一单的锁
+  const lock = C.jobFile(id) + '.lock';
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, 'owner-test'), JSON.stringify({ pid: process.pid, t: Date.now() }));
+  t.after(() => fs.rmSync(lock, { recursive: true, force: true }));
+  let followed = false;
+  await N.retryNetworkJob(C.getJob(id), { at: Date.now(), count: 1, fresh: false },
+    () => { followed = true; return { id: 'cx-never' }; }, 'codex-worker');
+  fs.rmSync(lock, { recursive: true, force: true });
+  const job = C.getJob(id);
+  assert.equal(followed, false);
+  assert.deepEqual([job.status, job.retrying, job.retriedBy], ['failed', undefined, undefined]);
+  assert.match(job.retryError, /正忙/);
+  assert.match(job.statusNote, /自动重试没能启动/);
+  assert.equal(C.loadTasks('甲').tasks[0].status, 'blocked');
+  const inbox = C.listInbox();
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].key, `net-retry:${id}`);
+  assert.match(inbox[0].detail, new RegExp(`codex-worker resume ${id}`));
 });
 
 test('紧急会议暂停等待中的网络重试，散会后接回原任务', async (t) => {

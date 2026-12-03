@@ -354,6 +354,88 @@ test('三家都暂停时外派任务排队且不打断已在跑的任务；恢�
   assert.equal(C.getJob(qid3).status, 'stopped');
 });
 
+test('关掉接力时，暂停的那家的活进排队、不换人；额度恢复后由它自己做', async (t) => {
+  const f = await fixture(t);
+  const { C, project, zk } = f;
+  const { Z } = await load(f);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: project, encoding: 'utf8' });
+  git('init', '-q');
+  fs.writeFileSync(path.join(project, 'a.txt'), 'init');
+  git('add', '-A');
+  git('commit', '-qm', 'init');
+
+  const fake = installFakeEngines(f);
+  f.config({
+    pause: { threshold: 90 },
+    failover: { enabled: false, order: ['claude', 'codex', 'gemini'], writeOrder: ['gemini', 'codex', 'claude'] },
+    claude: { command: fake.claude },
+    codex: { command: fake.codex },
+    gemini: { command: fake.gemini },
+  });
+  const now = Date.now();
+  writeCodexRollout(f, { short: 91, shortReset: now + HOUR });
+
+  const out = zk(['role', '后端大师', project, '修改配置']);
+  assert.match(out, /排队中：额度暂停/);
+  const id = out.match(/工单号：(\S+)/)[1];
+  const job = C.getJob(id);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.statusNote, '排队中：额度暂停');
+  assert.deepEqual([job.kind, job.coveringFor], ['codex', undefined]);
+  assert.ok(job.warnings.some((w) => /关掉了接力，不换人/.test(w)), job.warnings.join('\n'));
+  assert.equal(job.pid, undefined);
+
+  // 定时检查：Codex 还在暂停，接力关着，也不换给空着的 Gemini、Claude
+  assert.deepEqual(Z.dispatchQueuedJobs({ usage: mkUsage('codex', { short: 91, shortReset: now + HOUR }) }), []);
+  assert.equal(C.getJob(id).status, 'queued');
+  assert.equal(fake.readCalls('gemini').length + fake.readCalls('claude').length + fake.readCalls('codex').length, 0);
+
+  // Codex 恢复后由它自己做
+  assert.deepEqual(Z.dispatchQueuedJobs({ usage: mkUsage('codex', { short: 10, shortReset: now + HOUR }) }).map((j) => j.id), [id]);
+  assert.equal(await until(() => C.getJob(id)?.status !== 'running' && C.getJob(id)?.status, 8000), 'done');
+  assert.deepEqual([C.getJob(id).kind, C.getJob(id).coveringFor], ['codex', undefined]);
+  assert.equal(fake.readCalls('gemini').length + fake.readCalls('claude').length, 0);
+  assert.equal(fake.readCalls('codex').length, 1);
+});
+
+test('取消排队单时在锁里复查：刚被派出去的照正在跑的停，不把状态盖成已停止', async (t) => {
+  const f = await fixture(t);
+  const { C, project } = f;
+  const id = 'gm-1203-000000-q001';
+  C.saveJob({ id, kind: 'gemini', mode: 'read', status: 'queued', queueReason: 'pause', statusNote: '排队中：额度暂停',
+    project: '甲', cwd: project, task: '排队的活', started: C.now(), queuedAt: C.now(), warnings: [] });
+  // 假装是被派出去的运行器：单独一个进程组
+  const runner = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore' });
+  t.after(() => { try { process.kill(-runner.pid, 'SIGKILL'); } catch {} });
+  const runnerExit = new Promise((resolve) => runner.once('exit', (code, signal) => resolve(signal)));
+
+  // 定时检查正拿着这一单的锁
+  const lock = C.jobFile(id) + '.lock';
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, 'owner-test'), JSON.stringify({ pid: process.pid, t: Date.now() }));
+  t.after(() => fs.rmSync(lock, { recursive: true, force: true }));
+
+  const stop = spawn(process.execPath, [path.join(f.home, 'lib/zk.mjs'), 'stop', id], { cwd: project, env: f.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => { try { stop.kill('SIGKILL'); } catch {} });
+  let stdout = '';
+  stop.stdout.setEncoding('utf8');
+  stop.stdout.on('data', (d) => { stdout += d; });
+  const stopDone = new Promise((resolve) => stop.once('close', resolve));
+
+  // zk stop 读到「排队中」后在等锁；这期间定时检查把它派了出去，然后放开锁
+  await new Promise((r) => setTimeout(r, 1500));
+  C.saveJob({ ...C.getJob(id), status: 'running', pid: runner.pid, queueReason: undefined, statusNote: undefined, started: C.now() });
+  fs.rmSync(lock, { recursive: true, force: true });
+
+  assert.equal(await stopDone, 0);
+  assert.match(stdout, new RegExp(`已让工单 ${id} 停下`));
+  assert.doesNotMatch(stdout, /已取消排队中的工单/);
+  const job = C.getJob(id);
+  assert.deepEqual([job.status, job.stopRequested], ['running', true], '状态留给运行器收尾时写，不被直接盖成已停止');
+  const signal = await Promise.race([runnerExit, new Promise((r) => setTimeout(() => r('timeout'), 5000))]);
+  assert.equal(signal, 'SIGTERM', '正在跑的运行器收到了停止信号');
+});
+
 test('网页接口：/api/state 返回 pauses，POST /api/pause/resume 和待处理「继续」恢复派活并派出排队任务', async (t) => {
   const f = await fixture(t);
   const { C, project, zk } = f;

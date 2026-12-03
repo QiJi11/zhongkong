@@ -273,6 +273,46 @@ test('已经是项目的不重复注册，不覆盖已有任务图', async (t) =
   assert.deepEqual(C.loadTasks('二次测试').tasks.map((x) => x.title), ['必须保留的任务']);
 });
 
+test('General 下平铺、没有 .zhongkong.json 的老项目开对话：不新增注册记录、不改设置、不发动态', async (t) => {
+  const { C, root, home, env } = await fixture(t);
+
+  // 1. 早就在用的老项目：有任务图
+  const withTasks = path.join(root, '老项目');
+  fs.mkdirSync(withTasks, { recursive: true });
+  fs.mkdirSync(path.dirname(C.tasksFile('老项目')), { recursive: true });
+  C.writeJSON(C.tasksFile('老项目'), { project: '老项目', next: 2, tasks: [{ id: 't1', title: '旧任务', status: 'todo', who: 'claude', after: [] }] });
+  // 2. 早就在用的老项目：装中控时已经写过项目设置（带中控的钩子）
+  const withSettings = path.join(root, '老设置');
+  fs.mkdirSync(withSettings, { recursive: true });
+  C.writeProjectSettings(withSettings);
+  const settingsFile = path.join(withSettings, C.PROJECT_SETTINGS);
+  const settingsBefore = fs.readFileSync(settingsFile, 'utf8');
+  const mtimeBefore = fs.statSync(settingsFile).mtimeMs;
+
+  for (const dir of [withTasks, withSettings]) {
+    assert.ok(C.listProjects().some((p) => !p.missing && fs.realpathSync(p.dir) === fs.realpathSync(dir)), '开对话前已经在项目列表里');
+  }
+  fireStart(home, env, withTasks, 'old-1');
+  fireStart(home, env, withTasks, 'old-2');
+  fireStart(home, env, withSettings, 'old-3');
+
+  assert.deepEqual(Auto.readRegistry(C.STATE), [], '不新增注册记录');
+  assert.equal(fs.existsSync(path.join(withTasks, C.PROJECT_SETTINGS)), false, '不改老项目的设置');
+  assert.equal(fs.readFileSync(settingsFile, 'utf8'), settingsBefore);
+  assert.equal(fs.statSync(settingsFile).mtimeMs, mtimeBefore);
+  assert.deepEqual(C.recentEvents().filter((e) => e.event === 'project' && e.action === 'register'), [], '不发「新项目接上了」');
+  assert.deepEqual(C.loadTasks('老项目').tasks.map((x) => x.title), ['旧任务']);
+  assert.equal(C.projectOf(withTasks), '老项目');
+  assert.equal(C.projectOf(withSettings), '老设置');
+  assert.equal(C.listProjects().find((p) => p.name === '老项目').auto, undefined);
+
+  // 单看 isRegisteredProject：项目列表里有同一个目录（不是 missing）就算已注册
+  const projects = C.listProjects();
+  assert.equal(Auto.isRegisteredProject(withTasks, { projects, stateDir: C.STATE, projectMeta: C.PROJECT_META }), true);
+  const missing = projects.map((p) => (p.name === '老项目' ? { ...p, missing: true } : p));
+  assert.equal(Auto.isRegisteredProject(withTasks, { projects: missing, stateDir: C.STATE, projectMeta: C.PROJECT_META }), false);
+});
+
 test('跨项目派活记到发起的项目：targetProject、任务图、事件、通知、共享上下文与续接都按发起项目走', async (t) => {
   const { C, H, root, home, env, config } = await fixture(t);
   const dirA = path.join(root, '项目A');
