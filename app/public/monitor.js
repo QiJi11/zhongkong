@@ -90,8 +90,9 @@ function eventLine(e, mainRecent = false) {
       const to = evWorker(e);
       const text = j?.title || e.text || '';
       const task = e.round ? `第 ${e.round} 轮审查` : mainRecent ? text : firstLine(text, 70);
-      if (mainRecent) return { who: main, text: `→ ${whoName(to)}${coverSuffix(j)}：${task}${tid}` };
-      return { who: main, to, text: `${isCover(j) ? coverText(j) + ' · ' : ''}${task}${tid}` };
+      const qTag = e.queued ? '（排队中：额度暂停）' : '';
+      if (mainRecent) return { who: main, text: `→ ${whoName(to)}${coverSuffix(j)}：${task}${qTag}${tid}` };
+      return { who: main, to, text: `${isCover(j) ? coverText(j) + ' · ' : ''}${task}${qTag}${tid}` };
     }
     case 'return': {
       const r = evWorker(e);
@@ -362,6 +363,10 @@ function processSteps(t) {
     const name = jobWorkerName(j);
     const start = new Date(j.started).getTime();
     steps.push({ t: start, cls: 'done', what: `${j.parent ? '接着让' : '派给'}${name}${coverSuffix(j)}：${jobKindBase(j)}` });
+    if (j.status === 'queued') {
+      steps.push({ t: start, cls: 'warn', what: `${name}排队中：额度暂停`, job: j });
+      continue;
+    }
     if (j.status === 'running') {
       steps.push({ t: start, cls: 'doing', what: `${name}在${jobKindBase(j)}`, clock: j.started, job: j, live: true });
       continue;
@@ -425,7 +430,7 @@ function processView(t) {
     steps.map((s) => {
       const when = s.span ? `${hhmm(s.span[0])}–${hhmm(s.span[1])} · ${dur(new Date(s.span[0]).toISOString(), new Date(s.span[1]).toISOString())}` : s.t ? hhmm(s.t) : '';
       const acts = [];
-      if (s.job && !s.live) acts.push(h('button', { class: 'link', type: 'button', text: s.job.changes || s.job.diffFile ? '看改动和结果' : '看结果', onclick: () => openJob(s.job.id) }));
+      if (s.job && !s.live) acts.push(h('button', { class: 'link', type: 'button', text: s.job.status === 'queued' ? '看详情' : s.job.changes || s.job.diffFile ? '看改动和结果' : '看结果', onclick: () => openJob(s.job.id) }));
       if (s.live) acts.push(h('button', { class: 'link', type: 'button', text: '看实时记录', onclick: () => openJob(s.job.id) }));
       return h(
         'li',

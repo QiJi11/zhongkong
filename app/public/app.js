@@ -349,13 +349,13 @@ function renderInbox() {
           { class: 'acts' },
           (it.choices || []).map((c, i) =>
             h('button', {
-              class: 'btn small' + (c.action === 'cover' && i === 0 ? ' primary' : ''),
+              class: 'btn small' + ((c.action === 'cover' && i === 0) || c.action === 'pause-resume' ? ' primary' : ''),
               type: 'button',
               text: c.label,
               onclick: async () => {
                 try {
                   await api(`/api/inbox/${enc(it.id)}/choose`, { method: 'POST', body: { index: i } });
-                  toast(c.action === 'cover' ? `已${c.label}顶班，额度恢复后自动换回来` : '已处理');
+                  toast(c.action === 'cover' ? `已${c.label}顶班，额度恢复后自动换回来` : c.action === 'pause-resume' ? '已恢复派活' : '已处理');
                   refresh();
                 } catch (e) {
                   toast(e.message, true);
@@ -868,7 +868,7 @@ function renderEngines() {
   // how：数据怎么更新（悬停说明）；none：还没读到额度时写什么
   const tile = (engine, raw, busy, how, none) => {
     const usage = raw && { ...raw, short: fresh(raw.short), long: fresh(raw.long) };
-    const later = engine === 'gemini' ? '10 分钟内自动更新' : '下次使用后更新';
+    const later = engine === 'gemini' ? '10 分钟内自动更新' : engine === 'claude' ? '5 分钟内自动更新' : '下次使用后更新';
     const lines = [quotaLine(usage?.short, usage?.shortLabel || '5 小时', later), quotaLine(usage?.long, usage?.longLabel || '7 天', later)].filter(Boolean);
     const head = [h('span', { class: 'en', text: ENGINE_NAME[engine] })];
     if (!lines.length) lines.push(h('div', { class: 'eq none', text: raw?.error || none, title: raw?.error ? how : '' }));
@@ -879,16 +879,17 @@ function renderEngines() {
       if (usage.updated) time.push(h('span', { class: 'et' + (old ? ' old' : ''), text: dataTime(usage.updated), title: how }));
       if (time.length) head.push(h('span', { class: 'etime' }, ...time));
     }
+    const pauseEl = typeof enginePauseNote === 'function' ? enginePauseNote(engine) : null;
     return h(
       'div',
-      { class: 'engine' + (busy ? ' busy' : ''), title: busy ? '工作中' : '' },
+      { class: 'engine' + (busy ? ' busy' : '') + (pauseEl ? ' paused' : ''), title: busy ? '工作中' : '' },
       ring(usage, face(engine), busy, ENGINE_COLOR[engine]),
-      h('div', { class: 'eb' }, h('div', { class: 'eh' }, ...head), ...lines),
+      h('div', { class: 'eb' }, h('div', { class: 'eh' }, ...head), ...lines, pauseEl),
     );
   };
   fill(
     $('engines'),
-    tile('claude', u.claude, claudeBusy, '用一次 Claude 后自动更新', '还没读到额度：用一次后自动显示'),
+    tile('claude', u.claude, claudeBusy, '活跃时每 5 分钟自动更新', '还没读到额度：活跃时自动显示'),
     tile('codex', u.codex, running('codex') > 0, '派一次外派任务后自动更新', '还没读到额度：用一次后自动显示'),
     tile('gemini', u.gemini, running('gemini') > 0, '每 10 分钟自动读一次', '还没读到额度：每 10 分钟自动读一次'),
   );
@@ -908,13 +909,22 @@ function memberStatus(r, p) {
   }
   const handed = running.find((j) => isCover(j) && seatRole(j)?.id === r.id);
   if (handed) return { cls: 'handed', text: `活外派给${jobWorkerName(handed)} · ${firstLine(handed.title || handed.task, 40)}`, job: handed };
+  const queued = S.jobs.find((j) => j.project === p.name && j.status === 'queued' && jobWorker(j)?.id === r.id);
+  if (queued) return { cls: 'needs', text: `排队中：额度暂停 · ${firstLine(queued.title || queued.task, 40)}`, job: queued };
   // 这一家额度用完、在冷却：派给这个职位的活会自动换小时工接替
   const cool = S.cooldowns?.[r.engine];
   if (cool && !r.main) return { cls: 'needs', text: `额度用完 · 约 ${Math.max(1, Math.ceil((cool.until - Date.now()) / 60000))} 分钟后恢复，派来的活由${tempName()}接替` };
   // 额度快用完：已经安排了顶班就写小时工在顶；还没安排就提醒（主控兼任的 Claude 职位换不了人，不写）
   const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
   const cov = S.covers?.[r.id];
-  if (cov) return { cls: '', text: `${standIn(cov.engine)}顶班中 · 约 ${hhmm(cov.until)} 换回来` };
+  if (cov && !S.pauses?.[cov.engine]?.paused) return { cls: '', text: `${standIn(cov.engine)}顶班中 · 约 ${hhmm(cov.until)} 换回来` };
+  const pause = S.pauses?.[r.engine];
+  if (pause?.paused && !r.main) {
+    return {
+      cls: 'needs',
+      text: pause.window === '7d' ? `已暂停派活 · 7 天额度 ${pause.pct}%，等你说继续` : `已暂停派活 · 5 小时额度 ${pause.pct}%${pause.resetAt ? `，约 ${hhmm(pause.resetAt)} 恢复` : ''}`,
+    };
+  }
   const low = S.lowQuota?.[r.engine];
   if (low && r.mode !== 'self') return { cls: 'needs', text: `额度快用完 · 已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` };
   if (r.main) {
@@ -1155,7 +1165,7 @@ $('teamEditBtn').addEventListener('click', () => {
 });
 
 // ---------- 右侧：外派记录 ----------
-const JOB_ST = { running: '进行中', done: '已完成', failed: '已失败', stopped: '已停止', lost: '已中断' };
+const JOB_ST = { running: '进行中', queued: '排队中：额度暂停', done: '已完成', failed: '已失败', stopped: '已停止', lost: '已中断' };
 const OUTCOME = { adopted: '已采纳', discarded: '已放弃' };
 function jobStatus(j) {
   if (j.outcome) return { cls: j.outcome, text: OUTCOME[j.outcome] };
@@ -1183,7 +1193,7 @@ function renderJobs() {
     $('jobList'),
     list.map((j) => {
       const st = jobStatus(j);
-      const meta = [jobWorkerName(j), coverText(j), scope === 'all' && j.project, j.status === 'running' ? dur(j.started) : ago(j.ended || j.started)].filter(Boolean).join(' · ');
+      const meta = [jobWorkerName(j), coverText(j), scope === 'all' && j.project, j.status === 'running' ? dur(j.started) : j.status === 'queued' ? '排队中' : ago(j.ended || j.started)].filter(Boolean).join(' · ');
       return h(
         'li',
         { class: 'job-row', onclick: () => openJob(j.id), title: '点击查看详情' },
@@ -1275,8 +1285,8 @@ function flyPlanes() {
     const prev = seenJobs.get(j.id);
     seenJobs.set(j.id, j.status);
     if (firstLoad || !p || j.project !== p.name) continue;
-    if (prev === undefined && j.status === 'running') events.push({ j, back: false });
-    else if (prev === undefined && Date.now() - new Date(j.started).getTime() < 60000) {
+    if ((prev === undefined || prev === 'queued') && j.status === 'running') events.push({ j, back: false });
+    else if (prev === undefined && j.status !== 'queued' && Date.now() - new Date(j.started).getTime() < 60000) {
       events.push({ j, back: false });
       events.push({ j, back: true, delay: 1500 });
     }
@@ -1440,6 +1450,8 @@ async function renderJobDetail() {
   const hand = handText(j);
   const st = jobStatus(j);
   const running = j.status === 'running';
+  const queued = j.status === 'queued';
+  const active = running || queued;
   const logBox = h('div', { class: 'box log' });
   if (showRawLog) logBox.textContent = jobLogRaw.slice(-60000);
   else for (const [cls, text] of prettyLog(jobLogRaw).slice(-200)) logBox.append(h('div', { class: cls, text }));
@@ -1458,22 +1470,35 @@ async function renderJobDetail() {
         },
       }),
     );
+  else if (queued)
+    acts.push(
+      h('button', {
+        class: 'btn small danger',
+        type: 'button',
+        text: '取消排队',
+        onclick: async () => {
+          if (!(await confirmDlg('取消排队中的外派任务？', '取消后这项外派任务不会在额度恢复时自动派出。', '取消排队', true))) return;
+          await api(`/api/jobs/${enc(id)}/stop`, { method: 'POST' });
+          renderJobDetail();
+        },
+      }),
+    );
   if (data.hasDiff) acts.push(h('button', { class: 'btn small', type: 'button', text: '看改动', onclick: () => showDiff(j) }));
 
   // 同一个会话或隔离副本上已经有一项在进行（接着补充的、或者自动重来的那一项）：不能再补充，指向正在进行的那一项。
   // 和后台续接前的检查（core.mjs 的 busyJob）一样；后台仍然拒绝时（409）也落到这里
   const session = j.sessionId || j.resumeSession;
   const busyJob = (busyId) =>
-    S.jobs.find((x) => x.status === 'running' && x.id !== j.id && (x.id === busyId || x.id === j.retriedBy || (session && (x.sessionId === session || x.resumeSession === session)) || (j.worktree && x.worktree === j.worktree)));
+    S.jobs.find((x) => (x.status === 'running' || x.status === 'queued') && x.id !== j.id && (x.id === busyId || x.id === j.retriedBy || (session && (x.sessionId === session || x.resumeSession === session)) || (j.worktree && x.worktree === j.worktree)));
   const busyNote = (b, id) =>
     h('div', { class: 'warn' }, `另一项外派任务（${b?.id || id}）还在进行中，等它结束后再补充要求。`, h('button', { class: 'link', type: 'button', text: '查看正在进行的那一项', onclick: () => openJob(b?.id || id) }));
   let resumeBox = null;
   // 被还开着的紧急会议暂停的：开会期间不能手动接着做（后台也会拒绝），散会后自动接着做
-  const meetingHold = !running && !!j.pausedByMeeting && (views.meeting?.openList() || []).some((x) => x.id === j.pausedByMeeting);
-  const busy = !running && busyJob();
+  const meetingHold = !active && !!j.pausedByMeeting && (views.meeting?.openList() || []).some((x) => x.id === j.pausedByMeeting);
+  const busy = !active && busyJob();
   if (meetingHold) resumeBox = h('div', { class: 'warn', text: '这项外派任务因紧急会议暂停，散会后会自动接着做。' });
-  else if (!running && j.sessionId && !j.outcome && busy) resumeBox = h('div', {}, h('div', { class: 'block-title', text: '继续补充要求' }), busyNote(busy));
-  else if (!running && j.sessionId && !j.outcome) {
+  else if (!active && j.sessionId && !j.outcome && busy) resumeBox = h('div', {}, h('div', { class: 'block-title', text: '继续补充要求' }), busyNote(busy));
+  else if (!active && j.sessionId && !j.outcome) {
     const ta = h('textarea', { placeholder: `告诉${name || '它'}还需要补充或修改什么` });
     const note = h('div', {});
     resumeBox = h(
@@ -1522,7 +1547,7 @@ async function renderJobDetail() {
         { style: { flex: '1', minWidth: '0' } },
         h('h3', {}, name ? [name, nowrap('的外派任务')] : '外派任务'),
         hand ? h('small', { text: hand, title: hand }) : null,
-        h('small', { text: `${prettyModel(j.model)}${j.effort ? ' · 思考强度' + effortText(j.effort) : ''} · ${running ? '已耗时 ' + dur(j.started) : '用时 ' + dur(j.started, j.ended)}` }),
+        h('small', { text: `${prettyModel(j.model)}${j.effort ? ' · 思考强度' + effortText(j.effort) : ''} · ${queued ? '排队中 · 已等待 ' + dur(j.queuedAt || j.started) : running ? '已耗时 ' + dur(j.started) : '用时 ' + dur(j.started, j.ended)}` }),
         h('button', { class: 'link sh-hist', type: 'button', text: '在历史里看', title: '打开历史页，查看这项外派任务的运行信息、每一步和用量', onclick: () => (closeJob(), views.history?.open({ call: { kind: 'job', id } })) }),
       ),
       h('span', { class: `js ${st.cls}`, text: st.text }),
@@ -1531,6 +1556,7 @@ async function renderJobDetail() {
     h(
       'div',
       { class: 'sb' },
+      queued ? h('div', { class: 'warn', text: j.statusNote || '排队中：额度暂停' }) : null,
       j.needsHuman ? h('div', { class: 'warn', text: j.statusNote || '需要人工干预' }) : null,
       retryNote,
       // 顶班、冷却时的旧提示也记了换人的经过。头部已经说明了人选，这里只补恢复时间。
@@ -1545,33 +1571,35 @@ async function renderJobDetail() {
       }),
       acts.length ? h('div', { class: 'row-acts' }, ...acts) : null,
       h('div', {}, h('div', { class: 'block-title', text: '任务内容' }), h('div', { class: 'box', text: j.task })),
-      !running ? h('div', {}, h('div', { class: 'block-title', text: '返回结果' }), h('div', { class: 'box result', text: data.result || '暂无输出' })) : null,
+      !active ? h('div', {}, h('div', { class: 'block-title', text: '返回结果' }), h('div', { class: 'box result', text: data.result || '暂无输出' })) : null,
       j.changes && !j.outcome ? h('div', {}, h('div', { class: 'block-title', text: `改了 ${j.changes.length} 个文件` }), h('div', { class: 'box', text: j.changes.join('\n') || '无' })) : null,
       resumeBox,
-      h(
-        'div',
-        {},
-        h(
-          'div',
-          { class: 'block-title' },
-          running ? '实时记录' : '运行记录',
-          h('button', {
-            class: 'link',
-            type: 'button',
-            text: showRawLog ? '简洁视图' : '原始日志',
-            onclick: () => {
-              showRawLog = !showRawLog;
-              renderJobDetail();
-            },
-          }),
-        ),
-        logBox,
-      ),
+      !queued || jobLogRaw.trim()
+        ? h(
+            'div',
+            {},
+            h(
+              'div',
+              { class: 'block-title' },
+              running ? '实时记录' : '运行记录',
+              h('button', {
+                class: 'link',
+                type: 'button',
+                text: showRawLog ? '简洁视图' : '原始日志',
+                onclick: () => {
+                  showRawLog = !showRawLog;
+                  renderJobDetail();
+                },
+              }),
+            ),
+            logBox,
+          )
+        : null,
       h('div', { class: 'kv' }, h('span', {}, '编号 ', h('code', { text: j.id })), j.project ? h('span', { text: j.project }) : null, j.parent ? h('span', {}, '上一轮 ', h('code', { text: j.parent })) : null),
     ),
   );
   logBox.scrollTop = logBox.scrollHeight;
-  if (running) detailTimer = setTimeout(renderJobDetail, 1500);
+  if (active) detailTimer = setTimeout(renderJobDetail, 1500);
 }
 async function showDiff(j) {
   $('diffTitle').textContent = `${jobWorkerName(j)} 的改动`;

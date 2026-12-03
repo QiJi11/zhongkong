@@ -15,10 +15,12 @@
   function statusText(st, r) {
     if (st.cls === 'handed') return `外派给${st.job ? jobWorkerName(st.job) : tempName()}`;
     if (st.cls === 'needs') {
+      if (st.text.startsWith('排队中')) return '排队中：额度暂停';
       if (S.cooldowns?.[r.engine] && !r.main) return '额度用完';
+      if (st.text.startsWith('已暂停派活')) return '已暂停派活';
       return st.text.startsWith('额度快用完') ? '额度快用完' : '等你批准';
     }
-    if (S.covers?.[r.id]) return '顶班中';
+    if (S.covers?.[r.id] && !S.pauses?.[S.covers[r.id].engine]?.paused) return '顶班中';
     return st.cls === 'busy' ? '工作中' : '空闲';
   }
 
@@ -48,18 +50,29 @@
     return e ? evTime(e) : t.updated;
   }
 
-  function coverNotes(r, running) {
+  function coverNotes(r, running, queued = []) {
     const notes = [];
     const cov = S.covers?.[r.id];
     const cool = S.cooldowns?.[r.engine];
+    const pause = S.pauses?.[r.engine];
     const low = S.lowQuota?.[r.engine];
-    // 顶班、额度用完、额度快用完是同一件事的几个阶段：只说最要紧的那句，不重复
-    if (cov) notes.push({ text: `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` });
+    // 顶班、额度用完、暂停派活、额度快用完是同一件事的几个阶段：只说最要紧的那句，不重复
+    if (cov && !S.pauses?.[cov.engine]?.paused) notes.push({ text: `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` });
     if (cool && !r.main) {
       const mins = Math.max(1, Math.ceil((cool.until - Date.now()) / 60000));
       notes.push({ text: `${ENGINE_NAME[r.engine]} 额度用完，约 ${mins} 分钟后恢复${cov ? '' : `，派来的活由${tempName()}接替`}` });
     }
-    if (low && r.mode !== 'self' && !cov && !(cool && !r.main)) notes.push({ text: `额度快用完：已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` });
+    if (pause?.paused && !r.main && !cool) {
+      notes.push({
+        text: pause.window === '7d'
+          ? `${ENGINE_NAME[r.engine]} 7 天额度 ${pause.pct}%，已暂停派活，等你说继续`
+          : `${ENGINE_NAME[r.engine]} 5 小时额度 ${pause.pct}%，已暂停派活${pause.resetAt ? `，约 ${hhmm(pause.resetAt)} 恢复` : ''}`,
+      });
+    }
+    if (low && r.mode !== 'self' && !cov && !(cool && !r.main) && !(pause?.paused && !r.main)) notes.push({ text: `额度快用完：已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` });
+    for (const j of queued) {
+      if (workerOf(j)?.id === r.id) notes.push({ job: j.id, text: `${j.taskId || firstLine(j.title || j.task, 60)} 排队中：额度暂停` });
+    }
     for (const j of running) {
       if (!j.coveringFor) continue;
       if (r.id === 'temp') {
@@ -84,7 +97,7 @@
   function submissions(r, jobs, tasks) {
     const rows = [];
     for (const j of jobs) {
-      if (j.status === 'running') continue;
+      if (j.status === 'running' || j.status === 'queued') continue;
       const covered = j.coveringFor && seatRole(j)?.id === r.id;
       if (!covered && workerOf(j)?.id !== r.id) continue;
       const bits = [];
@@ -183,6 +196,7 @@
     const tasks = p && T.project === p.name ? T.tasks : [];
     const jobs = p ? S.jobs.filter((j) => j.project === p.name) : [];
     const running = jobs.filter((j) => j.status === 'running');
+    const queued = jobs.filter((j) => j.status === 'queued');
     const st = memberStatus(r, p);
     const status = statusText(st, r);
     const model = [ENGINE_NAME[r.engine], prettyModel(r.model), r.modeLabel].filter(Boolean).join(' · ');
@@ -210,7 +224,7 @@
         id: t.id, title: t.title, since: taskStart(t), action: actions.get(t.id),
       })) : [],
     }, drawWork);
-    const notes = coverNotes(r, running);
+    const notes = coverNotes(r, running, queued);
     cover.hidden = !notes.length;
     updatePart(cover, notes, drawNotes);
     updatePart(recent, submissions(r, jobs, tasks), drawRecent);

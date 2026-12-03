@@ -94,6 +94,9 @@
     const name = jobWorkerName(j);
     let cls = '';
     let text = jobKindText(j);
+    if (j.status === 'queued') {
+      return h('span', { class: 'jobchip queued', title: `${name} · 排队中：额度暂停` }, avatar(r), '排队中：额度暂停');
+    }
     if (j.status === 'running') {
       cls = 'running';
       return h('span', { class: 'jobchip running', title: `${name}在${text}` }, avatar(r), h('span', { class: 'spin' }), h('span', { 'data-clock': j.started, text: dur(j.started) }));
