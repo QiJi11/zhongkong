@@ -1260,7 +1260,9 @@ $('teamEditBtn').addEventListener('click', () => {
 // ---------- 右侧：外派记录 ----------
 const JOB_ST = { running: '进行中', queued: '排队中：额度暂停', done: '已完成', failed: '已失败', stopped: '已停止', lost: '已中断' };
 const OUTCOME = { adopted: '已采纳', discarded: '已放弃' };
+const networkNote = (j) => j.networkError && j.statusNote;
 function jobStatus(j) {
+  if (networkNote(j)) return { cls: j.netRetryAt && !j.retryError ? 'queued' : 'failed', text: j.statusNote };
   if (j.outcome) return { cls: j.outcome, text: OUTCOME[j.outcome] };
   if (j.needsHuman) return { cls: 'failed', text: '需要人工干预' };
   return { cls: j.status, text: JOB_ST[j.status] || j.status };
@@ -1289,7 +1291,7 @@ function renderJobs() {
       const meta = [jobWorkerName(j), coverText(j), scope === 'all' && j.project, j.status === 'running' ? dur(j.started) : j.status === 'queued' ? '排队中' : ago(j.ended || j.started)].filter(Boolean).join(' · ');
       return h(
         'li',
-        { class: 'job-row', onclick: () => openJob(j.id), title: '点击查看详情' },
+        { class: networkNote(j) ? 'job-row network-retry' : 'job-row', onclick: () => openJob(j.id), title: '点击查看详情' },
         avatar(jobWorker(j)),
         h('div', { class: 'jt', text: firstLine(j.title || j.task, 60) }),
         h('div', { class: 'jm', text: meta, title: meta }),
@@ -1544,20 +1546,21 @@ async function renderJobDetail() {
   const st = jobStatus(j);
   const running = j.status === 'running';
   const queued = j.status === 'queued';
-  const active = running || queued;
+  const retrying = j.retrying && j.netRetryAt;
+  const active = running || queued || retrying;
   const logBox = h('div', { class: 'box log' });
   if (showRawLog) logBox.textContent = jobLogRaw.slice(-60000);
   else for (const [cls, text] of prettyLog(jobLogRaw).slice(-200)) logBox.append(h('div', { class: cls, text }));
 
   const acts = [];
-  if (running)
+  if (running || retrying)
     acts.push(
       h('button', {
         class: 'btn small danger',
         type: 'button',
-        text: '停止',
+        text: retrying ? '取消重试' : '停止',
         onclick: async () => {
-          if (!(await confirmDlg('停止这项外派任务？', `${name || '它'}手上的工作会马上中断，已经完成的内容会保留。`, '停止', true))) return;
+          if (!(await confirmDlg('停止这项外派任务？', retrying ? '取消后会保留已经完成的内容。' : `${name || '它'}手上的工作会马上中断，已经完成的内容会保留。`, '停止', true))) return;
           await api(`/api/jobs/${enc(id)}/stop`, { method: 'POST' });
           renderJobDetail();
         },
@@ -1582,7 +1585,7 @@ async function renderJobDetail() {
   // 和后台续接前的检查（core.mjs 的 busyJob）一样；后台仍然拒绝时（409）也落到这里
   const session = j.sessionId || j.resumeSession;
   const busyJob = (busyId) =>
-    S.jobs.find((x) => (x.status === 'running' || x.status === 'queued') && x.id !== j.id && (x.id === busyId || x.id === j.retriedBy || (session && (x.sessionId === session || x.resumeSession === session)) || (j.worktree && x.worktree === j.worktree)));
+    S.jobs.find((x) => (x.status === 'running' || x.status === 'queued' || (x.retrying && x.netRetryAt)) && x.id !== j.id && (x.id === busyId || x.id === j.retriedBy || (session && (x.sessionId === session || x.resumeSession === session)) || (j.worktree && x.worktree === j.worktree)));
   const busyNote = (b, id) =>
     h('div', { class: 'warn' }, `另一项外派任务（${b?.id || id}）还在进行中，等它结束后再补充要求。`, h('button', { class: 'link', type: 'button', text: '查看正在进行的那一项', onclick: () => openJob(b?.id || id) }));
   let resumeBox = null;
@@ -1590,8 +1593,8 @@ async function renderJobDetail() {
   const meetingHold = !active && !!j.pausedByMeeting && (views.meeting?.openList() || []).some((x) => x.id === j.pausedByMeeting);
   const busy = !active && busyJob();
   if (meetingHold) resumeBox = h('div', { class: 'warn', text: '这项外派任务因紧急会议暂停，散会后会自动接着做。' });
-  else if (!active && j.sessionId && !j.outcome && busy) resumeBox = h('div', {}, h('div', { class: 'block-title', text: '继续补充要求' }), busyNote(busy));
-  else if (!active && j.sessionId && !j.outcome) {
+  else if (!active && (j.sessionId || j.networkError) && !j.outcome && busy) resumeBox = h('div', {}, h('div', { class: 'block-title', text: '继续补充要求' }), busyNote(busy));
+  else if (!active && (j.sessionId || j.networkError) && !j.outcome) {
     const ta = h('textarea', { placeholder: `告诉${name || '它'}还需要补充或修改什么` });
     const note = h('div', {});
     resumeBox = h(
@@ -1626,7 +1629,7 @@ async function renderJobDetail() {
   }
   // 中途卡住、进度监控自动重来了：指向重来的那一项
   const retryNote = j.retriedBy
-    ? h('div', { class: 'warn' }, `中途卡住，进度监控已自动重来（${j.retriedBy}）。`, h('button', { class: 'link', type: 'button', text: '查看重来的那一项', onclick: () => openJob(j.retriedBy) }))
+    ? h('div', { class: 'warn' }, j.netRetryAt ? '网络重试已派出。' : `中途卡住，进度监控已自动重来（${j.retriedBy}）。`, h('button', { class: 'link', type: 'button', text: '查看重来的那一项', onclick: () => openJob(j.retriedBy) }))
     : null;
 
   fill(

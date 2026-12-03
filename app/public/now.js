@@ -33,7 +33,7 @@ function dispatchCards(jobs) {
   const running = [];
   const recent = [];
   for (const chain of chains.values()) {
-    const active = chain.filter((j) => j.status === 'running' || j.status === 'queued');
+    const active = chain.filter((j) => j.status === 'running' || j.status === 'queued' || (j.retrying && j.netRetryAt));
     if (active.length) {
       for (const j of active) running.push({ j, count: chain.length });
     } else {
@@ -81,7 +81,7 @@ function dispatchCards(jobs) {
     const out = [h('div', { class: 'say' }, ...parts)];
     if (running.length) {
       const lines = running.slice(0, 2).map((j) =>
-        j.status === 'queued'
+        j.retrying && j.netRetryAt ? `${jobWorkerName(j)}：${j.statusNote}` : j.status === 'queued'
           ? `${jobWorkerName(j)}${coverText(j)}排队中：额度暂停${j.taskId ? `（${j.taskId}）` : ''}`
           : `${jobWorkerName(j)}${coverText(j)}在${jobKindBase(j)}${j.taskId ? `（${j.taskId}）` : ''}`,
       );
@@ -256,13 +256,13 @@ function dispatchCards(jobs) {
   function jobCard(j, count) {
     const t = j.taskId ? T.tasks.find((x) => x.id === j.taskId) : null;
     const hand = handText(j);
-    if (j.status === 'queued') {
+    if (j.status === 'queued' || (j.retrying && j.netRetryAt)) {
       return h(
         'div',
         { class: 'box2 ask' },
-        h('div', { class: 'who' }, avatar(jobWorker(j)), h('div', {}, h('b', { text: jobWorkerName(j) }), h('small', { text: cardMeta(j, count) })), h('span', { class: 'pill2 needs', text: '排队中：额度暂停' })),
+        h('div', { class: 'who' }, avatar(jobWorker(j)), h('div', {}, h('b', { text: jobWorkerName(j) }), h('small', { text: cardMeta(j, count) })), h('span', { class: 'pill2 needs', text: j.netRetryAt ? '等网络重试' : '排队中：额度暂停' })),
         h('div', { class: 'ttl static' }, t ? h('span', { class: 'id', text: t.id }) : null, t ? t.title : firstLine(j.title || j.task, 80)),
-        h('div', { class: 'meta', text: '额度恢复或你点「继续」后会自动派出。' }),
+        h('div', { class: 'meta', text: networkNote(j) || '额度恢复或你点「继续」后会自动派出。' }),
         h(
           'div',
           { class: 'acts' },
@@ -311,6 +311,7 @@ function dispatchCards(jobs) {
           ? ['', '已放弃']
           : j.needsHuman
             ? ['bad', '需要人工干预']
+            : networkNote(j) ? ['wait', j.statusNote]
             : j.substitutedBy
             ? ['wait', `已换${tempName()}接着做`]
             : j.status === 'queued'
@@ -472,7 +473,7 @@ function dispatchCards(jobs) {
     if (!visible) return;
     await loadFeed();
     const p = currentProject();
-    const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, recentJob(j)]);
+    const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, j.statusNote, recentJob(j)]);
     const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, S.inbox.map((i) => [i.id, i.relayedAt]), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face])]);
     if (s !== sig || force) {
       sig = s;
