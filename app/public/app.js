@@ -1053,20 +1053,43 @@ function dropZone(el, where) {
   });
 }
 function renderTeam(force) {
+  if (team.edit) closeMember();
   // 整理的时候不跟着每 2 秒的刷新重画（拖到一半会断）
   if (team.edit && !force) return;
   const p = currentProject();
   const busy = [];
-  const member = (r) => {
+  const list = $('team');
+  // 名单和头像没变时保留行节点，呼吸、鼠标按下和键盘焦点可以跨过轮询。
+  const layout = team.edit ? null : JSON.stringify(S.roles.map((r) => [r.id, r.group, r.name, prettyModel(r.model), r.faceUrl, r.crop?.face, r.color]));
+  const reuse = !team.edit && !force && layout === renderTeam.layout;
+  renderTeam.layout = layout;
+  function update(li, r) {
     const st = memberStatus(r, p);
     if (st.cls === 'busy') busy.push(r);
+    const state = st.cls || 'idle';
+    if (li.dataset.state !== state) {
+      li.classList.remove('busy', 'needs', 'handed');
+      if (st.cls) li.classList.add(st.cls);
+      li.dataset.state = state;
+      const face = li.querySelector('.member-face');
+      face.querySelector('.handed-badge')?.remove();
+      if (state === 'handed') face.append(avatar(roleById('temp') || { name: tempName() }, 'handed-badge'));
+    }
+    li.querySelector('.ms').textContent = st.text;
+    li.title = team.edit ? '拖动调整位置' : [st.title, '点开看进度'].filter(Boolean).join('\n');
+  }
+  const member = (r) => {
+    const face = avatar(r);
+    face.removeAttribute('title');
     const li = h(
       'li',
-      { class: `member ${st.cls}${st.job && !team.edit ? ' clickable' : ''}${team.edit ? ' editing' : ''}`, 'data-role': r.id, title: team.edit ? '拖动调整位置' : st.job ? '点击查看详情' : st.title || r.desc },
-      avatar(r),
+      { class: 'member ' + (team.edit ? 'editing' : 'clickable'), 'data-role': r.id,
+        ...(team.edit ? {} : { tabindex: '0', role: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'memberPop' }) },
+      h('span', { class: 'member-face' }, face),
       h('div', { class: 'mn' }, r.name, h('small', { text: prettyModel(r.model) })),
-      h('div', { class: 'ms', text: st.text }),
+      h('div', { class: 'ms' }),
     );
+    update(li, r);
     if (team.edit) {
       li.draggable = true;
       li.addEventListener('dragstart', (e) => {
@@ -1079,37 +1102,51 @@ function renderTeam(force) {
         li.classList.remove('dragging');
       });
       dropZone(li, () => ({ group: r.group || '', target: r.id }));
-    } else if (st.job) li.addEventListener('click', () => openJob(st.job.id));
+    } else {
+      li.addEventListener('click', () => openMember(r.id));
+      li.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        if (!e.repeat) openMember(r.id);
+      });
+    }
     return li;
   };
-  const groups = teamGroups(S.roles);
-  const grouped = team.edit || groups.some((g) => g.name);
-  const items = [];
-  for (const g of groups) {
-    if (grouped) items.push(groupHeader(g));
-    if (!team.fold.has(g.name) || team.edit) items.push(...g.roles.map(member));
-    if (team.edit && !g.roles.length) {
-      const empty = h('li', { class: 'team-empty', text: '把成员拖到这里' });
-      dropZone(empty, () => ({ group: g.name, target: null }));
-      items.push(empty);
+  if (reuse) {
+    for (const li of list.querySelectorAll('.member')) update(li, roleById(li.dataset.role));
+  } else {
+    const groups = teamGroups(S.roles);
+    const grouped = team.edit || groups.some((g) => g.name);
+    const items = [];
+    for (const g of groups) {
+      if (grouped) items.push(groupHeader(g));
+      if (!team.fold.has(g.name) || team.edit) items.push(...g.roles.map(member));
+      if (team.edit && !g.roles.length) {
+        const empty = h('li', { class: 'team-empty', text: '把成员拖到这里' });
+        dropZone(empty, () => ({ group: g.name, target: null }));
+        items.push(empty);
+      }
     }
+    if (team.edit)
+      items.push(
+        h('li', { class: 'team-add' }, h('button', {
+          class: 'link',
+          type: 'button',
+          text: '＋ 新建分组',
+          onclick: (e) =>
+            inlineName(e.currentTarget.parentElement, '', '分组名称，比如：写代码', (name) => {
+              if (!team.extra.includes(name) && !S.roles.some((r) => r.group === name)) team.extra.push(name);
+              renderTeam(true);
+            }),
+        })),
+      );
+    const focused = document.activeElement.closest('#team .member.clickable')?.dataset.role;
+    fill(list, items);
+    if (focused && !team.edit) list.querySelector(`[data-role="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }
-  if (team.edit)
-    items.push(
-      h('li', { class: 'team-add' }, h('button', {
-        class: 'link',
-        type: 'button',
-        text: '＋ 新建分组',
-        onclick: (e) =>
-          inlineName(e.currentTarget.parentElement, '', '分组名称，比如：写代码', (name) => {
-            if (!team.extra.includes(name) && !S.roles.some((r) => r.group === name)) team.extra.push(name);
-            renderTeam(true);
-          }),
-      })),
-    );
-  fill($('team'), items);
   $('teamNote').textContent = team.edit ? '' : busy.length ? `${busy.length} 位工作中` : '全部空闲';
   $('teamEditBtn').textContent = team.edit ? '完成' : '整理';
+  renderMemberPop();
 }
 $('teamEditBtn').addEventListener('click', () => {
   team.edit = !team.edit;
