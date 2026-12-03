@@ -1,4 +1,4 @@
-/* 报表页：日报、周报。
+/* 报表页：日报、最近 7 天报告与旧周报。
    图表里三家工具只用这一组配色（为了色弱也分得清，和界面别处的工具颜色不同），单一系列的条形用 --rp-one；
    深色这组在色弱分辨上处于警戒带，所以图上一定同时有图例、名字和分段之间 2px 的缝。 */
 
@@ -69,6 +69,7 @@
 .rp-legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .rp-legend i { width: 10px; height: 10px; border-radius: 2px; background: var(--c); }
 .rp-legend i.ln { width: 14px; height: 2px; border-radius: 1px; }
+.rp-legend i.dash { width: 14px; height: 0; border-top: 1.5px dashed var(--c); background: transparent; border-radius: 0; }
 .rp-cap { margin: 8px 0 0; font-size: 12.5px; color: var(--ink2); }
 .rp-none { margin: 0; padding: 24px 0; font-size: 12.5px; color: var(--ink3); text-align: center; }
 .rp-none.left { padding: 2px 0 6px; text-align: left; }
@@ -82,6 +83,7 @@
 .rp-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
 .rp-svg text { font-size: 11px; fill: var(--ink3); font-variant-numeric: tabular-nums; }
 .rp-svg text.peak { fill: var(--ink2); font-weight: 600; paint-order: stroke; stroke: var(--rp-surface); stroke-width: 3px; stroke-linejoin: round; }
+.rp-svg text.reset { font-size: 10.5px; font-weight: 500; paint-order: stroke; stroke: var(--rp-surface); stroke-width: 3px; stroke-linejoin: round; }
 .rp-svg .grid { stroke: var(--line); stroke-width: 1; }
 .rp-svg .base { stroke: var(--line2); stroke-width: 1; }
 .rp-f-claude { fill: var(--rp-claude); }
@@ -89,6 +91,11 @@
 .rp-f-gemini { fill: var(--rp-gemini); }
 .rp-s-claude { stroke: var(--rp-claude); }
 .rp-s-codex { stroke: var(--rp-codex); }
+.rp-s-gemini { stroke: var(--rp-gemini); }
+.rp-svg text.rp-t-claude { fill: var(--rp-claude); }
+.rp-svg text.rp-t-codex { fill: var(--rp-codex); }
+.rp-svg text.rp-t-gemini { fill: var(--rp-gemini); }
+.rp-reset { stroke-dasharray: 4 3; stroke-width: 1.25; opacity: 0.72; }
 .rp-col { transition: opacity 0.12s; }
 .rp-svg.has-hot .rp-col:not(.hot) { opacity: 0.38; }
 .rp-hit { fill: transparent; }
@@ -119,9 +126,12 @@
 .rp-hb-val b { font-weight: 600; }
 .rp-hb-val small { margin-left: 5px; font-size: 11.5px; color: var(--ink3); }
 
-/* 额度变化：左边折线，右边 Gemini 一栏 */
+/* 额度变化：左边拆成「5 小时额度」「7 天额度」两张折线图，右边 Gemini 一栏 */
 .rp-quota { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 16px; align-items: start; }
-.rp-quota-main { min-width: 0; }
+.rp-quota-main { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.rp-qsub + .rp-qsub { padding-top: 12px; border-top: 1px dashed var(--line); }
+.rp-qsub-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 6px; }
+.rp-qsub h4 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--ink2); }
 .rp-gem { padding: 12px 14px; border-radius: 12px; background: var(--sunk); font-size: 12.5px; }
 .rp-gem-h { display: flex; align-items: center; gap: 6px; }
 .rp-gem-h i { width: 10px; height: 10px; border-radius: 2px; background: var(--c); }

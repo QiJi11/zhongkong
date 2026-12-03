@@ -1,6 +1,6 @@
 'use strict';
-// 报表页：首席财务官的日报、周报。数字和图表全来自后台算好的报表文件，文字来自首席财务官和文案高手。
-// 只在打开报表页、切日报周报、翻期时请求接口；正在整理的那一期每 10 秒再读一次，还没有报表时每 30 秒看一次有没有新出的。
+// 报表页：首席财务官的日报、最近 7 天报告（以及已生成的旧周报）。数字和图表全来自后台算好的报表文件，文字来自首席财务官和文案高手。
+// 只在打开报表页、切换报表、翻期时请求接口；正在整理的那一期每 10 秒再读一次，还没有报表时每 30 秒看一次有没有新出的。
 // 来自后台、模型的文字一律用 textContent（h() 的 text）放进页面；图表的 SVG 按容器实际宽度画，宽度变了就重画。
 (() => {
   const NS = 'http://www.w3.org/2000/svg';
@@ -15,13 +15,14 @@
   const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const K = {
     daily: { prev: '前一天', next: '后一天', cmp: '前一天', word: '当日', emptyMain: '还没有日报', emptySub: '每天早上会自动整理前一天的用量，明早再来看。' },
-    weekly: { prev: '上一周', next: '下一周', cmp: '上周', word: '本周', emptyMain: '还没有周报', emptySub: '每周一早上会自动整理上周的用量，下周一再来看。' },
+    '7d': { prev: '前一期', next: '后一期', cmp: '前 7 天', word: '这 7 天', emptyMain: '还没有最近 7 天报告', emptySub: '每天早上会自动整理最近 7 天的用量，明早再来看。' },
+    weekly: { prev: '上一周', next: '下一周', cmp: '上周', word: '本周', emptyMain: '还没有旧周报', emptySub: '以前生成过的周报会保留在这里，新的已改为每天出的「最近 7 天」。' },
   };
 
   const st = {
     kind: 'daily',
-    lists: { daily: null, weekly: null }, // null 读取中 / { items } / { err }
-    pos: { daily: null, weekly: null }, // 正在看的那一期
+    lists: { daily: null, '7d': null, weekly: null }, // null 读取中 / { items } / { err }
+    pos: { daily: null, '7d': null, weekly: null }, // 正在看的那一期
     reports: new Map(), // 'daily/2026-11-30' → { r } / { missing: true } / { err }
     polled: 0,
   };
@@ -49,17 +50,20 @@
     const y = new Date(from).getFullYear() !== thisYear();
     return kind === 'daily' ? md(from, y) : `${md(from, y)} – ${md(to - 1)}`;
   }
-  function rel(kind, from) {
+  function rel(kind, from, to) {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
     if (kind === 'daily') {
       d.setDate(d.getDate() - 1);
       return new Date(from).setHours(0, 0, 0, 0) === d.getTime() ? '昨天' : '';
     }
+    if (kind === '7d') {
+      return to != null && new Date(to).setHours(0, 0, 0, 0) === d.getTime() ? '最近 7 天' : '';
+    }
     d.setDate(d.getDate() - ((d.getDay() + 6) % 7) - 7);
     return new Date(from).setHours(0, 0, 0, 0) === d.getTime() ? '上周' : '';
   }
-  const periodLabel = (kind, from, to) => rangeText(kind, from, to) + (rel(kind, from) ? `（${rel(kind, from)}）` : '');
+  const periodLabel = (kind, from, to) => rangeText(kind, from, to) + (rel(kind, from, to) ? `（${rel(kind, from, to)}）` : '');
 
   let ctx2d = null;
   function textW(s, size = 11) {
@@ -211,23 +215,35 @@
     fill(host, svg, tip);
   }
 
-  // ---------- 图 4：额度变化（两条折线） ----------
-  function quotaLines(r) {
+  // ---------- 图 4：额度变化（拆成 5 小时额度、7 天额度两张，每家一条线，重置时间画竖虚线） ----------
+  function quotaWindowLines(r, win) {
     const q = r.quota || {};
-    // 平时画短窗口（5 小时）；这一期只有长窗口（比如 7 天）的数据时就画长窗口，不当成没记录
-    const mk = (key, name, src, lab, lab2, a, b) => {
+    const isShort = win === 'short';
+    const mk = (key, name, src, field, resetField, lab) => {
       const samples = src?.samples || [];
-      if (!samples.some((s) => s[a] != null) && samples.some((s) => s[b] != null)) [a, b, lab, lab2] = [b, a, lab2, lab];
-      const pts = samples.filter((s) => s[a] != null).map((s) => ({ t: s.t, v: s[a], v2: s[b] })).sort((x, z) => x.t - z.t);
-      return { key, name, lab, lab2, pts };
+      const pts = samples.filter((s) => s[field] != null).map((s) => ({ t: s.t, v: s[field] })).sort((x, z) => x.t - z.t);
+      const resets = Array.isArray(src?.[resetField]) ? src[resetField] : [];
+      return { key, name, lab, pts, resets };
     };
-    return [mk('claude', 'Claude', q.claude, '5 小时', '7 天', 'five', 'seven'), mk('codex', 'Codex', q.codex, q.codex?.shortLabel || '5 小时', q.codex?.longLabel || '', 'short', 'long')];
+    const out = [
+      mk('claude', 'Claude', q.claude, isShort ? 'five' : 'seven', isShort ? 'fiveResets' : 'sevenResets', isShort ? '5 小时' : '7 天'),
+      mk('codex', 'Codex', q.codex, isShort ? 'short' : 'long', isShort ? 'shortResets' : 'longResets', isShort ? q.codex?.shortLabel || '5 小时' : q.codex?.longLabel || '7 天'),
+    ];
+    if (q.gemini?.samples?.length) {
+      out.push(mk('gemini', 'Gemini', q.gemini, isShort ? 'short' : 'long', isShort ? 'shortResets' : 'longResets', isShort ? q.gemini?.shortLabel || '5 小时' : q.gemini?.longLabel || '7 天'));
+    }
+    return out;
   }
-  function drawQuota(host, W, r, lines) {
+  function resetLabel(rt, kind, win) {
+    const d = new Date(rt);
+    if (kind !== 'daily' && win === 'long') return `${d.getMonth() + 1}月${d.getDate()}日 重置`;
+    return `${pad(d.getHours())}:${pad(d.getMinutes())} 重置`;
+  }
+  function drawQuota(host, W, r, lines, win) {
     const kind = r.kind;
-    const padT = 24;
-    const plotH = 150;
-    const axisH = 24;
+    const padT = 28;
+    const plotH = 146;
+    const axisH = kind === 'daily' ? 24 : 40;
     const padL = Math.ceil(textW('100%')) + 10;
     const padR = 14;
     const H = padT + plotH + axisH;
@@ -235,7 +251,8 @@
     const span = r.to - r.from;
     const x = (t) => padL + ((t - r.from) / span) * plotW;
     const y = (v) => padT + plotH - (Math.max(0, Math.min(100, v)) / 100) * plotH;
-    const svg = sv('svg', { class: 'rp-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}`, tabindex: '0', role: 'img', 'aria-label': '额度变化图，按左右方向键逐个查看' });
+    const title = win === 'short' ? '5 小时额度' : '7 天额度';
+    const svg = sv('svg', { class: 'rp-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}`, tabindex: '0', role: 'img', 'aria-label': `${title}变化图，按左右方向键逐个查看` });
 
     for (const v of [0, 25, 50, 75, 100]) {
       const yy = Math.round(y(v)) + 0.5;
@@ -250,17 +267,42 @@
         svg.append(sv('text', { x: x(d.getTime()), y: padT + plotH + 16, 'text-anchor': 'middle' }, `${pad(hr)}:00`));
       }
     } else {
+      const band = plotW / 7;
       for (let i = 0; i < 7; i++) {
         const a = new Date(r.from);
         a.setDate(a.getDate() + i);
         const b = new Date(a);
         b.setDate(b.getDate() + 1);
-        svg.append(sv('text', { x: (x(a.getTime()) + x(b.getTime())) / 2, y: padT + plotH + 16, 'text-anchor': 'middle' }, WEEK[a.getDay()]));
+        const cx = (x(a.getTime()) + x(b.getTime())) / 2;
+        svg.append(sv('text', { x: cx, y: padT + plotH + 16, 'text-anchor': 'middle' }, WEEK[a.getDay()]));
+        svg.append(sv('text', { x: cx, y: padT + plotH + 31, 'text-anchor': 'middle', class: 'sub' }, band >= 64 ? md(a.getTime()) : `${a.getDate()}日`));
+      }
+    }
+
+    // 重置时间：竖虚线 + 标签（「HH:MM 重置」或「12月3日 重置」），自动避开重叠
+    const labels = [];
+    const hitLabel = (cx, yy, tw) => labels.some((b) => Math.abs(b.x - cx) < (b.w + tw) / 2 + 6 && Math.abs(b.y - yy) < 13);
+    const resets = lines
+      .flatMap((l) => (l.resets || []).filter((rt) => rt >= r.from && rt < r.to).map((rt) => ({ key: l.key, name: l.name, rt })))
+      .sort((a, b) => a.rt - b.rt);
+    for (const m of resets) {
+      const rx = Math.round(x(m.rt)) + 0.5;
+      const d = new Date(m.rt);
+      const ln = sv('line', { class: `rp-reset rp-s-${m.key}`, x1: rx, x2: rx, y1: padT, y2: padT + plotH });
+      ln.append(sv('title', {}, `${m.name} ${md(m.rt)} ${pad(d.getHours())}:${pad(d.getMinutes())} 重置`));
+      svg.append(ln);
+      const text = resetLabel(m.rt, kind, win);
+      const tw = textW(text, 10.5);
+      const cx = Math.max(padL + tw / 2, Math.min(W - padR - tw / 2, rx));
+      let ty = padT - 7;
+      if (hitLabel(cx, ty, tw)) ty = padT + 11;
+      if (!hitLabel(cx, ty, tw)) {
+        labels.push({ x: cx, y: ty, w: tw });
+        svg.append(sv('text', { class: `reset rp-t-${m.key}`, x: cx, y: ty, 'text-anchor': 'middle', 'dominant-baseline': 'auto' }, text));
       }
     }
 
     // 线、末端圆点、最高点
-    const labels = [];
     for (const l of lines) {
       if (!l.pts.length) continue;
       svg.append(sv('path', { class: `rp-ln rp-s-${l.key}`, d: l.pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('') }));
@@ -268,19 +310,18 @@
       const peak = l.pts.reduce((m, p) => (p.v > m.v ? p : m), l.pts[0]);
       if (peak !== last) svg.append(sv('circle', { class: `rp-dot rp-f-${l.key}`, cx: x(peak.t), cy: y(peak.v), r: 4 }));
       svg.append(sv('circle', { class: `rp-dot rp-f-${l.key}`, cx: x(last.t), cy: y(last.v), r: 4 }));
-      // 最高点的字写在点上方；和另一家的字撞了就改写在点下方
+      // 最高点的字写在点上方；和别的字撞了就改写在点下方
       const text = `${l.name} 最高 ${Math.round(peak.v)}%`;
       const tw = textW(text);
       const cx = Math.max(padL + tw / 2, Math.min(W - padR - tw / 2, x(peak.t)));
       let ty = y(peak.v) - 10;
-      const hit = (yy) => labels.some((b) => Math.abs(b.x - cx) < (b.w + tw) / 2 + 6 && Math.abs(b.y - yy) < 14);
-      if (hit(ty)) ty = y(peak.v) + 18;
-      if (hit(ty)) ty = Math.min(...labels.map((b) => b.y)) - 14;
+      if (hitLabel(cx, ty, tw)) ty = y(peak.v) + 18;
+      if (hitLabel(cx, ty, tw)) ty = Math.max(12, Math.min(...labels.map((b) => b.y)) - 14);
       labels.push({ x: cx, y: ty, w: tw });
       svg.append(sv('text', { class: 'peak', x: cx, y: ty, 'text-anchor': 'middle', 'dominant-baseline': 'auto' }, text));
     }
 
-    // 悬停：竖线吸到最近的采样时间，提示里两家都列
+    // 悬停：竖线吸到最近的采样时间，提示里各家都列
     const times = [...new Set(lines.flatMap((l) => l.pts.map((p) => p.t)))].sort((a, b) => a - b);
     const TOL = 75 * 60000;
     const near = (l, t) => {
@@ -306,7 +347,7 @@
       cross.setAttribute('x1', cx);
       cross.setAttribute('x2', cx);
       const d = new Date(t);
-      const head = `${kind === 'weekly' ? `${md(t)} ${WEEK[d.getDay()]} ` : ''}${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      const head = `${kind !== 'daily' ? `${md(t)} ${WEEK[d.getDay()]} ` : ''}${pad(d.getHours())}:${pad(d.getMinutes())}`;
       const rows = lines.map((l, j) => {
         const p = near(l, t);
         hov[j].setAttribute('visibility', p ? 'visible' : 'hidden');
@@ -314,7 +355,7 @@
           hov[j].setAttribute('cx', x(p.t));
           hov[j].setAttribute('cy', y(p.v));
         }
-        return tipRow(l.key, `${l.name} ${l.lab}`, p ? `${Math.round(p.v)}%` : '未记录', p && p.v2 != null && l.lab2 ? `${l.lab2} ${Math.round(p.v2)}%` : null);
+        return tipRow(l.key, `${l.name} ${l.lab}`, p ? `${Math.round(p.v)}%` : '未记录', null);
       });
       placeTip(tip, [h('div', { class: 't', text: head }), rows], cx, 4, padT, W, H);
     }
@@ -383,7 +424,14 @@
     return h(
       'div',
       { class: 'rp-legend' },
-      items.map(([key, name, line]) => h('span', {}, h('i', { class: line ? 'ln' : '', style: { '--c': `var(--rp-${key})` } }), name)),
+      items.map(([key, name, line]) =>
+        h(
+          'span',
+          {},
+          h('i', { class: line === 'dash' ? 'dash' : line ? 'ln' : '', style: { '--c': key === 'reset' ? 'var(--ink3)' : `var(--rp-${key})` } }),
+          name,
+        ),
+      ),
     );
   }
   function moodTag(mood) {
@@ -397,7 +445,9 @@
     let sub = null;
     let mood = null;
     if (BUSY.has(r.status)) {
-      title = r.kind === 'daily' ? `正在整理 ${range} 日报…` : rel(r.kind, r.from) ? '正在整理上周周报…' : `正在整理 ${range} 周报…`;
+      if (r.kind === 'daily') title = `正在整理 ${range} 日报…`;
+      else if (r.kind === '7d') title = `正在整理 ${range} 最近 7 天报告…`;
+      else title = rel(r.kind, r.from, r.to) ? '正在整理上周周报…' : `正在整理 ${range} 周报…`;
       sub = '算好后会自动显示，稍等片刻。';
     } else if (c) {
       title = c.headline;
@@ -441,7 +491,7 @@
     return card(
       r.kind === 'daily' ? '各时段用量' : '每天用量',
       any ? legend(ENGS.map(([k, name]) => [k, name])) : null,
-      any ? chartHost((host, w) => drawColumns(host, w, r)) : h('p', { class: 'rp-none', text: r.kind === 'daily' ? '这一天没有各时段用量记录。' : '这一周没有每天用量记录。' }),
+      any ? chartHost((host, w) => drawColumns(host, w, r)) : h('p', { class: 'rp-none', text: r.kind === 'daily' ? '这一天没有各时段用量记录。' : '这 7 天没有每天用量记录。' }),
       caption(r, 'by_time'),
     );
   }
@@ -456,17 +506,30 @@
     );
   }
   function quotaCard(r) {
-    const lines = quotaLines(r);
-    const shown = lines.filter((l) => l.pts.length);
-    const none = lines.filter((l) => !l.pts.length);
+    const shortLines = quotaWindowLines(r, 'short');
+    const longLines = quotaWindowLines(r, 'long');
+    const hasAny = (key) => shortLines.some((l) => l.key === key && l.pts.length) || longLines.some((l) => l.key === key && l.pts.length);
+    const anyChart = shortLines.some((l) => l.pts.length) || longLines.some((l) => l.pts.length);
+    const none = shortLines.filter((l) => !hasAny(l.key));
     // 这一期这家有用量却没有额度采样（探针没跑成、或这一期没新的额度数据）写「暂无额度记录」；确实没用到才写没用到
     const used = (key) => (r.series || []).some((b) => b[key] > 0);
-    const emptyText = (key) => (used(key) ? '暂无额度记录。' : r.kind === 'daily' ? '这一天没用到，未记录额度。' : '这一周没用到，未记录额度。');
+    const emptyText = (key) => (used(key) ? '暂无额度记录。' : r.kind === 'daily' ? '这一天没用到，未记录额度。' : '这 7 天没用到，未记录额度。');
     const g = r.quota?.gemini?.total || 0;
     const word = K[r.kind].word;
+    const subChart = (title, win, lines) => {
+      const shown = lines.filter((l) => l.pts.length);
+      const hasResets = shown.some((l) => (l.resets || []).some((rt) => rt >= r.from && rt < r.to));
+      const lg = shown.length ? legend([...shown.map((l) => [l.key, l.name, 'ln']), ...(hasResets ? [['reset', '重置时间', 'dash']] : [])]) : null;
+      return h(
+        'div',
+        { class: 'rp-qsub' },
+        h('div', { class: 'rp-qsub-h' }, h('h4', { text: title }), lg),
+        shown.length ? chartHost((host, w) => drawQuota(host, w, r, shown, win)) : h('p', { class: 'rp-none left', text: '暂无额度记录。' }),
+      );
+    };
     return card(
       '额度变化',
-      shown.length ? legend(shown.map((l) => [l.key, `${l.name} ${l.lab}额度`, true])) : null,
+      null,
       h(
         'div',
         { class: 'rp-quota' },
@@ -474,7 +537,7 @@
           'div',
           { class: 'rp-quota-main' },
           none.map((l) => h('p', { class: 'rp-none left' }, h('b', { text: `${l.name}：` }), emptyText(l.key))),
-          shown.length ? chartHost((host, w) => drawQuota(host, w, r, shown)) : null,
+          anyChart ? [subChart('5 小时额度', 'short', shortLines), subChart('7 天额度', 'long', longLines)] : null,
         ),
         h(
           'aside',
@@ -507,13 +570,13 @@
             { class: 'rp-tips' },
             tips.map((t) => h('li', {}, h('span', { text: t.text }), t.ref_id ? h('button', { class: 'link', type: 'button', text: '去历史查看', onclick: () => gotoRef(r, t.ref_id) }) : null)),
           )
-        : h('p', { class: 'rp-none left', text: r.kind === 'daily' ? '这一天用得很省，没发现明显浪费。' : '这一周用得很省，没发现明显浪费。' }),
+        : h('p', { class: 'rp-none left', text: r.kind === 'daily' ? '这一天用得很省，没发现明显浪费。' : '这 7 天用得很省，没发现明显浪费。' }),
     );
   }
 
   // 休市：这一期没有业务用量。只有整理报表本身花了一点时（financeTotal），如实写出来，不说「一分没花」
   function closedCard(r) {
-    const near = rel(r.kind, r.from);
+    const near = rel(r.kind, r.from, r.to);
     const when = near || `${rangeText(r.kind, r.from, r.to)} `;
     const own = r.numbers?.total || 0;
     return h(
@@ -526,7 +589,9 @@
           ? `三家工具都放了假，只有整理报表本身用了 ${fmt(own)}。`
           : r.kind === 'daily'
             ? '三家工具都放了假，财务官也早退了。'
-            : '三家工具放了一周假，账本干干净净。',
+            : r.kind === '7d'
+              ? '三家工具这 7 天都放了假，账本干干净净。'
+              : '三家工具放了一周假，账本干干净净。',
       }),
     );
   }
@@ -545,6 +610,12 @@
   }
 
   // ---------- 读接口 ----------
+  function syncWeeklyTab() {
+    const btn = document.querySelector('#rpTabs button[data-kind="weekly"]');
+    if (!btn) return;
+    const hasOld = (st.lists.weekly?.items?.length || 0) > 0;
+    btn.hidden = st.kind !== 'weekly' && !hasOld;
+  }
   async function loadList(kind, quiet) {
     try {
       const d = await api(`/api/reports?kind=${kind}`);
@@ -554,8 +625,11 @@
     }
     const items = st.lists[kind].items;
     if (items && !items.some((x) => x.id === st.pos[kind])) st.pos[kind] = items[0]?.id || null;
-    if (st.kind === kind) render();
-    if (items?.length && !st.reports.has(keyOf(kind, st.pos[kind]))) await loadReport(kind, st.pos[kind]);
+    if (kind === 'weekly') syncWeeklyTab();
+    if (st.kind === kind) {
+      render();
+      if (items?.length && !st.reports.has(keyOf(kind, st.pos[kind]))) await loadReport(kind, st.pos[kind]);
+    }
   }
   async function loadReport(kind, id) {
     const key = keyOf(kind, id);
@@ -617,11 +691,12 @@
     const c = st.reports.get(keyOf(kind, id));
     if (!c) return undefined;
     if (c.err) return errBox(c.err, () => (st.reports.delete(keyOf(kind, id)), render(), loadReport(kind, id)));
-    if (c.missing) return emptyBox(kind === 'daily' ? '这一天没有报表记录。' : '这一周没有报表记录。');
+    if (c.missing) return emptyBox(kind === 'daily' ? '这一天没有报表记录。' : kind === '7d' ? '这一期没有最近 7 天报告记录。' : '这一周没有报表记录。');
     return reportView(c.r);
   }
   function render() {
     if (page !== 'report') return;
+    syncWeeklyTab();
     document.querySelectorAll('#rpTabs button').forEach((b) => {
       b.classList.toggle('on', b.dataset.kind === st.kind);
       b.setAttribute('aria-selected', String(b.dataset.kind === st.kind));
@@ -659,17 +734,19 @@
     st.kind = kind;
     render();
     if (!st.lists[kind]) loadList(kind);
+    else if (st.lists[kind].items?.length && !st.reports.has(keyOf(kind, st.pos[kind]))) loadReport(kind, st.pos[kind]);
   }
   document.querySelectorAll('#rpTabs button').forEach((b) => b.addEventListener('click', () => setKind(b.dataset.kind)));
 
   // ---------- 进出 ----------
-  // 每次进来都重新读（翻到的那一期留着，那一期没了就回到最新）
+  // 每次进来都重新读（翻到的那一期留着，那一期没了就回到最新）；顺带查一下有没有旧周报，有才显示「旧周报」切换
   function enter() {
-    st.lists = { daily: null, weekly: null };
+    st.lists = { daily: null, '7d': null, weekly: null };
     st.reports.clear();
     st.polled = Date.now();
     render();
     loadList(st.kind);
+    if (st.kind !== 'weekly') loadList('weekly', true);
   }
   // 每 2 秒的刷新：正在整理的那一期隔 10 秒再读一次；还没有报表时隔 30 秒看看有没有新出的
   function update() {

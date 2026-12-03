@@ -1,0 +1,51 @@
+/* 左侧项目列表：当前阶段（按优先级只显示一个，待处理用橙色） */
+:root {
+  --stage-wait: #d05e0a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --stage-wait: #f59042;
+  }
+}
+
+.project-item .sub.stage-waiting {
+  color: var(--stage-wait);
+  font-weight: 550;
+}
+.project-item .sub.stage-compacting {
+  color: var(--gemini);
+}
+.project-item .sub.stage-planning {
+  color: var(--accent);
+}
+.project-item .sub.stage-working {
+  color: var(--ink2);
+}
+.project-item .sub.stage-off {
+  color: var(--ink3);
+}
+
+.dot.stage-waiting {
+  background: var(--stage-wait);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--stage-wait) 22%, transparent);
+}
+.dot.stage-compacting {
+  background: var(--gemini);
+  opacity: 1;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.dot.stage-planning {
+  background: var(--frozen);
+  opacity: 1;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.dot.stage-working {
+  background: var(--st-doing);
+  opacity: 1;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.dot.stage-off {
+  background: var(--st-todo);
+  opacity: 0.45;
+}

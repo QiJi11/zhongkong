@@ -13,6 +13,8 @@
   <link rel="stylesheet" href="/meeting.css" />
   <link rel="stylesheet" href="/report.css" />
   <link rel="stylesheet" href="/member.css" />
+  <link rel="stylesheet" href="/project-stage.css" />
+  <link rel="stylesheet" href="/avatar.css" />
 </head>
 <body>
   <div class="app">
@@ -128,7 +130,8 @@
           <div class="head-title"><h1>报表</h1></div>
           <div class="seg" role="tablist" id="rpTabs">
             <button role="tab" type="button" data-kind="daily" class="on" aria-selected="true">日报</button>
-            <button role="tab" type="button" data-kind="weekly" aria-selected="false">周报</button>
+            <button role="tab" type="button" data-kind="7d" aria-selected="false">最近 7 天</button>
+            <button role="tab" type="button" data-kind="weekly" aria-selected="false" hidden>旧周报</button>
           </div>
           <div class="head-acts"></div>
         </header>
