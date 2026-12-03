@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { once } from 'node:events';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { api, fixture } from './fixture.mjs';
 
@@ -43,7 +43,7 @@ test('新职位总秘书：定义完整、带默认职责说明、补进旧职�
   const doc = C.roleDoc('chief-secretary');
   assert.equal(doc.hasDefault, true);
   assert.equal(doc.custom, false);
-  for (const kw of ['总秘书', 'zk sessions', 'zk inbox', 'zk inbox relay', 'zk inbox answer', '红点']) {
+  for (const kw of ['总秘书', 'zk sessions', 'zk inbox', 'zk inbox relay', 'zk inbox answer', 'zk inbox choose', '如果能用 Claude 桌面软件的侧边栏工具', '红点']) {
     assert.ok(doc.text.includes(kw), `职责说明应包含：${kw}`);
   }
   assert.match(zk(['role', '总秘书', project]), /直接以总秘书的身份做[\s\S]*zk inbox relay/);
@@ -328,7 +328,7 @@ test('restart 自动确认：/healthz 带启动时间；连不上/版本不符/�
   assert.doesNotMatch(hookCtx(f, 'prompt', sessA), /重开了中控/);
 });
 
-test('rebuild 自动确认：mac/dist 下无 .app 或修改时间早于提醒不关；晚于提醒就自动关、记动态、递话一次，不影响普通待处理', async (t) => {
+test('rebuild 自动确认：只看 Contents/Info.plist 或 Contents/MacOS 可执行文件的修改时间，需晚于提醒且距当前至少 60 秒', async (t) => {
   const f = await fixture(t);
   const { C } = f;
   const S = await loadSecretary(f);
@@ -343,21 +343,44 @@ test('rebuild 自动确认：mac/dist 下无 .app 或修改时间早于提醒不
   const plain = C.addInbox({ project: '甲', title: '普通询问', session: sessA });
 
   // 1) mac/dist 不存在：不关
-  assert.deepEqual(await S.checkAutoConfirm({ zkHome: f.home }), []);
+  assert.deepEqual(await S.checkAutoConfirm({ zkHome: f.home, nowMs: askedAt + 120_000 }), []);
   assert.equal(C.getInbox(id).status, 'open');
 
-  // 2) mac/dist 下有 .app 但修改时间早于提醒时间：不关
+  // 2) 只有 .app 目录本身修改时间晚于提醒且满 60 秒（里面没有 Info.plist 和 MacOS 可执行文件）：不关
   const appDir = path.join(f.home, 'mac', 'dist', 'mac-arm64', '中控.app');
   fs.mkdirSync(appDir, { recursive: true });
-  const older = new Date(askedAt - 5000);
-  fs.utimesSync(appDir, older, older);
-  assert.deepEqual(await S.checkAutoConfirm({ zkHome: f.home }), []);
+  const dirNewer = new Date(askedAt + 5000);
+  fs.utimesSync(appDir, dirNewer, dirNewer);
+  assert.deepEqual(await S.checkAutoConfirm({ zkHome: f.home, nowMs: askedAt + 120_000 }), []);
   assert.equal(C.getInbox(id).status, 'open');
 
-  // 3) .app 修改时间晚于提醒时间：自动关掉、记动态、递话一次
-  const newer = new Date(askedAt + 5000);
-  fs.utimesSync(appDir, newer, newer);
-  const confirmed = await S.checkAutoConfirm({ zkHome: f.home });
+  // 3) Info.plist 修改时间早于提醒时间：不关
+  const contentsDir = path.join(appDir, 'Contents');
+  const macosDir = path.join(contentsDir, 'MacOS');
+  fs.mkdirSync(macosDir, { recursive: true });
+  const plist = path.join(contentsDir, 'Info.plist');
+  const exe = path.join(macosDir, '中控');
+  fs.writeFileSync(plist, '<plist/>');
+  const older = new Date(askedAt - 5000);
+  fs.utimesSync(plist, older, older);
+  assert.deepEqual(await S.checkAutoConfirm({ zkHome: f.home, nowMs: askedAt + 120_000 }), []);
+  assert.equal(C.getInbox(id).status, 'open');
+
+  // 4) Info.plist 晚于提醒，但离现在不到 60 秒（可能还在打包）：不关
+  const plistAt = askedAt + 5000;
+  fs.utimesSync(plist, new Date(plistAt), new Date(plistAt));
+  assert.deepEqual(await S.checkAutoConfirm({ zkHome: f.home, nowMs: plistAt + 30_000 }), []);
+  assert.equal(C.getInbox(id).status, 'open');
+
+  // 5) Contents/MacOS 下可执行文件更新更晚且离现在不到 60 秒：仍不关
+  const exeAt = askedAt + 20_000;
+  fs.writeFileSync(exe, 'bin');
+  fs.utimesSync(exe, new Date(exeAt), new Date(exeAt));
+  assert.deepEqual(await S.checkAutoConfirm({ zkHome: f.home, nowMs: exeAt + 59_000 }), []);
+  assert.equal(C.getInbox(id).status, 'open');
+
+  // 6) 晚于提醒且距最新文件修改时间满 60 秒：自动关掉、记动态、递话一次
+  const confirmed = await S.checkAutoConfirm({ zkHome: f.home, nowMs: exeAt + 60_000 });
   assert.equal(confirmed.length, 1);
   assert.equal(confirmed[0].id, id);
 
@@ -376,4 +399,208 @@ test('rebuild 自动确认：mac/dist 下无 .app 或修改时间早于提醒不
   const ctx1 = hookCtx(f, 'prompt', sessA);
   assert.ok(ctx1.includes('用户已经重新打包了 Mac 软件，接着做'), ctx1);
   assert.doesNotMatch(hookCtx(f, 'prompt', sessA), /重新打包了 Mac 软件/);
+});
+
+test('带动作按钮的待处理：zk inbox 列出按钮与序号，answer 拒绝关闭，zk inbox choose 执行 pause-resume / cover / decision-revert', async (t) => {
+  const f = await fixture(t);
+  const { C, project } = f;
+  const P = await import(pathToFileURL(path.join(f.home, 'lib/pause.mjs')));
+  const U = await import(pathToFileURL(path.join(f.home, 'lib/usage.mjs')));
+  const R = await import(pathToFileURL(path.join(f.home, 'lib/relay.mjs')));
+  const D = await import(pathToFileURL(path.join(f.home, 'lib/decisions.mjs')));
+
+  // 1) pause-resume：7 天额度暂停
+  const now = Date.now();
+  const resetAt = now + 4 * 86400000;
+  f.config({ pause: { threshold: 90 } });
+  C.writeJSON(path.join(C.STATE, 'usage-claude.json'), {
+    updated: now,
+    rate_limits: { seven_day: { used_percentage: 93, resets_at: Math.floor(resetAt / 1000) } },
+  });
+  const claudeOnlyUsage = () => ({ claude: U.claudeUsage(), codex: null, gemini: null });
+  P.watchPause({ now, usage: claudeOnlyUsage(), cfg: C.loadConfig(), notify: () => {} });
+  const pauseItem = C.listInbox().find((i) => String(i.key || '').startsWith('pause-7d:claude:'));
+  assert.ok(pauseItem, '应建出 7 天暂停待处理');
+
+  // zk inbox 列出按钮和序号
+  const inboxOut1 = runZk(f, ['inbox']);
+  assert.equal(inboxOut1.status, 0, inboxOut1.stderr);
+  assert.match(inboxOut1.stdout, /0:\s*继续/);
+
+  // answer 被拒绝，条目仍开着，暂停仍生效
+  const badAns = runZk(f, ['inbox', 'answer', pauseItem.id, '继续']);
+  assert.equal(badAns.status, 1);
+  assert.match(badAns.stderr, /zk inbox choose/);
+  assert.match(badAns.stderr, /0:\s*继续/);
+  assert.equal(C.getInbox(pauseItem.id).status, 'open');
+  assert.equal(P.pauseState('claude', { usage: claudeOnlyUsage(), cfg: C.loadConfig() }).paused, true);
+
+  // choose 0 选「继续」：真的解除暂停并关闭条目
+  const choosePause = runZk(f, ['inbox', 'choose', pauseItem.id, '0']);
+  assert.equal(choosePause.status, 0, choosePause.stderr);
+  assert.equal(C.getInbox(pauseItem.id).status, 'resolved');
+  assert.equal(P.pauseState('claude', { usage: claudeOnlyUsage(), cfg: C.loadConfig() }).paused, false);
+  assert.ok(fs.existsSync(P.pauseFile()));
+
+  // 2) cover：额度快用完问要不要顶班
+  const [coverEv] = R.watchQuota({
+    now,
+    usage: { claude: null, codex: { short: { used: 90, resetsAt: now + 3600000 }, shortLabel: '5 小时' }, gemini: null },
+    cfg: { failover: { enabled: true, order: ['claude', 'codex', 'gemini'], warnAt: 85, cooldownMin: 60 }, pause: { threshold: 0 } },
+    roles: [C.findRole('reviewer')],
+  });
+  assert.equal(coverEv.kind, 'ask');
+  assert.equal(runZk(f, ['inbox', 'answer', coverEv.item.id, '交给小时工']).status, 1);
+  assert.equal(C.getInbox(coverEv.item.id).status, 'open');
+  const chooseCov = runZk(f, ['inbox', 'choose', coverEv.item.id, '0']);
+  assert.equal(chooseCov.status, 0, chooseCov.stderr);
+  assert.equal(C.getInbox(coverEv.item.id).status, 'resolved');
+  assert.equal(R.covers(now).reviewer?.engine, 'claude');
+
+  // 3) decision-revert：在临时 git 仓库里用 choose 真的撤回合并提交
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: project, encoding: 'utf8' });
+  git('init', '-q');
+  git('symbolic-ref', 'HEAD', 'refs/heads/main');
+  fs.writeFileSync(path.join(project, 'a.txt'), '原始版本\n');
+  git('add', '-A');
+  git('commit', '-qm', '起点');
+  git('checkout', '-qb', 'feat-choose');
+  fs.writeFileSync(path.join(project, 'a.txt'), '改动版本\n');
+  git('add', 'a.txt');
+  git('commit', '-qm', '分支改动');
+  git('checkout', '-q', 'main');
+  const beforeHead = git('rev-parse', 'HEAD').trim();
+  git('merge', '--no-ff', '-qm', '合并分支改动', 'feat-choose');
+  const mergeSha = git('rev-parse', 'HEAD').trim();
+  assert.equal(fs.readFileSync(path.join(project, 'a.txt'), 'utf8'), '改动版本\n');
+
+  const dec = D.recordDecision({
+    project: '甲',
+    repo: project,
+    level: 'big',
+    kind: 'merge',
+    what: '合并：分支改动',
+    why: '测试 choose 撤回',
+    commit: mergeSha,
+    branch: 'main',
+    revertPoint: beforeHead,
+    notify: () => {},
+  });
+  assert.ok(dec.inboxId);
+  const inboxOut2 = runZk(f, ['inbox']);
+  assert.match(inboxOut2.stdout, /0:\s*推翻/);
+  assert.match(inboxOut2.stdout, /1:\s*知道了/);
+  assert.equal(runZk(f, ['inbox', 'answer', dec.inboxId, '推翻']).status, 1);
+  assert.equal(C.getInbox(dec.inboxId).status, 'open');
+
+  const chooseRev = runZk(f, ['inbox', 'choose', dec.inboxId, '0']);
+  assert.equal(chooseRev.status, 0, chooseRev.stderr);
+  assert.equal(C.getInbox(dec.inboxId).status, 'resolved');
+  const reverted = D.getDecision(dec.id);
+  assert.equal(reverted.status, 'reverted');
+  assert.ok(reverted.revertCommit);
+  assert.equal(git('rev-parse', 'HEAD').trim(), reverted.revertCommit);
+  assert.equal(fs.readFileSync(path.join(project, 'a.txt'), 'utf8'), '原始版本\n');
+});
+
+test('设了 ZK_SESSION 时后台建的待处理条目 session 为 null，server 启动时也会清掉 ZK_SESSION', async (t) => {
+  const f = await fixture(t);
+  const { C, H } = f;
+  const P = await import(pathToFileURL(path.join(f.home, 'lib/pause.mjs')));
+  const R = await import(pathToFileURL(path.join(f.home, 'lib/relay.mjs')));
+  const D = await import(pathToFileURL(path.join(f.home, 'lib/decisions.mjs')));
+  const F = await import(pathToFileURL(path.join(f.home, 'lib/freeze.mjs')));
+  const M = await import(pathToFileURL(path.join(f.home, 'lib/meeting.mjs')));
+
+  const prevSession = process.env.ZK_SESSION;
+  process.env.ZK_SESSION = 'leaked-sess-9999';
+  t.after(() => {
+    if (prevSession === undefined) delete process.env.ZK_SESSION;
+    else process.env.ZK_SESSION = prevSession;
+  });
+
+  const now = Date.now();
+  // 1) pause.mjs
+  const pauseItem = P.ensurePauseInbox(
+    'claude',
+    { paused: true, window: '7d', pct: 95, resetAt: now + 86400000, needsUser: true },
+    { now, notify: () => {} },
+  );
+  assert.ok(pauseItem);
+  assert.equal(pauseItem.session ?? null, null);
+
+  // 2) relay.mjs
+  const [coverEv] = R.watchQuota({
+    now,
+    usage: { claude: null, codex: { short: { used: 90, resetsAt: now + 3600000 }, shortLabel: '5 小时' }, gemini: null },
+    cfg: { failover: { enabled: true, order: ['claude', 'codex', 'gemini'], warnAt: 85, cooldownMin: 60 }, pause: { threshold: 0 } },
+    roles: [C.findRole('reviewer')],
+  });
+  assert.ok(coverEv?.item);
+  assert.equal(coverEv.item.session ?? null, null);
+
+  // 3) decisions.mjs（大决定进待处理）
+  const bigDec = D.recordDecision({ what: '后台大决定不挂对话', level: 'big', why: '测试', project: '甲', notify: () => {} });
+  assert.ok(bigDec.inboxId);
+  assert.equal(C.getInbox(bigDec.inboxId).session ?? null, null);
+
+  // 4) freeze.mjs
+  const task = C.addTask('甲', { title: '被冻结任务', who: 'backend', by: 'user', frozen: true });
+  F.runFreezeReminders(() => 40 * 60000, now, () => {});
+  const freezeItem = C.listInbox().find((i) => i.key === 'freeze:甲');
+  assert.ok(freezeItem);
+  assert.equal(freezeItem.session ?? null, null);
+
+  // 5) history.mjs（主控卡住看门狗）
+  const transcript = path.join(f.root, 'stall.jsonl');
+  fs.writeFileSync(transcript, '{}\n');
+  C.appendEvent({ event: 'prompt', project: '甲', session: 'sess-stall-1', transcript, t: now - 40 * 60000 });
+  H.runMainWatchdog(() => 40 * 60000);
+  const stallItem = C.listInbox().find((i) => i.key === 'stall:sess-stall-1');
+  assert.ok(stallItem);
+  assert.equal(stallItem.session ?? null, null);
+
+  // 6) meeting.mjs（会议落实提醒）
+  const mtId = 'mt-1203-100000-abcd';
+  const mtDir = path.join(C.STATE, 'meetings', mtId);
+  fs.mkdirSync(mtDir, { recursive: true });
+  C.writeJSON(path.join(mtDir, 'meta.json'), {
+    id: mtId,
+    project: '甲',
+    topic: '测落实提醒',
+    status: 'ended',
+    started: new Date(now - 10 * 3600000).toISOString(),
+    tasksAdded: [task.id],
+  });
+  C.withTaskGraph('甲', (data) => {
+    const t0 = data.tasks.find((x) => x.id === task.id);
+    t0.created = new Date(now - 10 * 3600000).toISOString();
+    C.saveTasks('甲', data, 'zk');
+  });
+  M.followUp(now);
+  const mtItem = C.listInbox().find((i) => i.key === `meeting:${mtId}:${task.id}:todo`);
+  assert.ok(mtItem);
+  assert.equal(mtItem.session ?? null, null);
+
+  // 7) core.mjs（markLostJob）
+  C.saveJob({
+    id: 'cx-1203-100000-1111',
+    kind: 'codex',
+    mode: 'write',
+    project: '甲',
+    task: '测中断',
+    status: 'running',
+    pid: 99999999,
+    started: C.now(),
+  });
+  C.markLostJob('cx-1203-100000-1111');
+  const lostItem = C.listInbox().find((i) => i.key === 'lost:cx-1203-100000-1111');
+  assert.ok(lostItem);
+  assert.equal(lostItem.session ?? null, null);
+
+  // 8) app/server.mjs 启动时删掉继承的 ZK_SESSION
+  assert.equal(process.env.ZK_SESSION, 'leaked-sess-9999');
+  await api(f);
+  assert.equal(process.env.ZK_SESSION, undefined);
 });

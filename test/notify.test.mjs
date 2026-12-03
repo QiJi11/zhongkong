@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { notify, sourceHash, roleFace, faceImage, parseSend } from '../lib/notify.mjs';
+import { build, notify, sourceHash, roleFace, faceImage, parseSend } from '../lib/notify.mjs';
 
 function setup(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'zk-notify-'));
@@ -238,4 +238,34 @@ test('通知小程序打包脚本引用 mac/icon.png 生成 AppIcon.icns，Info.
   fs.writeFileSync(path.join(s.home, 'mac', 'icon.png'), 'icon-v2');
   assert.equal(s.send('中控', '版本二'), 'osascript');
   assert.equal(s.calls.filter(isBuild).length, 1);
+});
+
+test('sourceHash 为 null（图标和头像都不在，或缺少源码）时：直接用 osascript 发通知，不抢锁不构建，build() 提前返回不跑 build.sh', (t) => {
+  const s = setup(t);
+  const marker = path.join(s.home, 'build-sh-ran');
+  fs.writeFileSync(path.join(s.src, 'build.sh'), `#!/bin/bash\ntouch ${JSON.stringify(marker)}\nexit 0\n`);
+  // 去掉默认头像，且没有 mac/icon.png
+  fs.rmSync(path.join(s.home, 'avatars', 'ai-claude.webp'));
+  assert.equal(sourceHash(s.home), null);
+
+  assert.equal(s.send('中控', '无图通知'), 'osascript');
+  assert.equal(s.calls.filter((c) => c.cmd === 'osascript').length, 1);
+  assert.equal(s.calls.filter(isBuild).length, 0, 'sourceHash 为 null 时不应拉起构建');
+  assert.equal(fs.existsSync(path.join(s.out, 'building.lock')), false, 'sourceHash 为 null 时不应抢构建锁');
+
+  assert.equal(build(s.home), false, 'build() 遇到 null hash 应提前返回 false');
+  assert.equal(fs.existsSync(marker), false, 'build() 遇到 null hash 不应执行 build.sh');
+  assert.equal(fs.existsSync(path.join(s.out, 'building.lock')), false, 'build() 遇到 null hash 不应创建锁文件');
+
+  // 源码缺文件时同样不抢锁、不构建
+  const s2 = setup(t);
+  const marker2 = path.join(s2.home, 'build-sh-ran-2');
+  fs.writeFileSync(path.join(s2.src, 'build.sh'), `#!/bin/bash\ntouch ${JSON.stringify(marker2)}\nexit 0\n`);
+  fs.rmSync(path.join(s2.src, 'main.swift'));
+  assert.equal(sourceHash(s2.home), null);
+  assert.equal(s2.send('中控', '缺源码'), 'osascript');
+  assert.equal(s2.calls.filter(isBuild).length, 0);
+  assert.equal(fs.existsSync(path.join(s2.out, 'building.lock')), false);
+  assert.equal(build(s2.home), false);
+  assert.equal(fs.existsSync(marker2), false);
 });

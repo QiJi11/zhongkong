@@ -12,7 +12,7 @@ import * as history from '../lib/history.mjs';
 import { runFreezeReminders } from '../lib/freeze.mjs';
 import { startTaskPlan, taskPlanResult } from '../lib/task-plan.mjs';
 import { financeDir, getReport, listReports, quotaSampler, reportScheduler } from '../lib/finance.mjs';
-import { chooseCover, covers, cooldowns, readContext, releaseCover, startCover, watchQuota } from '../lib/relay.mjs';
+import { covers, cooldowns, readContext, releaseCover, startCover, watchQuota } from '../lib/relay.mjs';
 import { span } from '../lib/voices.mjs';
 import { modelCatalog, modelLabels } from '../lib/models.mjs';
 import { claudeUsage, codexUsage, engineUsage, lowQuota, refreshClaudeUsage, refreshGeminiUsage } from '../lib/usage.mjs';
@@ -22,7 +22,7 @@ import { projectStage } from '../lib/project-stage.mjs';
 import { avatarEntryMeta } from '../lib/avatar-meta.mjs';
 import { buildSidebar } from '../lib/sidebar.mjs';
 import { listDecisions, revertDecision } from '../lib/decisions.mjs';
-import { checkAutoConfirm } from '../lib/secretary.mjs';
+import { checkAutoConfirm, chooseInbox } from '../lib/secretary.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -73,6 +73,10 @@ const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
 if (!/UTF-?8/i.test(process.env.LANG || '')) process.env.LANG = 'en_US.UTF-8';
+// 后台如果从某个 Claude 对话的终端里启动，不能继承那个对话的 ZK_SESSION，否则后台建的待处理会挂到该对话名下
+delete process.env.ZK_SESSION;
+
+const WEB_REVERT_LOCK = { waitMs: 3000, busy: '有对话正在合并，稍后再撤回' };
 
 // ---------- 状态 ----------
 // 每个项目的对话状态：钩子给每个对话写的最新状态（state/sessions，最近 7 天改过的），按项目合并。
@@ -413,7 +417,7 @@ async function handleApi(req, res, url) {
     }
     if (method === 'POST' && parts.length === 4 && parts[3] === 'revert') {
       try {
-        const r = revertDecision(parts[2]);
+        const r = revertDecision(parts[2], WEB_REVERT_LOCK);
         return send(res, 200, { ok: true, decision: r.decision, message: r.message });
       } catch (e) {
         return send(res, e.status || (e.code ? 500 : 400), {
@@ -596,29 +600,17 @@ async function handleApi(req, res, url) {
 
   // 待处理里点了选项（比如额度快用完时「交给小时工」、7 天额度暂停时「继续」、大决定「推翻」「知道了」）：照选的做，再把这一条标成已处理
   if (parts[1] === 'inbox' && parts[2] && parts[3] === 'choose' && method === 'POST') {
-    const item = C.listInbox().find((i) => i.id === parts[2]);
-    if (!item) return send(res, 404, { error: '这一条已经处理过了' });
-    const choice = item.choices?.[Number(body?.index)];
-    if (!choice) return send(res, 400, { error: '没有这个选项' });
-    let decisionResult = null;
     try {
-      if (choice.action === 'cover') chooseCover(choice);
-      else if (choice.action === 'pause-resume') {
-        resumePause(choice.engine, { resetAt: choice.resetAt, usage: engineUsage(), cfg: C.loadConfig() });
-        dispatchQueuedJobs();
-      } else if (choice.action === 'decision-revert') {
-        decisionResult = revertDecision(choice.decisionId);
-      }
+      const r = chooseInbox(parts[2], body?.index, { revertOpts: WEB_REVERT_LOCK });
+      return send(res, 200, {
+        ok: true,
+        covers: covers(),
+        pauses: allPauseStates({ usage: engineUsage(), cfg: C.loadConfig() }),
+        ...(r.decision ? { decision: r.decision, message: r.message } : {}),
+      });
     } catch (e) {
       return send(res, e.status || 400, { error: e.message, ...(e.conflicts ? { conflicts: e.conflicts } : {}) });
     }
-    C.resolveInbox(item.id);
-    return send(res, 200, {
-      ok: true,
-      covers: covers(),
-      pauses: allPauseStates({ usage: engineUsage(), cfg: C.loadConfig() }),
-      ...(decisionResult ? { decision: decisionResult.decision, message: decisionResult.message } : {}),
-    });
   }
   // 解除某家工具的 7 天额度暂停，并立即派出排队中的外派任务
   if (parts[1] === 'pause' && parts[2] === 'resume' && !parts[3] && method === 'POST') {

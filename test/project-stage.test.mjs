@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SETUP_WINDOW_MS, projectStage } from '../lib/project-stage.mjs';
+import { COMPACT_TIMEOUT_MS, SETUP_WINDOW_MS, projectStage } from '../lib/project-stage.mjs';
 import { avatarEntryMeta, cropPixels, imageSize, parseImageSize } from '../lib/avatar-meta.mjs';
 import { api, fixture } from './fixture.mjs';
 
@@ -56,6 +56,43 @@ test('项目阶段：五种状态判断各自准确', () => {
       now: NOW,
     }),
     { id: 'compacting', label: '整理对话中' },
+  );
+  // compacting 刚好 10 分钟仍算，超过 10 分钟（比如按 Esc 取消后丢下对话、之后没有事件）就不算
+  assert.deepEqual(
+    projectStage({
+      project: '甲',
+      sessions: [{ session: 's1', project: '甲', event: 'start', t: NOW - COMPACT_TIMEOUT_MS, compacting: NOW - COMPACT_TIMEOUT_MS }],
+      now: NOW,
+    }),
+    { id: 'compacting', label: '整理对话中' },
+  );
+  assert.deepEqual(
+    projectStage({
+      project: '甲',
+      sessions: [{ session: 's1', project: '甲', event: 'start', t: NOW - COMPACT_TIMEOUT_MS - 1, compacting: NOW - COMPACT_TIMEOUT_MS - 1 }],
+      now: NOW,
+    }),
+    { id: 'off', label: '未运行' },
+  );
+  assert.deepEqual(
+    projectStage({
+      project: '甲',
+      sessions: [{ session: 's1', project: '甲', event: 'prompt', t: NOW - 2 * 3600_000, compacting: NOW - 2 * 3600_000 }],
+      now: NOW,
+    }),
+    { id: 'working', label: '工作中' },
+  );
+  assert.deepEqual(
+    projectStage({
+      project: '甲',
+      sessions: null,
+      events: [
+        { event: 'start', project: '甲', session: 's1', t: NOW - 2 * 3600_000 },
+        { event: 'compact', project: '甲', session: 's1', t: NOW - COMPACT_TIMEOUT_MS - 1 },
+      ],
+      now: NOW,
+    }),
+    { id: 'off', label: '未运行' },
   );
 
   // 3. 正在创建流程：3 分钟内加任务或派第一批活，且没有外派任务在跑
