@@ -404,8 +404,8 @@ test('已有职位表的用户补上新加的默认职位一次，原有职位�
   assert.match(list, /前端大师/);
   assert.doesNotMatch(list, /后端搭档/);
   // 手改 roles.json 删掉的也一样
-  C.writeJSON(C.ROLES_FILE, C.readJSON(C.ROLES_FILE).filter((r) => r.id !== 'frontend'));
-  assert.doesNotMatch(zk(['role', 'list']), /前端大师|后端搭档/);
+  C.writeJSON(C.ROLES_FILE, C.readJSON(C.ROLES_FILE).filter((r) => r.id !== 'frontend' && r.id !== 'chief-secretary'));
+  assert.doesNotMatch(zk(['role', 'list']), /前端大师|后端搭档|总秘书/);
   assert.equal(C.loadRoles().some((r) => C.ADDED_ROLES.includes(r.id)), false);
 });
 
@@ -435,7 +435,7 @@ test('补新职位和保存用同一把锁：别人正在存时补职位会等�
   await saving;
   const file = C.readJSON(C.ROLES_FILE);
   assert.equal(file.find((r) => r.id === 'sage').desc, '刚存的', '刚存的改动被补职位盖掉了');
-  assert.deepEqual(file.filter((r) => C.ADDED_ROLES.includes(r.id)).map((r) => r.id), ['frontend', 'partner'], '新职位被保存盖掉了');
+  assert.deepEqual(file.filter((r) => C.ADDED_ROLES.includes(r.id)).map((r) => r.id), ['frontend', 'partner', 'chief-secretary'], '新职位被保存盖掉了');
   assert.deepEqual(roles.map((r) => r.id), file.map((r) => r.id));
 
   // 别人拿着锁时保存：等它放锁再写，最后留下的是后存的这一份
@@ -456,7 +456,7 @@ test('页面拿的是旧版本的职位表时保存被拒（「职位表在别�
   const stale = C.rolesVersion(); // 升级前打开的页面拿到的版本
   const request = await api(f);
   const st = (await request('/api/state')).body;
-  assert.deepEqual(st.roles.filter((r) => C.ADDED_ROLES.includes(r.id)).map((r) => r.id), ['frontend', 'partner']);
+  assert.deepEqual(st.roles.filter((r) => C.ADDED_ROLES.includes(r.id)).map((r) => r.id), ['frontend', 'partner', 'chief-secretary']);
   assert.equal(st.rolesVersion, C.rolesVersion());
   assert.notEqual(st.rolesVersion, stale);
 
@@ -467,7 +467,7 @@ test('页面拿的是旧版本的职位表时保存被拒（「职位表在别�
     assert.equal(res.body.error, '职位表在别处改过了，刷新后再改');
   }
   assert.ok(!C.readJSON(C.ROLES_FILE).some((r) => r.desc === '旧页面改的'));
-  assert.deepEqual(C.loadRoles().filter((r) => C.ADDED_ROLES.includes(r.id)).map((r) => r.id), ['frontend', 'partner']);
+  assert.deepEqual(C.loadRoles().filter((r) => C.ADDED_ROLES.includes(r.id)).map((r) => r.id), ['frontend', 'partner', 'chief-secretary']);
   assert.match(zk(['role', 'list']), /前端大师[\s\S]*后端搭档/);
 
   // 拿最新版本存就行；存完版本变了，再用同一个版本存会被拒

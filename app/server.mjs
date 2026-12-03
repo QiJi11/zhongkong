@@ -22,6 +22,7 @@ import { projectStage } from '../lib/project-stage.mjs';
 import { avatarEntryMeta } from '../lib/avatar-meta.mjs';
 import { buildSidebar } from '../lib/sidebar.mjs';
 import { listDecisions, revertDecision } from '../lib/decisions.mjs';
+import { checkAutoConfirm } from '../lib/secretary.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -67,6 +68,7 @@ let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
 export const ZK_VERSION = '39';
+export const STARTED_AT = Date.now();
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
@@ -659,7 +661,7 @@ export const server = http.createServer(async (req, res) => {
   try {
     if (!hostOk(req)) return send(res, 403, '只允许本机访问', 'text/plain; charset=utf-8');
     const url = new URL(req.url, `http://${req.headers.host}`);
-    if (url.pathname === '/healthz') return send(res, 200, { ok: true, version: ZK_VERSION });
+    if (url.pathname === '/healthz') return send(res, 200, { ok: true, version: ZK_VERSION, startedAt: STARTED_AT });
     if (url.pathname.startsWith('/api/')) {
       if (!originOk(req) || req.headers['x-zk-token'] !== TOKEN) return send(res, 403, { error: '页面过期了，刷新一下' });
       return await handleApi(req, res, url);
@@ -726,6 +728,10 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       dispatchQueuedJobs({ usage, cfg: curCfg });
     } catch (e) { console.error('额度暂停检查失败', e.message); }
   }
+  // 动手事项自动确认：每分钟检查带 check（restart / rebuild）的待处理，满足就关掉、记动态、给原对话递话
+  function autoConfirmTick() {
+    checkAutoConfirm({ port: PORT }).catch((e) => console.error('自动确认检查失败', e.message));
+  }
   // Claude 额度：活跃或暂停期间在后台读，refreshClaudeUsage 自己管 5 分钟缓存（5 分钟内直接返回缓存，过期再读）
   function claudeTick(startup = false) {
     try {
@@ -770,6 +776,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       followUp();
       quotaTick();
       pauseTick();
+      autoConfirmTick();
     } catch (e) { console.error('看门狗检查失败', e.message); }
   }, 60000).unref();
   const shutdown = async () => {
@@ -785,6 +792,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       claudeTick(true);
       geminiTick(true);
       pauseTick();
+      autoConfirmTick();
     } else console.log('这是测试用的后台：不跑出报表、读额度、各种提醒这些定时的活。');
     console.log(`中控已启动：http://127.0.0.1:${PORT}`);
     console.log('关掉这个窗口会停掉中控网页，但正在进行的 Claude 对话和外派任务不受影响。');
