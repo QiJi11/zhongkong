@@ -157,8 +157,10 @@
   }
 
   // ---------- 一条调用 ----------
-  const callRole = (c) => (c.kind === 'turn' ? mainRole() : roleForJob({ role: c.role, kind: c.engine, mode: c.mode }));
-  const callName = (c) => (c.kind === 'turn' ? `主控 · 第 ${c.turn} 轮` : callRole(c)?.name || c.role?.name || ENGINE_NAME[c.engine] || '');
+  // 调用记录换成外派任务的样子，接替的（有 coveringFor）按小时工算（monitor.js 的 jobWorker 那一套）
+  const callJob = (c) => ({ role: c.role, kind: c.engine, mode: c.mode, coveringFor: c.coveringFor });
+  const callRole = (c) => (c.kind === 'turn' ? mainRole() : jobWorker(callJob(c)));
+  const callName = (c) => (c.kind === 'turn' ? `主控 · 第 ${c.turn} 轮` : isCover(c) ? jobWorkerName(callJob(c)) + coverSuffix(callJob(c)) : callRole(c)?.name || c.role?.name || ENGINE_NAME[c.engine] || '');
   const kindText = (c) => KIND_TEXT[`${c.engine}:${c.mode}`] || MODE_TEXT[c.mode] || c.mode || '';
   function callStatus(c) {
     if (c.kind === 'turn') return c.ended ? { cls: 'done', text: '已完成' } : { cls: 'running', text: '进行中' };
@@ -413,7 +415,7 @@
     if (e.event === 'watchdog') {
       // 卡住的是派出去的活就挂在那个职位名下，是主控就挂在主控名下
       const known = e.job && findCall(e.job);
-      const who = !e.job ? mainRole() : (known ? callRole(known) : evRole(e)) || { name: '外派任务' };
+      const who = !e.job ? mainRole() : (known ? callRole(known) : evWorker(e)) || { name: '外派任务' };
       // 冻结提醒不是等批准：直接用它自己的原因
       if (e.kind === 'freeze') return { who, text: `已提醒你解冻${e.reason ? `：${firstLine(e.reason, 90)}` : ''}`, cls: 'ask' };
       return { who, text: `${WATCHDOG[e.action] || '进度监控记了一条'}${e.reason ? `（${firstLine(e.reason, 90)}）` : ''}`, cls: e.action === 'remind' ? 'ask' : 'bad' };
@@ -468,7 +470,9 @@
   // ---------- 上下文 ----------
   function ctxRow(x) {
     const p = pctOf(x) ?? x.pct;
-    const r = x.kind === 'job' ? roleOf(x.role) : mainRole();
+    // 进行中的外派任务是接替的（页面上的外派任务里有 coveringFor）：按小时工显示
+    const j = x.kind === 'job' ? jobById(x.id) : null;
+    const r = x.kind === 'job' ? (isCover(j) ? jobWorker(j) : roleOf(x.role)) : mainRole();
     const word = ctxWord(p);
     const li = h(
       'li',
@@ -480,7 +484,7 @@
         h(
           'div',
           {},
-          h('b', { text: x.kind === 'session' ? '主控对话' : `${r?.name || ''}的外派任务` }),
+          h('b', { text: x.kind === 'session' ? '主控对话' : `${isCover(j) ? jobWorkerName(j) + coverSuffix(j) : r?.name || ''}的外派任务` }),
           h('small', { text: [x.project || '未归属项目', x.kind === 'job' ? x.id : null, x.t ? `${ago(x.t)}的数据` : null].filter(Boolean).join(' · ') }),
         ),
       ),
@@ -868,7 +872,7 @@
       const cc = d.call;
       const acts = [h('button', { class: 'btn small primary', type: 'button', text: '复制排错信息', title: '复制排错信息，可直接粘贴发给主控', onclick: () => copy(d.copyText || '', '已复制排错信息，可直接粘贴发给主控') })];
       if (cc.kind === 'job') {
-        if (d.hasDiff) acts.push(h('button', { class: 'btn small', type: 'button', text: '看改动', onclick: () => showDiff({ id: cc.id, kind: cc.engine, mode: cc.mode, role: cc.role }) }));
+        if (d.hasDiff) acts.push(h('button', { class: 'btn small', type: 'button', text: '看改动', onclick: () => showDiff({ id: cc.id, kind: cc.engine, mode: cc.mode, role: cc.role, coveringFor: cc.coveringFor }) }));
         acts.push(h('button', { class: 'btn small', type: 'button', text: cc.status === 'running' ? '打开实时记录' : '打开运行记录', title: '在右边面板打开这项外派任务的运行记录', onclick: () => openJob(cc.id) }));
       }
       const tags = ptags(cc);

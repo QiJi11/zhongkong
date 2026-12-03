@@ -1140,7 +1140,7 @@ function renderTeam(force) {
             }),
         })),
       );
-    const focused = document.activeElement.closest('#team .member.clickable')?.dataset.role;
+    const focused = document.activeElement?.closest?.('#team .member.clickable')?.dataset.role;
     fill(list, items);
     if (focused && !team.edit) list.querySelector(`[data-role="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }

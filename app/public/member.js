@@ -9,11 +9,11 @@
   let selected = null;
   const rowOf = (id) => document.querySelector(`#team .member.clickable[data-role="${CSS.escape(id)}"]`);
 
-  // t23 合并后换成 monitor.js 的 jobWorker
-  const workerOf = (j) => j.coveringFor ? (roleById('temp') || { id: 'temp', name: tempName() }) : roleForJob(j);
+  // 外派任务是谁在干：接替的算小时工（monitor.js 的 jobWorker）
+  const workerOf = jobWorker;
 
   function statusText(st, r) {
-    if (st.cls === 'handed') return `外派给${tempName()}`;
+    if (st.cls === 'handed') return `外派给${st.job ? jobWorkerName(st.job) : tempName()}`;
     if (st.cls === 'needs') {
       if (S.cooldowns?.[r.engine] && !r.main) return '额度用完';
       return st.text.startsWith('额度快用完') ? '额度快用完' : '等你批准';
@@ -53,18 +53,19 @@
     const cov = S.covers?.[r.id];
     const cool = S.cooldowns?.[r.engine];
     const low = S.lowQuota?.[r.engine];
+    // 顶班、额度用完、额度快用完是同一件事的几个阶段：只说最要紧的那句，不重复
     if (cov) notes.push({ text: `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` });
     if (cool && !r.main) {
       const mins = Math.max(1, Math.ceil((cool.until - Date.now()) / 60000));
-      notes.push({ text: `${ENGINE_NAME[r.engine]} 额度用完，约 ${mins} 分钟后恢复，派来的活由${tempName()}接替` });
+      notes.push({ text: `${ENGINE_NAME[r.engine]} 额度用完，约 ${mins} 分钟后恢复${cov ? '' : `，派来的活由${tempName()}接替`}` });
     }
-    if (low) notes.push({ text: `额度快用完：已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` });
+    if (low && r.mode !== 'self' && !cov && !(cool && !r.main)) notes.push({ text: `额度快用完：已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` });
     for (const j of running) {
       if (!j.coveringFor) continue;
       if (r.id === 'temp') {
         notes.push({ job: j.id, text: `正在接替${seatName(j, j.coveringFor)}${j.taskId ? `（${j.taskId}）` : ''}` });
-      } else if (roleForJob(j)?.id === r.id) {
-        notes.push({ job: j.id, since: j.started, text: `${j.taskId || firstLine(j.title || j.task, 60)} 的活外派给${tempName()}` });
+      } else if (seatRole(j)?.id === r.id) {
+        notes.push({ job: j.id, since: j.started, text: `${j.taskId || firstLine(j.title || j.task, 60)} 的活外派给${jobWorkerName(j)}` });
       }
     }
     return notes;
@@ -84,7 +85,7 @@
     const rows = [];
     for (const j of jobs) {
       if (j.status === 'running') continue;
-      const covered = j.coveringFor && roleForJob(j)?.id === r.id;
+      const covered = j.coveringFor && seatRole(j)?.id === r.id;
       if (!covered && workerOf(j)?.id !== r.id) continue;
       const bits = [];
       if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 项必改` : '没有必改项');
@@ -93,11 +94,11 @@
       const title = tasks.find((t) => t.id === j.taskId)?.title || firstLine(j.title || j.task, 60) || '外派任务';
       rows.push({
         job: j.id, time: j.ended || j.started, title: [j.taskId, title].filter(Boolean).join(' '),
-        cover: j.coveringFor ? `${tempName()}接替` : '', result: bits.join('，') || firstLine(j.summary, 90), tag: resultTag(j),
+        cover: j.coveringFor ? `${jobWorkerName(j)}接替` : '', result: bits.join('，') || firstLine(j.summary, 90), tag: resultTag(j),
       });
     }
     for (const t of tasks) {
-      if (t.status === 'done' && (r.main || ((r.mode === 'self' || r.id === 'temp') && t.who === r.id))) {
+      if (t.status === 'done' && (r.main ? isMainHat(t.who) : (r.mode === 'self' || r.id === 'temp') && t.who === r.id)) {
         rows.push({ task: t.id, time: t.updated, title: `${t.id} ${t.title}`, tag: ['done', '已完成'] });
       }
     }

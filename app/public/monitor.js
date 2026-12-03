@@ -88,7 +88,8 @@ function eventLine(e, mainRecent = false) {
     case 'dispatch': {
       const j = jobById(e.job);
       const to = evWorker(e);
-      const task = e.round ? `第 ${e.round} 轮审查` : mainRecent ? e.text || '' : firstLine(e.text, 70);
+      const text = j?.title || e.text || '';
+      const task = e.round ? `第 ${e.round} 轮审查` : mainRecent ? text : firstLine(text, 70);
       if (mainRecent) return { who: main, text: `→ ${whoName(to)}${coverSuffix(j)}：${task}${tid}` };
       return { who: main, to, text: `${isCover(j) ? coverText(j) + ' · ' : ''}${task}${tid}` };
     }
