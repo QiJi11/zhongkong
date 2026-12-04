@@ -13,6 +13,7 @@
     "readSettings": { "permissions": { "allow": ["read_file(*)"], "deny": ["command(*)"] } }
   },
   "sessions": { "staleHours": 4 },
+  "projects": { "ignore": ["zhongkong222"] },
   "watchdog": { "jobSilentMin": 30, "mainSilentMin": 30, "permissionRemindMin": 10, "freezeIdleMin": 10, "freezeQuietMin": 30, "freezeRepeatMin": 120 },
   "notify": { "mac": true, "jobs": true, "claudeDone": false }
 }
