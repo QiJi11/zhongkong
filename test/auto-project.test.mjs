@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as Auto from '../lib/auto-project.mjs';
 import { projectFeed } from '../lib/feed.mjs';
@@ -18,7 +18,7 @@ const COPY_FILES = [
   'lib/meeting.mjs', 'lib/meeting-brief.mjs', 'lib/peers.mjs', 'lib/freeze.mjs',
   'lib/task-plan.mjs', 'lib/finance.mjs', 'lib/finance-data.mjs', 'lib/finance-text.mjs',
   'lib/net-retry.mjs', 'lib/relay.mjs', 'lib/models.mjs', 'lib/usage.mjs', 'lib/pause.mjs',
-  'lib/decisions.mjs', 'lib/secretary.mjs',
+  'lib/decisions.mjs', 'lib/secretary.mjs', 'lib/global-hook.mjs', 'lib/global-hooks.mjs',
   'rules/MEETING.md', 'rules/CLAUDE-BG.md', 'rules/CLAUDE-WRITE.md', 'rules/CODEX.md',
   'rules/GEMINI.md', 'rules/review-schema.json', 'templates/CLAUDE.md',
 ];
@@ -56,6 +56,27 @@ function fireStart(home, env, dir, session = 'sess-start', extraEnv = {}) {
     extraEnv: { CLAUDE_PROJECT_DIR: dir, ...extraEnv },
   });
 }
+
+// 全局钩子（装在 ~/.claude/settings.json 的那个）：node lib/global-hook.mjs <事件>，对话目录是 dir
+function fireGlobal(home, env, event, dir, session, extraEnv = {}) {
+  return spawnSync(process.execPath, [path.join(home, 'lib/global-hook.mjs'), event], {
+    cwd: dir,
+    env: { ...env, CLAUDE_PROJECT_DIR: dir, ...extraEnv },
+    input: JSON.stringify({ session_id: session, cwd: dir }),
+    encoding: 'utf8',
+  });
+}
+
+// 项目钩子（.claude/settings.local.json 里的 zk hook <事件>）
+function fireProject(home, env, event, dir, session) {
+  return runZk(home, env, ['hook', event], {
+    cwd: dir,
+    input: JSON.stringify({ session_id: session, cwd: dir }),
+    extraEnv: { CLAUDE_PROJECT_DIR: dir },
+  });
+}
+
+const sessionEvents = (C, session) => C.recentEvents().filter((e) => e.session === session).map((e) => e.event);
 
 const FAKE_CODEX = [
   '#!/usr/bin/env node',
@@ -536,4 +557,187 @@ test('记忆不串：两个项目的共享上下文、任务图、事件、会�
   // 切到一个没有其他在线对话的项目时，不应拿上个项目的快照误报「只剩这一个主控对话」
   const peerInC = P.peerContext('伽马', 'shared-sid').join('\n');
   assert.equal(peerInC, '', '切换项目不应误报上个项目的「只剩这一个主控对话」');
+});
+
+test('全局钩子：新文件夹第一个对话就接上（注册、写设置、记动态、写 autolinked 和 CLAUDE_ENV_FILE、zk sessions 能列出）', async (t) => {
+  const { C, root, home, env, zk } = await fixture(t);
+  const fresh = path.join(root, 'zhongkong222');
+  fs.mkdirSync(fresh);
+  const envFile = path.join(root, 'claude-env');
+  fs.writeFileSync(envFile, '');
+
+  const r = fireGlobal(home, env, 'start', fresh, 'gfirst01', { CLAUDE_ENV_FILE: envFile });
+  assert.equal(r.status, 0);
+  assert.equal(r.stderr, '');
+
+  const found = C.listProjects().find((p) => p.name === 'zhongkong222');
+  assert.ok(found, '出现在项目列表里');
+  assert.equal(found.auto, true);
+  assert.ok(fs.existsSync(C.tasksFile('zhongkong222')), '有任务图');
+  const settings = C.readJSON(path.join(fresh, C.PROJECT_SETTINGS));
+  assert.ok(settings?.hooks?.SessionStart?.some((m) => m.hooks.some((h) => h.command.includes('/_zk/bin/zk') && h.command.endsWith(' hook start'))), '项目设置里有中控钩子');
+  assert.ok(settings.permissions.allow.includes('Bash(zk:*)'));
+  const reg = C.recentEvents().filter((e) => e.event === 'project' && e.action === 'register');
+  assert.deepEqual(reg.map((e) => e.text), ['新项目接上了：zhongkong222']);
+
+  assert.ok(fs.existsSync(path.join(C.STATE, 'autolinked', 'gfirst01')), '对话号记进 autolinked');
+  assert.equal(C.isAutolinked('gfirst01'), true);
+  const envText = fs.readFileSync(envFile, 'utf8');
+  assert.match(envText, /export PATH='[^']*\/_zk\/bin':"\$PATH"/, '这个对话里 zk 能用');
+  assert.match(envText, /^export ZK_SESSION=gfirst01$/m);
+
+  assert.deepEqual(sessionEvents(C, 'gfirst01'), ['start']);
+  assert.equal(C.readSessionState('gfirst01')?.project, 'zhongkong222');
+  assert.match(zk(['sessions']), /gfirst01 {2}\[zhongkong222\]/);
+});
+
+test('全局钩子接上的第一个对话：后续事件由全局钩子记，项目钩子同时被调用时直接退出，每种事件只有一条', async (t) => {
+  const { C, root, home, env } = await fixture(t);
+  const fresh = path.join(root, '新文件夹');
+  fs.mkdirSync(fresh);
+  fireGlobal(home, env, 'start', fresh, 'gdedupe1');
+  // Claude Code 中途重新读了项目设置：项目钩子也被调用
+  fireProject(home, env, 'start', fresh, 'gdedupe1');
+  for (const ev of ['prompt', 'stop']) {
+    const g = fireGlobal(home, env, ev, fresh, 'gdedupe1');
+    assert.equal(g.status, 0);
+    assert.equal(g.stderr, '');
+    assert.equal(fireProject(home, env, ev, fresh, 'gdedupe1'), '', '项目钩子直接退出，什么都不输出');
+  }
+  // 用完工具（PostToolUse）只有项目钩子会调，它也直接退出；全局钩子不认 tool
+  fireProject(home, env, 'tool', fresh, 'gdedupe1');
+  assert.equal(fireGlobal(home, env, 'tool', fresh, 'gdedupe1').stdout, '');
+  assert.deepEqual(sessionEvents(C, 'gdedupe1'), ['start', 'prompt', 'stop']);
+  assert.equal(C.readSessionState('gdedupe1').event, 'stop');
+  assert.equal(C.recentEvents().filter((e) => e.event === 'project' && e.action === 'register').length, 1);
+
+  // 对话结束、整理对话也只记一次
+  fireGlobal(home, env, 'end', fresh, 'gdedupe1');
+  fireProject(home, env, 'end', fresh, 'gdedupe1');
+  assert.deepEqual(sessionEvents(C, 'gdedupe1'), ['start', 'prompt', 'stop', 'end']);
+});
+
+test('全局钩子接上的对话：每次有事件都刷新 autolinked 记录，开了超过 7 天也不被清掉', async (t) => {
+  const { C, root, home, env } = await fixture(t);
+  const G = await import(pathToFileURL(path.join(home, 'lib/global-hooks.mjs')).href);
+  const fresh = path.join(root, '开很久');
+  fs.mkdirSync(fresh);
+  fireGlobal(home, env, 'start', fresh, 'glong001');
+  const mark = path.join(C.STATE, 'autolinked', 'glong001');
+  const old = new Date(Date.now() - 8 * 86400000);
+  fs.utimesSync(mark, old, old);
+  // 8 天后这个对话又说了一句话：记录的修改时间刷新成现在
+  fireGlobal(home, env, 'prompt', fresh, 'glong001');
+  assert.ok(Date.now() - fs.statSync(mark).mtimeMs < 60000, '转交事件前刷新修改时间');
+  assert.equal(G.pruneAutolinked({ zkHome: home }), 0);
+  assert.equal(fs.existsSync(mark), true);
+  assert.deepEqual(sessionEvents(C, 'glong001'), ['start', 'prompt']);
+  // 真的 7 天没动静的才清
+  fs.utimesSync(mark, old, old);
+  assert.equal(G.pruneAutolinked({ zkHome: home }), 1);
+  assert.equal(fs.existsSync(mark), false);
+});
+
+test('全局钩子接上的对话：批准以后项目钩子的 tool 事件照常清批准状态，不重复记事件', async (t) => {
+  const { C, root, home, env } = await fixture(t);
+  const fresh = path.join(root, '等批准');
+  fs.mkdirSync(fresh);
+  fireGlobal(home, env, 'start', fresh, 'gtool001');
+  fireGlobal(home, env, 'prompt', fresh, 'gtool001');
+  // 等批准由全局钩子记（Notification 的 permission_prompt）
+  fireGlobal(home, env, 'permission', fresh, 'gtool001');
+  fireProject(home, env, 'permission', fresh, 'gtool001');
+  assert.ok(C.readSessionState('gtool001').approval, '记下在等批准');
+  assert.equal(C.listInbox().filter((i) => i.key === 'claude-wait:等批准:gtool001').length, 1);
+  assert.deepEqual(sessionEvents(C, 'gtool001'), ['start', 'prompt', 'permission']);
+
+  // 批准以后：全局钩子不认 tool，项目钩子照常跑 resumeAfterApproval
+  const before = fs.readFileSync(C.EVENTS, 'utf8');
+  assert.equal(fireGlobal(home, env, 'tool', fresh, 'gtool001').stdout, '');
+  assert.equal(fireProject(home, env, 'tool', fresh, 'gtool001'), '');
+  const after = C.readSessionState('gtool001');
+  assert.equal(after.approval, undefined, '批准状态清掉了');
+  assert.equal(after.event, 'resume');
+  assert.deepEqual(C.listInbox().filter((i) => i.key === 'claude-wait:等批准:gtool001'), [], '「主控等你批准」关掉了');
+  const added = fs.readFileSync(C.EVENTS, 'utf8').slice(before.length).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert.deepEqual(added.map((e) => [e.event, e.session]), [['resume', 'gtool001']], '只记一条 resume，没有别的');
+
+  // 不在等批准时 tool 什么都不写；其他事件项目钩子照旧直接退出
+  const before2 = fs.readFileSync(C.EVENTS, 'utf8');
+  fireProject(home, env, 'tool', fresh, 'gtool001');
+  fireProject(home, env, 'stop', fresh, 'gtool001');
+  assert.equal(fs.readFileSync(C.EVENTS, 'utf8'), before2);
+  fireGlobal(home, env, 'stop', fresh, 'gtool001');
+  assert.deepEqual(sessionEvents(C, 'gtool001'), ['start', 'prompt', 'permission', 'resume', 'stop']);
+});
+
+test('已经接上的项目：全局钩子什么都不做，说一句话 events 只多一条 prompt、一条 stop', async (t) => {
+  const { C, root, home, env } = await fixture(t);
+  const fresh = path.join(root, '已接上');
+  fs.mkdirSync(fresh);
+  fireGlobal(home, env, 'start', fresh, 'glinked0');
+  const settingsFile = path.join(fresh, C.PROJECT_SETTINGS);
+  const settingsBefore = fs.readFileSync(settingsFile, 'utf8');
+
+  // 之后新开的对话：Claude Code 读到项目设置，项目钩子和全局钩子都会被调用
+  const r = fireGlobal(home, env, 'start', fresh, 'glinked1');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+  fireProject(home, env, 'start', fresh, 'glinked1');
+  assert.equal(fs.existsSync(path.join(C.STATE, 'autolinked', 'glinked1')), false, '新对话不进 autolinked');
+
+  const before = fs.readFileSync(C.EVENTS, 'utf8');
+  for (const ev of ['prompt', 'stop']) {
+    const g = fireGlobal(home, env, ev, fresh, 'glinked1');
+    assert.deepEqual([g.status, g.stdout, g.stderr], [0, '', '']);
+    fireProject(home, env, ev, fresh, 'glinked1');
+  }
+  const added = fs.readFileSync(C.EVENTS, 'utf8').slice(before.length).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert.deepEqual(added.map((e) => [e.event, e.session]), [['prompt', 'glinked1'], ['stop', 'glinked1']]);
+  assert.equal(fs.readFileSync(settingsFile, 'utf8'), settingsBefore, '项目设置不变');
+  assert.equal(C.recentEvents().filter((e) => e.event === 'project' && e.action === 'register').length, 1);
+});
+
+test('全局钩子：不该接的文件夹什么都不做（隐藏、_ 开头、本体/、ignore、根目录以外、中控仓库和项目的副本）', async (t) => {
+  const { C, root, home, env, config } = await fixture(t);
+  config({ projects: { ignore: ['草稿'] } });
+  const outside = makeTempDir(t, 'zk-outside-');
+  const skipDirs = [
+    path.join(root, '.hidden'),
+    path.join(root, '_private'),
+    path.join(root, '本体'),
+    path.join(root, '本体', '侧边栏'),
+    path.join(root, '草稿'),
+    root,
+    outside,
+    path.join(outside, '别的文件夹'),
+    path.join(home, '.zk-worktrees', 'cx-1203-000000-aaaa'),
+    path.join(root, '某项目', '.zk-worktrees', 'cx-1203-000000-bbbb'),
+  ];
+  for (const d of skipDirs) fs.mkdirSync(d, { recursive: true });
+  const envFile = path.join(outside, 'claude-env');
+  fs.writeFileSync(envFile, '');
+  const eventsBefore = C.readText(C.EVENTS, '');
+
+  for (const [i, d] of skipDirs.entries()) {
+    for (const ev of ['start', 'prompt', 'stop']) {
+      const r = fireGlobal(home, env, ev, d, `gskip-${i}`, { CLAUDE_ENV_FILE: envFile });
+      assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', ''], `${d} ${ev}`);
+    }
+    assert.equal(fs.existsSync(path.join(d, C.PROJECT_SETTINGS)), false, `不应写入项目设置：${d}`);
+  }
+  assert.equal(fs.existsSync(path.join(home, C.PROJECT_SETTINGS)), false, '中控仓库的副本不接上中控仓库');
+  assert.equal(fs.existsSync(path.join(root, '某项目', C.PROJECT_SETTINGS)), false, '项目的副本不接上那个项目');
+  assert.equal(C.readText(C.EVENTS, ''), eventsBefore, '不记动态');
+  assert.deepEqual(Auto.readRegistry(C.STATE), []);
+  assert.equal(fs.existsSync(path.join(C.STATE, 'autolinked')), false);
+  assert.equal(fs.readFileSync(envFile, 'utf8'), '');
+
+  // 设置项 globalHooks.enabled 是 false：新文件夹也不接
+  config({ globalHooks: { enabled: false } });
+  const fresh = path.join(root, '关掉了');
+  fs.mkdirSync(fresh);
+  const r = fireGlobal(home, env, 'start', fresh, 'gdisabled');
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+  assert.equal(fs.existsSync(path.join(fresh, C.PROJECT_SETTINGS)), false);
+  assert.equal(C.readText(C.EVENTS, ''), eventsBefore);
 });

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { eventState, projectEventStates, projectSessionStates } from '../lib/feed.mjs';
 import { watchdogSessions } from '../lib/history.mjs';
 import { api, fixture } from './fixture.mjs';
@@ -166,6 +168,42 @@ test('批准按对话分开：别的对话的事件不关它，同一个对话�
   C.addInbox({ key: 'claude-wait:甲乙:x', project: '甲乙', title: '别的项目' });
   assert.equal((await request('/api/projects/甲/archive', 'POST')).code, 200);
   assert.deepEqual(C.listInbox().map((i) => i.key), ['claude-wait:甲乙:x']);
+});
+
+test('全局钩子出错时退出码 0、什么都不输出：输入坏了、重模块加载失败、后台和会议里的对话、不认识的事件', async (t) => {
+  const { C, root, home, env } = await fixture(t);
+  const run = (entry, event, input, extraEnv = {}, cwd = root) =>
+    spawnSync(process.execPath, [entry, event], { cwd, env: { ...env, ...extraEnv }, input, encoding: 'utf8' });
+  const quiet = (r, what) => assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', ''], what);
+  const entry = path.join(home, 'lib/global-hook.mjs');
+  const fresh = path.join(root, '新文件夹');
+  fs.mkdirSync(fresh);
+
+  quiet(run(entry, 'start', '{坏的 JSON'), '输入不是 JSON');
+  quiet(run(entry, 'start', ''), '没有输入');
+  quiet(run(entry, 'start', '[1,2]'), '输入不是对象');
+  quiet(run(entry, 'start', JSON.stringify({ cwd: fresh }), { CLAUDE_PROJECT_DIR: fresh }), '没有对话号');
+  quiet(run(entry, 'bogus', JSON.stringify({ session_id: 'gbogus01', cwd: fresh }), { CLAUDE_PROJECT_DIR: fresh }), '不认识的事件');
+  quiet(run(entry, 'start', JSON.stringify({ session_id: 'gbg00001', cwd: fresh }), { CLAUDE_PROJECT_DIR: fresh, ZK_BACKGROUND: '1' }), '后台对话');
+  quiet(run(entry, 'start', JSON.stringify({ session_id: 'gmeet001', cwd: fresh }), { CLAUDE_PROJECT_DIR: fresh, ZK_MEETING: 'm1' }), '会议对话');
+  assert.equal(fs.existsSync(path.join(fresh, C.PROJECT_SETTINGS)), false);
+  assert.equal(fs.existsSync(path.join(C.STATE, 'autolinked')), false);
+
+  // 只有入口文件、重模块都不在（比如中控装坏了）：加载失败也吞掉
+  const broken = path.join(root, '_坏的中控');
+  fs.mkdirSync(path.join(broken, 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(broken, 'state', 'autolinked'), { recursive: true });
+  fs.copyFileSync(entry, path.join(broken, 'lib/global-hook.mjs'));
+  fs.writeFileSync(path.join(broken, 'state', 'autolinked', 'gbroken1'), '1');
+  const brokenEntry = path.join(broken, 'lib/global-hook.mjs');
+  for (const ev of ['prompt', 'stop', 'start']) {
+    quiet(run(brokenEntry, ev, JSON.stringify({ session_id: 'gbroken1', cwd: fresh }), { CLAUDE_PROJECT_DIR: fresh }), `已接上的对话，${ev}`);
+  }
+  quiet(run(brokenEntry, 'start', JSON.stringify({ session_id: 'gbroken2', cwd: fresh }), { CLAUDE_PROJECT_DIR: fresh }), '新对话');
+  // 装进设置里的完整命令（带 2>/dev/null || true）：入口文件不在了也不报错
+  const G = await import(pathToFileURL(path.join(home, 'lib/global-hooks.mjs')));
+  const gone = spawnSync('/bin/sh', ['-c', G.globalHookCommand('start', path.join(root, '_不存在的中控'))], { env, input: '{}', encoding: 'utf8' });
+  assert.deepEqual([gone.status, gone.stdout, gone.stderr], [0, '', '']);
 });
 
 test('等批准的提醒按对话算：别的对话有动静不打断，同一次等批准只提醒一次', () => {
