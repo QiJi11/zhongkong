@@ -67,7 +67,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '42';
+export const ZK_VERSION = '43';
 export const STARTED_AT = Date.now();
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
@@ -689,6 +689,20 @@ server.on('error', (e) => {
 if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   C.ensureDirs();
   C.writeAllProjectSettings();
+  // 全局钩子：新文件夹第一个对话就能接上中控。设置项 globalHooks.enabled 是 false 时去掉；顺手清掉 7 天没动静的 autolinked 记录。
+  // 只在真的占到正式端口（server.listen 成功）的中控上做：端口被另一份中控占着时，这个进程马上就会退出，不能先把全局钩子改指到自己；
+  // 隔离副本里起的后台也不做，免得全局钩子指到副本
+  async function syncGlobal() {
+    try {
+      const G = await import('../lib/global-hooks.mjs');
+      if (G.isWorktreeHome(C.ZK_HOME)) return;
+      const res = G.syncGlobalHooks({ enabled: C.loadConfig().globalHooks?.enabled !== false });
+      if (res.warning) console.error('全局钩子：' + res.warning);
+      G.pruneAutolinked();
+    } catch (e) {
+      console.error('全局钩子没装上', e.message);
+    }
+  }
   const runReports = reportScheduler(dispatchReport);
   const sampleQuota = quotaSampler(codexUsage);
   function financeTick() {
@@ -780,6 +794,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, shutdown);
   server.listen(PORT, HOST, () => {
     if (primary) {
+      syncGlobal();
       financeTick();
       claudeTick(true);
       geminiTick(true);
