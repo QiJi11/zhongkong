@@ -23,6 +23,7 @@ import { avatarEntryMeta } from '../lib/avatar-meta.mjs';
 import { buildSidebar } from '../lib/sidebar.mjs';
 import { listDecisions, revertDecision } from '../lib/decisions.mjs';
 import { checkAutoConfirm, chooseInbox } from '../lib/secretary.mjs';
+import { applyPlan, assignRole, deletePlan, engineOff, engineOn, enginesOff, listPlans, savePlan } from '../lib/team-switch.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -140,19 +141,7 @@ function snapshotState() {
     inbox,
     archived: C.listArchived(),
     rolesVersion: rolesSnap.version,
-    roles: rolesSnap.roles.map((r) => {
-      const av = roleAvatar(r, lib);
-      return {
-        ...r,
-        readOnly: C.roleReadOnly(r),
-        engineLabel: C.ENGINES[r.engine].label,
-        modeLabel: C.MODE_LABEL[r.mode],
-        avatarUrl: av.url,
-        faceUrl: av.faceUrl,
-        crop: av.crop,
-        customAvatar: av.custom,
-      };
-    }),
+    roles: pageRoles(rolesSnap.roles, lib),
     avatarLibrary: lib,
     ...skillsState(),
     engines: C.ENGINES,
@@ -161,6 +150,9 @@ function snapshotState() {
     // 额度快用完的（过了 failover.warnAt）、达到阈值暂停派活的、正在顶班的职位：成员栏、额度面板、职位页标出来
     lowQuota: Object.fromEntries(Object.keys(C.ENGINES).map((e) => [e, lowQuota(e, { usage, cfg })]).filter(([, l]) => l)),
     pauses: allPauseStates({ usage, cfg, now: nowMs }),
+    // 用户停用的工具（停用的 pauses[engine].window 是 'off'）和团队方案（新的在前）
+    enginesOff: enginesOff(),
+    teamPlans: listPlans(),
     covers: covers(),
     warnAt: cfg.failover?.warnAt ?? 85,
     modelLabels: modelLabels(),
@@ -171,6 +163,32 @@ function snapshotState() {
       gemini: cfg.gemini.model,
     },
   };
+}
+
+// 页面用的职位表：职位本身的字段加上页面显示用的（只读、工具名、干活方式名、头像）。
+// GET /api/state 和换人、停用、套用方案的接口返回同一个形状
+function pageRoles(roles, lib = avatarLibrary()) {
+  return roles.map((r) => {
+    const av = roleAvatar(r, lib);
+    return {
+      ...r,
+      readOnly: C.roleReadOnly(r),
+      engineLabel: C.ENGINES[r.engine].label,
+      modeLabel: C.MODE_LABEL[r.mode],
+      avatarUrl: av.url,
+      faceUrl: av.faceUrl,
+      crop: av.crop,
+      customAvatar: av.custom,
+    };
+  });
+}
+
+// 换人、停用、方案接口出错：版本对不上 409（照 /api/roles），缺干活方式 400 带 code 和能选的方式，其余按错误上的 status，
+// 没写 status 的：系统错误（写不了文件这类，带 code）500，别的 400
+function switchError(res, e) {
+  if (e instanceof C.RolesChangedError) throw e;
+  if (e.code === 'need-mode') return send(res, 400, { error: e.message, code: 'need-mode', modes: e.modes || [] });
+  return send(res, e.status || (e.code ? 500 : 400), { error: e.message });
 }
 
 // 技能库：页面只要名字、说明和编号，不给本机路径
@@ -431,6 +449,55 @@ async function handleApi(req, res, url) {
 
   if (parts[1] === 'roles' && parts[2] === 'arrange' && method === 'POST' && parts.length === 3) {
     return send(res, 200, C.arrangeRoles(body));
+  }
+  // 职位一键换人（lib/team-switch.mjs）：单个职位换「谁来做」、整家工具停用 / 启用、团队方案。
+  // 改了职位表的都返回和 /api/state 同样形状的 roles 和新的版本
+  const strOf = (v) => (typeof v === 'string' ? v : undefined);
+  if (parts[1] === 'roles' && parts[2] === 'assign' && method === 'POST' && parts.length === 3) {
+    try {
+      const r = assignRole(String(body?.id || ''), { engine: body?.engine, model: strOf(body?.model), effort: strOf(body?.effort), mode: strOf(body?.mode) },
+        typeof body?.version === 'string' ? { version: body.version } : {});
+      return send(res, 200, { ok: true, roles: pageRoles(r.roles), version: r.version });
+    } catch (e) {
+      return switchError(res, e);
+    }
+  }
+  if (parts[1] === 'engines' && (parts[2] === 'off' || parts[2] === 'on') && method === 'POST' && parts.length === 3) {
+    try {
+      const engine = String(body?.engine || '');
+      const dryRun = body?.dryRun === true;
+      const after = (r) => ({ roles: pageRoles(r.roles), version: r.version, enginesOff: enginesOff(), teamPlans: listPlans() });
+      if (parts[2] === 'off') {
+        const r = engineOff(engine, { dryRun });
+        const base = { ok: true, engine: r.engine, changed: r.changed.map(({ id, name, from, to }) => ({ id, name, from, to })) };
+        return send(res, 200, dryRun ? base : { ...base, ...after(r) });
+      }
+      const r = engineOn(engine, { restore: body?.restore !== false, dryRun });
+      const base = { ok: true, engine: r.engine, restored: r.restored, skipped: r.skipped };
+      // backup：这次换回之前实际存下的方案（{ id, name }），什么都没换回就是 null
+      return send(res, 200, dryRun ? base : { ...base, backup: r.backup, ...after(r) });
+    } catch (e) {
+      return switchError(res, e);
+    }
+  }
+  if (parts[1] === 'team-plans' && method === 'POST' && (parts.length === 2 || (parts.length === 3 && ['apply', 'delete'].includes(parts[2])))) {
+    try {
+      if (parts.length === 2) {
+        savePlan(body?.name);
+        return send(res, 200, { ok: true, teamPlans: listPlans() });
+      }
+      if (parts[2] === 'delete') {
+        deletePlan(String(body?.id || ''));
+        return send(res, 200, { ok: true, teamPlans: listPlans() });
+      }
+      const dryRun = body?.dryRun === true;
+      const r = applyPlan(String(body?.id || ''), { dryRun });
+      const base = { ok: true, changed: r.changed, skipped: r.skipped };
+      // backup：这次套用之前实际存下的备份（{ id, name }），什么都没换就是 null、也不存
+      return send(res, 200, dryRun ? base : { ...base, backup: r.backup, roles: pageRoles(r.roles), version: r.version, teamPlans: listPlans() });
+    } catch (e) {
+      return switchError(res, e);
+    }
   }
   if (parts[1] === 'roles' && method === 'POST' && !parts[2]) {
     // 页面存职位表必须带上拿到表时的版本（没带的是升级前打开的旧页面，同样按「改过了」拒绝）
