@@ -139,7 +139,7 @@
         from: new Date(j.started).getTime(),
         to: end,
         cls: waiting ? 'waitbar open' : j.status === 'running' ? 'running' : j.needsHuman || j.status === 'failed' || j.status === 'lost' ? 'bad' : '',
-        label: `${j.taskId ? j.taskId + ' ' : ''}${networkNote(j) || (waiting ? '排队中：额度暂停' : jobKindText(j))}${bits.length ? ' · ' + bits.join('，') : ''}`,
+        label: `${j.taskId ? j.taskId + ' ' : ''}${networkNote(j) || (waiting ? queueText(j) : jobKindText(j))}${bits.length ? ' · ' + bits.join('，') : ''}`,
         tint: waiting ? 'var(--st-review)' : ENGINE_COLOR[j.kind] || 'var(--ink3)',
         task: j.taskId,
         job: j,
@@ -272,7 +272,7 @@
     if (!visible) return;
     await loadFeed();
     const p = currentProject();
-    const s = JSON.stringify([p?.name, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.ended, j.mustFix]), MON.events.length, MON.events[MON.events.length - 1]?.t, sel, range]);
+    const s = JSON.stringify([p?.name, T.tasks, S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.ended, j.mustFix, j.queueReason, j.statusNote]), MON.events.length, MON.events[MON.events.length - 1]?.t, sel, range]);
     // 跑着的条要跟着时间变长：没变化时也每 15 秒重画一次
     if (s !== sig || Date.now() - lastPaint > 15000) {
       sig = s;

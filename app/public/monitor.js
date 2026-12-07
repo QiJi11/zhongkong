@@ -63,6 +63,12 @@ const evWorker = (e) => {
 };
 const jobKindBase = (j) => j.mode === 'review' && j.round ? `第 ${j.round} 轮审查` : KIND_TEXT[`${j.kind}:${j.mode}`] || MODE_TEXT[j.mode] || '处理任务';
 const jobKindText = (j) => jobKindBase(j) + coverSuffix(j);
+// 排队的原因：工具停用 / 额度暂停（历史调用记录只带 statusNote、不带 queueReason，排队中时顺带认出来）
+function queueText(j) {
+  if (j?.queueReason === 'off') return '排队中：工具停用';
+  if (!j?.queueReason && j?.status === 'queued' && j.statusNote) return j.statusNote;
+  return '排队中：额度暂停';
+}
 const byText = (by) => (by === 'user' ? '你' : by === 'zk' || by === 'claude' || !by ? '主控' : whoLabel(by));
 
 // 一条动态 → { who: 职位对象 | 'user' | 'main', to?, text, cls }。不想显示的返回 null
@@ -92,7 +98,7 @@ function eventLine(e, mainRecent = false) {
       const to = evWorker(e);
       const text = j?.title || e.text || '';
       const task = e.round ? `第 ${e.round} 轮审查` : mainRecent ? text : firstLine(text, 70);
-      const qTag = e.queued ? '（排队中：额度暂停）' : '';
+      const qTag = e.queued ? `（${queueText(e.queueReason ? e : j)}）` : '';
       if (mainRecent) return { who: main, text: `→ ${whoName(to)}${coverSuffix(j)}：${task}${qTag}${tid}` };
       return { who: main, to, text: `${isCover(j) ? coverText(j) + ' · ' : ''}${task}${qTag}${tid}` };
     }
@@ -380,7 +386,7 @@ function processSteps(t) {
     const start = new Date(j.started).getTime();
     steps.push({ t: start, cls: 'done', what: `${j.parent ? '接着让' : '派给'}${name}${coverSuffix(j)}：${jobKindBase(j)}` });
     if (j.status === 'queued') {
-      steps.push({ t: start, cls: 'warn', what: `${name}排队中：额度暂停`, job: j });
+      steps.push({ t: start, cls: 'warn', what: `${name}${queueText(j)}`, job: j });
       continue;
     }
     if (j.status === 'running') {

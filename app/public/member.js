@@ -15,7 +15,7 @@
   function statusText(st, r) {
     if (st.cls === 'handed') return `外派给${st.job ? jobWorkerName(st.job) : tempName()}`;
     if (st.cls === 'needs') {
-      if (st.text.startsWith('排队中')) return '排队中：额度暂停';
+      if (st.text.startsWith('排队中')) return queueText(st.job);
       if (S.cooldowns?.[r.engine] && !r.main) return '额度用完';
       if (st.text.startsWith('已暂停派活')) return '已暂停派活';
       return st.text.startsWith('额度快用完') ? '额度快用完' : '等你批准';
@@ -77,7 +77,7 @@
       if (low && r.mode !== 'self' && !cov && !(cool && !r.main) && !(pause?.paused && !r.main)) notes.push({ text: `额度快用完：已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` });
     }
     for (const j of queued) {
-      if (workerOf(j)?.id === r.id) notes.push({ job: j.id, text: `${j.taskId || firstLine(j.title || j.task, 60)} 排队中：额度暂停` });
+      if (workerOf(j)?.id === r.id) notes.push({ job: j.id, text: `${j.taskId || firstLine(j.title || j.task, 60)} ${queueText(j)}` });
     }
     for (const j of running) {
       if (!j.coveringFor) continue;

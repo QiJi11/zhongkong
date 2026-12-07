@@ -82,7 +82,7 @@ function dispatchCards(jobs) {
     if (running.length) {
       const lines = running.slice(0, 2).map((j) =>
         j.retrying && j.netRetryAt ? `${jobWorkerName(j)}：${j.statusNote}` : j.status === 'queued'
-          ? `${jobWorkerName(j)}${coverText(j)}排队中：额度暂停${j.taskId ? `（${j.taskId}）` : ''}`
+          ? `${jobWorkerName(j)}${coverText(j)}${queueText(j)}${j.taskId ? `（${j.taskId}）` : ''}`
           : `${jobWorkerName(j)}${coverText(j)}在${jobKindBase(j)}${j.taskId ? `（${j.taskId}）` : ''}`,
       );
       if (running.length > 2) lines.push(`还有 ${running.length - 2} 项外派任务在进行或排队`);
@@ -156,7 +156,7 @@ function dispatchCards(jobs) {
         if (cold(t) === 'frozen') return { id: t.id, pos: pos(i), what: '已冻结', cold: true };
         const job = taskJobs(t).find((j) => j.status === 'running');
         const qJob = !job && taskJobs(t).find((j) => j.status === 'queued');
-        if (qJob && t.status !== 'blocked') return { id: t.id, pos: pos(i), what: '排队中：额度暂停' };
+        if (qJob && t.status !== 'blocked') return { id: t.id, pos: pos(i), what: queueText(qJob) };
         // 开着几个对话时，主控名下的写是哪个对话在做
         const sess = taskSession(t);
         const who = t.status === 'blocked' ? '' : job ? jobWorkerName(job) : isMainHat(t.who) ? (sess ? `「${sessionLabel(sess, 8)}」` : '主控') : whoLabel(t.who);
@@ -260,7 +260,7 @@ function dispatchCards(jobs) {
       return h(
         'div',
         { class: 'box2 ask' },
-        h('div', { class: 'who' }, avatar(jobWorker(j)), h('div', {}, h('b', { text: jobWorkerName(j) }), h('small', { text: cardMeta(j, count) })), h('span', { class: 'pill2 needs', text: j.netRetryAt ? '等网络重试' : '排队中：额度暂停' })),
+        h('div', { class: 'who' }, avatar(jobWorker(j)), h('div', {}, h('b', { text: jobWorkerName(j) }), h('small', { text: cardMeta(j, count) })), h('span', { class: 'pill2 needs', text: j.netRetryAt ? '等网络重试' : queueText(j) })),
         h('div', { class: 'ttl static' }, t ? h('span', { class: 'id', text: t.id }) : null, t ? t.title : firstLine(j.title || j.task, 80)),
         h('div', { class: 'meta', text: networkNote(j) || '额度恢复或你点「继续」后会自动派出。' }),
         h(
@@ -315,7 +315,7 @@ function dispatchCards(jobs) {
             : j.substitutedBy
             ? ['wait', `已换${tempName()}接着做`]
             : j.status === 'queued'
-            ? ['wait', '排队中：额度暂停']
+            ? ['wait', queueText(j)]
             : j.status === 'failed'
             ? ['bad', '已失败']
             : j.status === 'lost'
@@ -473,7 +473,7 @@ function dispatchCards(jobs) {
     if (!visible) return;
     await loadFeed();
     const p = currentProject();
-    const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, j.statusNote, recentJob(j)]);
+    const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, j.queueReason, j.statusNote, recentJob(j)]);
     const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, S.inbox.map((i) => [i.id, i.relayedAt]), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face])]);
     if (s !== sig || force) {
       sig = s;
