@@ -27,6 +27,30 @@
   // Claude 职位平时由主控切换身份来做，模型在 Claude 桌面软件里选；只有被单独请进紧急会议时才按职位上的模型跑。
   // 在会议里由固定席位代表（模型按会议设置）或不参会的职位，职位上的模型用不到（名单在 app.js）
   const MEETING_FIXED = { has: (id) => MEETING_COVERED.has(id) || MEETING_NO_JOIN.has(id) };
+  const isEngineOff = (e) => (window.teamSwitch ? window.teamSwitch.isEngineOff(e) : !!S.enginesOff?.[e] || S.pauses?.[e]?.window === 'off');
+  const hasEffortFor = (engine, mode) => engine === 'codex' || (engine === 'claude' && mode !== 'self');
+  const effortListFor = (engine, modelId) =>
+    engine === 'codex' ? engineModels('codex').find((m) => m.id === modelId)?.efforts || CODEX_EFFORTS : engine === 'claude' ? CLAUDE_EFFORTS : [];
+  function defaultEffortFor(engine, modelId, cur, saved) {
+    const list = effortListFor(engine, modelId);
+    if (!list.length) return '';
+    if (list.includes(cur)) return cur;
+    if (list.includes(saved)) return saved;
+    if (engine === 'claude') return 'high';
+    return list.includes('xhigh') ? 'xhigh' : list[list.length - 1];
+  }
+  function dispatchNoteFor(engine, mode) {
+    const who = `派给它时，中控在后台用 ${S.engines?.[engine]?.label || ENGINE_NAME[engine] || engine} 跑${engine === 'claude' ? '这里选的模型' : ''}`;
+    if (mode === 'write') return `${who}，在独立的副本里改文件，采纳了才合并。${engine === 'codex' ? '' : '它跑不了命令，测试由主控验收时跑。'}`;
+    return `${who}，只读：只看文件，不改文件。${engine === 'gemini' ? '万一改了会在「待处理」里提醒你。' : ''}`;
+  }
+  function roleImpactNoteFor(engine, mode, roleId, isMain) {
+    if (mode !== 'self') return dispatchNoteFor(engine, mode);
+    const fixed = engine === 'claude' && (isMain || MEETING_FIXED.has(roleId));
+    return fixed
+      ? '由 Claude 直接切换为此身份处理，无需外派。'
+      : '由 Claude 直接切换为此身份处理，无需外派，平时用的是 Claude 桌面软件里选的模型；这里的模型只在它被请进紧急会议时使用。';
+  }
   const COLORS = ['#7b8494', '#4f4fc4', '#d6457a', '#2f62d6', '#1f8a64', '#d49a12', '#8a4fd1', '#1e8fa8', '#e0742f', '#c2410c'];
   const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
   let sig = '';
@@ -70,16 +94,47 @@
   function badge(r) {
     const fig = h('div', { class: 'fig' });
     setBg(fig, r.avatarUrl, r.crop?.card);
+    const isOff = isEngineOff(r.engine);
     const tags = [];
     if (r.main) tags.push(h('span', { class: 'tag main', text: '主控' }));
     if (r.readOnly) tags.push(h('span', { class: 'tag', text: '只读' }));
+    if (isOff && !r.main) tags.push(h('span', { class: 'tag off', text: '停用', title: `${ENGINE_NAME[r.engine]} 停用中，派给它的活会换别家做` }));
     const cov = S.covers?.[r.id];
     if (cov) {
       const tip = cov.until ? `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` : `现在由${standIn(cov.engine)}顶班`;
       tags.push(h('span', { class: 'tag cover', text: `${tempName()}顶班`, title: tip }));
     }
     const model = prettyModel(r.model);
-    const footTip = [model, r.modeLabel].filter(Boolean).join(' · ');
+    const baseTip = [model, r.modeLabel].filter(Boolean).join(' · ');
+    const offTip = isOff ? `${ENGINE_NAME[r.engine]} 停用中，派给它的活会换别家做` : '';
+    const footTip = r.main
+      ? `${r.name}是主控对话本身，只能用 Claude`
+      : [baseTip, offTip].filter(Boolean).join(' · ');
+    const footAttrs = r.main
+      ? {
+          class: 'badge-foot locked',
+          title: footTip,
+        }
+      : {
+          class: 'badge-foot clickable',
+          role: 'button',
+          tabindex: '0',
+          'data-role-foot': r.id,
+          'aria-haspopup': 'dialog',
+          'aria-expanded': 'false',
+          'aria-label': `更换「${r.name}」的工具或模型：${baseTip}`,
+          title: footTip,
+          onclick: (e) => {
+            e.stopPropagation();
+            window.teamSwitch?.openRolePop?.(r, e.currentTarget);
+          },
+          onkeydown: (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            e.stopPropagation();
+            window.teamSwitch?.openRolePop?.(r, e.currentTarget);
+          },
+        };
     const el = h(
       'div',
       { class: 'badge' },
@@ -93,8 +148,8 @@
         skillTags(r),
         h(
           'div',
-          { class: 'badge-foot', title: footTip },
-          h('span', { class: 'edot', style: { '--eng': ENGINE_COLOR[r.engine] } }),
+          footAttrs,
+          h('span', { class: 'edot' + (isOff ? ' off' : ''), style: isOff ? null : { '--eng': ENGINE_COLOR[r.engine] } }),
           h('b', { text: model }),
           r.modeLabel ? h('span', { class: 'mode', text: `· ${r.modeLabel}` }) : null,
         ),
@@ -108,17 +163,20 @@
     // 技能库里的开关还在保存时先不重画，免得刚点的开关闪回去；存完会再刷新一次
     if (tab === 'skills' && pending) return;
     const box = tab === 'roles' ? $('badgeGrid') : $('skillLib');
-    const s = JSON.stringify([tab, S.roles, S.skills, S.skillsMissing, S.covers]);
-    if (s === sig && box.childElementCount) return;
+    const bar = $('teamSwitchBar');
+    const s = JSON.stringify([tab, S.roles, S.skills, S.skillsMissing, S.covers, S.enginesOff || {}, S.teamPlans || [], S.pauses || {}]);
+    if (s === sig && box.childElementCount && (tab !== 'roles' || !bar || bar.childElementCount)) return;
     sig = s;
     if (tab === 'roles') loadCatalog(); // 先在后台把模型列表拿好，点开职位时就不用等
     if (tab === 'skills') return renderSkills();
+    if (bar) window.teamSwitch?.renderBar?.(bar);
     const add = h(
       'div',
       { class: 'badge add' },
       h('div', { class: 'badge-card', tabindex: '0', role: 'button', 'aria-label': '新建职位', onclick: () => edit(null) }, h('div', { style: { textAlign: 'center' } }, icon('plus'), h('div', { text: '新建职位' }))),
     );
     fill($('badgeGrid'), S.roles.map(badge), add);
+    window.teamSwitch?.syncAnchor?.();
   }
   $('newRoleBtn').addEventListener('click', () => edit(null));
 
@@ -135,6 +193,8 @@
     });
     $('badgeGrid').hidden = t !== 'roles';
     $('skillLib').hidden = t !== 'skills';
+    if ($('teamSwitchBar')) $('teamSwitchBar').hidden = t !== 'roles';
+    if (t !== 'roles') window.teamSwitch?.close?.();
     $('newRoleBtn').hidden = t !== 'roles';
     $('openSkillsBtn').hidden = t !== 'skills';
     $('rolesSub').textContent = SUB[t];
@@ -293,6 +353,7 @@
   }
 
   function edit(role) {
+    window.teamSwitch?.close?.();
     const isNew = !role;
     // 打开弹窗时的快照：这个职位、整张职位表和版本都取自同一份 S。保存、删除都在这份表上改、带这份的版本，
     // 期间别处改过就会被后台拒绝（409），不会拿弹窗里的旧字段配上轮询拿到的新版本，把别人刚存的盖掉
@@ -300,9 +361,12 @@
     const cur = role ? snap.roles.find((x) => x.id === role.id) : null;
     // 点的是还没刷新的旧卡片、职位已经不在最新的表里了：照旧打开，保存时报「改过了」
     const gone = !!role && !cur;
+    const initEngine = ['codex', 'gemini', 'claude'].find((e) => !isEngineOff(e)) || 'claude';
+    const initModel = initEngine === 'codex' ? S.models?.codexReview || '' : initEngine === 'gemini' ? S.models?.gemini || '' : S.models?.claude || '';
+    const initEffort = initEngine === 'codex' ? 'xhigh' : initEngine === 'claude' ? 'high' : undefined;
     const r = role
       ? { ...(cur || clean(role)) }
-      : { id: 'r' + Math.random().toString(16).slice(2, 8), name: '', engine: 'codex', mode: 'read', model: S.models?.codexReview || '', effort: 'xhigh', color: COLORS[(S.roles.length + 3) % COLORS.length], desc: '' };
+      : { id: 'r' + Math.random().toString(16).slice(2, 8), name: '', engine: initEngine, mode: 'read', model: initModel, ...(initEffort ? { effort: initEffort } : {}), color: COLORS[(S.roles.length + 3) % COLORS.length], desc: '' };
     const av = { library: null, dataUrl: null, reset: false, focus: role?.focus ?? 20, url: role?.avatarUrl || null, crop: role?.crop || null };
     const lib = S.avatarLibrary || [];
     const form = $('roleForm');
@@ -429,7 +493,14 @@
         }
       },
     });
-    const engine = h('select', {}, Object.entries(ENGINE_NAME).map(([k, v]) => h('option', { value: k, text: v })));
+    const engine = h(
+      'select',
+      {},
+      Object.entries(ENGINE_NAME).map(([k, v]) => {
+        const off = isEngineOff(k);
+        return h('option', { value: k, text: off ? `${v}（停用中）` : v, disabled: off && (isNew || k !== r.engine) });
+      }),
+    );
     engine.value = r.engine;
     const mode = h('select');
     // 模型：下拉框列出这家能用的；列表里没有的选「自己填…」再输入。职位上原来填的不在列表里也照样保留，并提醒一句
@@ -498,12 +569,11 @@
       syncEffort();
     });
     const effort = h('select');
-    const hasEffort = () => r.engine === 'codex' || (r.engine === 'claude' && r.mode !== 'self');
-    const effortList = () =>
-      r.engine === 'codex' ? engineModels('codex').find((m) => m.id === curModel)?.efforts || CODEX_EFFORTS : r.engine === 'claude' ? CLAUDE_EFFORTS : [];
+    const hasEffort = () => hasEffortFor(r.engine, r.mode);
+    const effortList = () => effortListFor(r.engine, curModel);
     const syncEffort = () => {
       const list = effortList();
-      const keep = list.includes(effort.value) ? effort.value : list.includes(r.effort) ? r.effort : r.engine === 'claude' ? 'high' : list.includes('xhigh') ? 'xhigh' : list[list.length - 1];
+      const keep = defaultEffortFor(r.engine, curModel, effort.value, r.effort);
       fill(effort, list.map((e) => h('option', { value: e, text: EFFORT_TEXT[e] })));
       effort.value = keep;
       effortRow.hidden = !hasEffort();
@@ -515,22 +585,13 @@
     const note = h('p', { class: 'dlg-text', style: { fontSize: '12px', color: 'var(--ink3)' } });
     // 用不到职位上模型的 Claude 职位：模型那一项只显示在哪里切换，不能编辑
     // 派出去跑的职位（工作方式不是「由主控直接处理」的）：说清用哪一家跑、改不改文件
-    const dispatchNote = () => {
-      const who = `派给它时，中控在后台用 ${S.engines?.[r.engine]?.label || r.engine} 跑${r.engine === 'claude' ? '这里选的模型' : ''}`;
-      if (r.mode === 'write') return `${who}，在独立的副本里改文件，采纳了才合并。${r.engine === 'codex' ? '' : '它跑不了命令，测试由主控验收时跑。'}`;
-      return `${who}，只读：只看文件，不改文件。${r.engine === 'gemini' ? '万一改了会在「待处理」里提醒你。' : ''}`;
-    };
     const syncModel = () => {
       const bg = r.mode !== 'self';
       const fixed = r.engine === 'claude' && !bg && (mainBox.checked || MEETING_FIXED.has(r.id));
       model.hidden = fixed;
       modelHint.hidden = !fixed;
       mainRow.hidden = r.engine !== 'claude' || bg;
-      note.textContent = bg
-        ? dispatchNote()
-        : fixed
-          ? '由 Claude 直接切换为此身份处理，无需外派。'
-          : '由 Claude 直接切换为此身份处理，无需外派，平时用的是 Claude 桌面软件里选的模型；这里的模型只在它被请进紧急会议时使用。';
+      note.textContent = roleImpactNoteFor(r.engine, r.mode, r.id, mainBox.checked);
     };
     mainBox.addEventListener('change', syncModel);
     // 额度快用完时：自动交给谁顶班、先问我、不换；也能现在就让别家顶班或提前还回去。主控兼任的 Claude 职位换不了人，不显示
@@ -539,7 +600,10 @@
     const coverInfo = h('small', { class: 'model-note' });
     const coverRow = h('div', { class: 'field' }, h('span', { text: '额度快用完时' }), onLow, coverInfo);
     // 三家都能顶任何位子；写代码的位子按 failover.writeOrder 的默认顺序列（先 Gemini 分担，Claude 最后）
-    const coverTargets = () => (r.mode === 'write' ? ['gemini', 'codex', 'claude'] : ['claude', 'codex', 'gemini']).filter((e) => e !== r.engine);
+    // 停用的工具不能新选；但职位已经保存的 onLow 如果是停用的那家，仍列出来标「（停用中）」并保持选中，免得保存时悄悄清掉
+    const savedOnLow = isNew ? '' : r.onLow || '';
+    const coverOrder = () => (r.mode === 'write' ? ['gemini', 'codex', 'claude'] : ['claude', 'codex', 'gemini']).filter((e) => e !== r.engine);
+    const coverTargets = () => coverOrder().filter((e) => !isEngineOff(e));
     const coverAct = (text, body) =>
       h('button', {
         class: 'link',
@@ -559,11 +623,22 @@
     const syncCover = () => {
       coverRow.hidden = r.mode === 'self';
       if (coverRow.hidden) return;
-      const cur = onLow.dataset.touched ? onLow.value : r.onLow || '';
+      const cur = onLow.dataset.touched ? onLow.value : savedOnLow;
+      const opts = coverOrder()
+        .filter((e) => !isEngineOff(e) || e === savedOnLow)
+        .map((e) => {
+          const off = isEngineOff(e);
+          return h('option', {
+            value: e,
+            text: off ? `自动交给${standIn(e)}顶班（停用中）` : `自动交给${standIn(e)}顶班`,
+            disabled: off,
+            selected: cur === e,
+          });
+        });
       fill(
         onLow,
         h('option', { value: '', text: '先问我（进「待处理」，我来选谁顶班）' }),
-        coverTargets().map((e) => h('option', { value: e, text: `自动交给${standIn(e)}顶班` })),
+        opts,
         h('option', { value: 'none', text: '不换，用到额度用完为止' }),
       );
       onLow.value = [...onLow.options].some((o) => o.value === cur) ? cur : '';
@@ -778,5 +853,21 @@
     setTimeout(() => name.focus(), 40);
   }
 
-  views.roles = { render };
+  function invalidate() {
+    sig = '';
+  }
+
+  window.teamSwitch?.init?.({
+    loadCatalog,
+    hasCatalog: () => !!catalog,
+    engineModels,
+    hasEffort: hasEffortFor,
+    effortList: effortListFor,
+    defaultEffort: defaultEffortFor,
+    MODE_LABEL,
+    roleImpactNote: roleImpactNoteFor,
+    invalidate,
+  });
+
+  views.roles = { render, invalidate };
 })();

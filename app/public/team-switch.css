@@ -1,0 +1,449 @@
+/* 职位一键换人：页顶三家工具开关、团队方案菜单、卡片直接换人弹层。
+   配色和控件沿用 style.css / member.css 的变量与质感。 */
+
+/* ---------- 职位页顶上：工具开关条 ---------- */
+.ts-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.ts-engines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ts-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 4px 5px 4px 11px;
+  border-radius: 999px;
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.ts-cap.off {
+  color: var(--ink3);
+  background: color-mix(in srgb, var(--sunk) 72%, var(--card));
+}
+.ts-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--eng, var(--ink3));
+}
+.ts-cap.off .ts-dot,
+.ts-eng-seg button.off .ts-dot {
+  background: var(--ink3);
+  opacity: 0.55;
+}
+.ts-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ts-stat {
+  font-size: 12px;
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.ts-cap.off .ts-stat {
+  color: var(--ink3);
+}
+.ts-qpause {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--st-review);
+  background: color-mix(in srgb, var(--st-review) 14%, transparent);
+}
+.ts-act {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--card);
+}
+.ts-act.on,
+.ts-plans-btn.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.ts-plans-btn {
+  margin-left: auto;
+  flex: none;
+}
+.ts-plans-n {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--ink2);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 卡片底部可点换人 + 停用标签 ---------- */
+.tag.off {
+  background: var(--sunk);
+  color: var(--ink3);
+}
+.badge-foot .edot.off {
+  background: var(--ink3);
+  opacity: 0.55;
+}
+.badge-foot.clickable {
+  cursor: pointer;
+}
+.badge-foot.clickable:hover,
+.badge-foot.clickable.on {
+  background: var(--hover);
+  color: var(--ink2);
+}
+.badge-foot.clickable:hover b,
+.badge-foot.clickable.on b {
+  color: var(--ink);
+}
+.badge-foot.clickable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 0 0 18px 18px;
+}
+/* ---------- 弹层（照 member.css .member-pop，底色用 --card 去透明避免透字） ---------- */
+.ts-pop {
+  position: fixed;
+  z-index: 36;
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 14px 15px;
+  border: 1px solid var(--line2);
+  border-radius: 16px;
+  background: linear-gradient(var(--card), var(--card)), var(--sunk);
+  background: rgb(from var(--card) r g b / 1);
+  box-shadow: 0 10px 28px var(--glass-shade);
+}
+.ts-pop-wide {
+  width: 420px;
+}
+.ts-pop-plans {
+  width: 356px;
+}
+.ts-pop-role {
+  width: 312px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ts-pop {
+    animation: ts-fade-in 120ms ease-out;
+  }
+}
+@keyframes ts-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.ts-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.ts-pop-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ts-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  font-size: 19px;
+  line-height: 1;
+}
+
+.ts-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 12.5px;
+  color: var(--ink2);
+}
+.ts-sec-h {
+  margin: 8px 0 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink3);
+}
+.ts-pop-head + .ts-sec-h {
+  margin-top: 0;
+}
+.ts-note {
+  margin: 2px 0 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink2);
+}
+.ts-empty {
+  margin: 4px 0 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink3);
+}
+.ts-err {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--st-blocked);
+}
+
+/* 变更 / 跳过列表（6 行内完整展示不滚动） */
+.ts-changes,
+.ts-skipped {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 348px;
+  overflow-y: auto;
+}
+.ts-ch-row,
+.ts-skip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--sunk);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.ts-ch-name {
+  flex: none;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ts-ch-move {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 5px;
+  color: var(--ink2);
+  font-size: 12px;
+}
+.ts-ch-from {
+  color: var(--ink3);
+}
+.ts-arrow {
+  color: var(--ink3);
+}
+.ts-ch-to {
+  color: var(--ink);
+  font-weight: 500;
+}
+.ts-skip-why {
+  color: var(--ink3);
+  font-size: 12px;
+}
+
+.ts-acts {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+/* 团队方案列表 */
+.ts-plan-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.ts-plan-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: var(--sunk);
+}
+.ts-plan-row:hover {
+  background: var(--hover);
+}
+.ts-plan-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ts-plan-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ts-plan-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ts-auto-tag {
+  flex: none;
+  font-size: 11px;
+  color: var(--ink3);
+  white-space: nowrap;
+}
+.ts-plan-time {
+  font-size: 11.5px;
+  color: var(--ink3);
+}
+.ts-plan-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ts-del-confirm {
+  background: color-mix(in srgb, var(--st-blocked) 12%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-blocked) 45%, transparent);
+  font-weight: 550;
+}
+
+.ts-plan-foot {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.ts-save-trigger {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px dashed var(--line2);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: center;
+}
+.ts-save-trigger:hover {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.ts-save-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ts-save-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  font-size: 12.5px;
+  outline: none;
+}
+.ts-save-input:focus {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* 卡片快捷换人表单 */
+.ts-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.ts-lbl {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink2);
+}
+.ts-field select {
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  font-size: 12.5px;
+  outline: none;
+}
+.ts-field select:focus {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.ts-eng-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+.ts-eng-seg button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 5px 4px;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.ts-eng-seg button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ts-eng-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ts-off-sub {
+  font-size: 10px;
+  color: var(--ink3);
+  font-weight: 400;
+}
+.ts-impact {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink3);
+}
+
+@media (max-width: 960px) {
+  .ts-bar {
+    padding: 10px 14px;
+  }
+}

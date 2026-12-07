@@ -17,6 +17,17 @@
   background: color-mix(in srgb, var(--q-hot) 12%, transparent);
   color: color-mix(in srgb, var(--q-hot) 85%, var(--ink));
 }
+.epause-off {
+  align-self: flex-start;
+  padding: 2px 8px;
+  background: var(--sunk);
+  color: var(--ink3);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.engine.paused:has(.epause-off) .ring .av {
+  opacity: 0.55;
+  filter: grayscale(0.8);
+}
 .epause-txt {
   flex: 1 1 auto;
   min-width: 0;
