@@ -1023,7 +1023,7 @@ function memberStatus(r, p) {
   const handed = running.find((j) => isCover(j) && seatRole(j)?.id === r.id);
   if (handed) return { cls: 'handed', text: `活外派给${jobWorkerName(handed)} · ${firstLine(handed.title || handed.task, 40)}`, job: handed };
   const queued = S.jobs.find((j) => j.project === p.name && j.status === 'queued' && jobWorker(j)?.id === r.id);
-  if (queued) return { cls: 'needs', text: `排队中：额度暂停 · ${firstLine(queued.title || queued.task, 40)}`, job: queued };
+  if (queued) return { cls: 'needs', text: `${queueText(queued)} · ${firstLine(queued.title || queued.task, 40)}`, job: queued };
   if (isOff) return { cls: '', text: `${ENGINE_NAME[r.engine]} 停用中` };
   // 这一家额度用完、在冷却：派给这个职位的活会自动换小时工接替
   const cool = S.cooldowns?.[r.engine];
@@ -1278,13 +1278,14 @@ $('teamEditBtn').addEventListener('click', () => {
 });
 
 // ---------- 右侧：外派记录 ----------
-const JOB_ST = { running: '进行中', queued: '排队中：额度暂停', done: '已完成', failed: '已失败', stopped: '已停止', lost: '已中断' };
+const JOB_ST = { running: '进行中', queued: '排队中', done: '已完成', failed: '已失败', stopped: '已停止', lost: '已中断' };
 const OUTCOME = { adopted: '已采纳', discarded: '已放弃' };
 const networkNote = (j) => j.networkError && j.statusNote;
 function jobStatus(j) {
   if (networkNote(j)) return { cls: j.netRetryAt && !j.retryError ? 'queued' : 'failed', text: j.statusNote };
   if (j.outcome) return { cls: j.outcome, text: OUTCOME[j.outcome] };
   if (j.needsHuman) return { cls: 'failed', text: '需要人工干预' };
+  if (j.status === 'queued') return { cls: 'queued', text: queueText(j) };
   return { cls: j.status, text: JOB_ST[j.status] || j.status };
 }
 document.querySelectorAll('#scopeSeg button').forEach((b) =>
@@ -1672,7 +1673,7 @@ async function renderJobDetail() {
     h(
       'div',
       { class: 'sb' },
-      queued ? h('div', { class: 'warn', text: j.statusNote || '排队中：额度暂停' }) : null,
+      queued ? h('div', { class: 'warn', text: j.statusNote || queueText(j) }) : null,
       j.needsHuman ? h('div', { class: 'warn', text: j.statusNote || '需要人工干预' }) : null,
       retryNote,
       // 顶班、冷却时的旧提示也记了换人的经过。头部已经说明了人选，这里只补恢复时间。
