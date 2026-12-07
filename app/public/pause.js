@@ -9,6 +9,13 @@
 
   function enginePauseNote(engine) {
     const p = S.pauses?.[engine];
+    if (p?.window === 'off' || S.enginesOff?.[engine]) {
+      return h(
+        'div',
+        { class: 'epause epause-off', title: '你手动停用的，在职位页启用' },
+        h('span', { class: 'epause-txt', text: '停用' }),
+      );
+    }
     if (!p?.paused) return null;
     if (p.window === '7d') {
       const btn = h('button', {

@@ -20,6 +20,7 @@
       if (st.text.startsWith('已暂停派活')) return '已暂停派活';
       return st.text.startsWith('额度快用完') ? '额度快用完' : '等你批准';
     }
+    if (st.text.endsWith('停用中')) return st.text;
     if (S.covers?.[r.id] && !S.pauses?.[S.covers[r.id].engine]?.paused) return '顶班中';
     return st.cls === 'busy' ? '工作中' : '空闲';
   }
@@ -56,20 +57,25 @@
     const cool = S.cooldowns?.[r.engine];
     const pause = S.pauses?.[r.engine];
     const low = S.lowQuota?.[r.engine];
-    // 顶班、额度用完、暂停派活、额度快用完是同一件事的几个阶段：只说最要紧的那句，不重复
-    if (cov && !S.pauses?.[cov.engine]?.paused) notes.push({ text: `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` });
-    if (cool && !r.main) {
-      const mins = Math.max(1, Math.ceil((cool.until - Date.now()) / 60000));
-      notes.push({ text: `${ENGINE_NAME[r.engine]} 额度用完，约 ${mins} 分钟后恢复${cov ? '' : `，派来的活由${tempName()}接替`}` });
+    const isOff = (pause?.window === 'off' || !!S.enginesOff?.[r.engine]) && !r.main;
+    // 停用、顶班、额度用完、暂停派活、额度快用完是同一件事的几个阶段：只说最要紧的那句，不重复
+    if (isOff) {
+      notes.push({ text: `${ENGINE_NAME[r.engine]} 停用中，派给它的活会换别家做` });
+    } else {
+      if (cov && !S.pauses?.[cov.engine]?.paused) notes.push({ text: `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` });
+      if (cool && !r.main) {
+        const mins = Math.max(1, Math.ceil((cool.until - Date.now()) / 60000));
+        notes.push({ text: `${ENGINE_NAME[r.engine]} 额度用完，约 ${mins} 分钟后恢复${cov ? '' : `，派来的活由${tempName()}接替`}` });
+      }
+      if (pause?.paused && !r.main && !cool) {
+        notes.push({
+          text: pause.window === '7d'
+            ? `${ENGINE_NAME[r.engine]} 7 天额度 ${pause.pct}%，已暂停派活，等你说继续`
+            : `${ENGINE_NAME[r.engine]} 5 小时额度 ${pause.pct}%，已暂停派活${pause.resetAt ? `，约 ${hhmm(pause.resetAt)} 恢复` : ''}`,
+        });
+      }
+      if (low && r.mode !== 'self' && !cov && !(cool && !r.main) && !(pause?.paused && !r.main)) notes.push({ text: `额度快用完：已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` });
     }
-    if (pause?.paused && !r.main && !cool) {
-      notes.push({
-        text: pause.window === '7d'
-          ? `${ENGINE_NAME[r.engine]} 7 天额度 ${pause.pct}%，已暂停派活，等你说继续`
-          : `${ENGINE_NAME[r.engine]} 5 小时额度 ${pause.pct}%，已暂停派活${pause.resetAt ? `，约 ${hhmm(pause.resetAt)} 恢复` : ''}`,
-      });
-    }
-    if (low && r.mode !== 'self' && !cov && !(cool && !r.main) && !(pause?.paused && !r.main)) notes.push({ text: `额度快用完：已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` });
     for (const j of queued) {
       if (workerOf(j)?.id === r.id) notes.push({ job: j.id, text: `${j.taskId || firstLine(j.title || j.task, 60)} 排队中：额度暂停` });
     }

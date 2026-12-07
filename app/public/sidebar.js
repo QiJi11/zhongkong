@@ -85,6 +85,10 @@
     fill(
       dots,
       quotas.map((q) => {
+        if (q.off) {
+          const tip = `${q.label} 停用`;
+          return h('span', { class: 'sb-dot off', 'data-engine': q.engine, title: tip, 'aria-label': tip });
+        }
         const tip = q.used != null
           ? `${q.label}：已用 ${q.used}%（${levelLabel(q.level)}）`
           : `${q.label}：${q.reset ? '已恢复' : '暂无数据'}`;
@@ -131,6 +135,21 @@
     fill(
       quotaList,
       quotas.map((q) => {
+        if (q.off) {
+          const tip = `${q.label} 停用`;
+          return h(
+            'button',
+            { class: 'sb-quota off', type: 'button', title: tip, onclick: () => openInMain('') },
+            h(
+              'div',
+              { class: 'sb-q-top' },
+              h('span', { class: 'sb-dot off' }),
+              h('span', { class: 'sb-q-name', text: q.label }),
+              h('span', { class: 'sb-q-pct gray', text: '停用' }),
+            ),
+            h('div', { class: 'sb-q-bar' }, h('i', { class: 'gray', style: { width: '0%' } })),
+          );
+        }
         const rateText = formatRate(q.burnRate);
         const pctText = q.used != null ? `${q.used}%` : q.reset ? '已恢复' : '暂无';
         const width = q.used != null ? `${Math.min(100, Math.max(0, q.used))}%` : '0%';

@@ -6,7 +6,7 @@ const TOKEN = document.querySelector('meta[name="zk-token"]').content;
 const $ = (id) => document.getElementById(id);
 if (/Electron/.test(navigator.userAgent)) document.documentElement.classList.add('is-app');
 
-let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {} };
+let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {}, enginesOff: {}, teamPlans: [], pauses: {} };
 let T = { project: null, type: null, tasks: [] }; // 当前项目的任务图
 let current = localStorage.getItem('zk.project') || null;
 let page = 'project'; // project | roles | history | decisions | report | meeting
@@ -541,6 +541,7 @@ function showPage(p) {
   syncSide();
   renderSide();
   if (was === 'meeting' && p !== 'meeting') views.meeting?.leave();
+  if (was === 'roles' && p !== 'roles') window.teamSwitch?.close?.();
   if (p === 'roles') views.roles?.render();
   else if (p === 'history') views.history?.enter();
   else if (p === 'decisions') views.decisions?.enter();
@@ -960,6 +961,24 @@ function renderEngines() {
   };
   // how：数据怎么更新（悬停说明）；none：还没读到额度时写什么
   const tile = (engine, raw, busy, how, none) => {
+    const off = S.pauses?.[engine]?.window === 'off' || !!S.enginesOff?.[engine];
+    const pauseEl = typeof enginePauseNote === 'function' ? enginePauseNote(engine) : null;
+    if (off) {
+      const tip = '你手动停用的，在职位页启用';
+      const ringEl = ring(null, face(engine), false, ENGINE_COLOR[engine]);
+      ringEl.title = tip;
+      return h(
+        'div',
+        { class: 'engine paused', title: tip },
+        ringEl,
+        h(
+          'div',
+          { class: 'eb' },
+          h('div', { class: 'eh' }, h('span', { class: 'en', text: ENGINE_NAME[engine] })),
+          pauseEl || h('div', { class: 'epause epause-off', title: tip }, h('span', { class: 'epause-txt', text: '停用' })),
+        ),
+      );
+    }
     const usage = raw && { ...raw, short: fresh(raw.short), long: fresh(raw.long) };
     const later = engine === 'gemini' ? '10 分钟内自动更新' : engine === 'claude' ? '5 分钟内自动更新' : '下次使用后更新';
     const lines = [quotaLine(usage?.short, usage?.shortLabel || '5 小时', later), quotaLine(usage?.long, usage?.longLabel || '7 天', later)].filter(Boolean);
@@ -972,7 +991,6 @@ function renderEngines() {
       if (usage.updated) time.push(h('span', { class: 'et' + (old ? ' old' : ''), text: dataTime(usage.updated), title: how }));
       if (time.length) head.push(h('span', { class: 'etime' }, ...time));
     }
-    const pauseEl = typeof enginePauseNote === 'function' ? enginePauseNote(engine) : null;
     return h(
       'div',
       { class: 'engine' + (busy ? ' busy' : '') + (pauseEl ? ' paused' : ''), title: busy ? '工作中' : '' },
@@ -990,7 +1008,9 @@ function renderEngines() {
 
 // ---------- 右侧：成员（每个职位这会儿在做什么） ----------
 function memberStatus(r, p) {
-  if (!p) return { cls: '', text: '空闲' };
+  const pause = S.pauses?.[r.engine];
+  const isOff = (pause?.window === 'off' || !!S.enginesOff?.[r.engine]) && !r.main;
+  if (!p) return isOff ? { cls: '', text: `${ENGINE_NAME[r.engine]} 停用中` } : { cls: '', text: '空闲' };
   const running = S.jobs.filter((j) => j.project === p.name && j.status === 'running');
   const jobs = running.filter((j) => jobWorker(j)?.id === r.id);
   if (jobs.length) {
@@ -1004,6 +1024,7 @@ function memberStatus(r, p) {
   if (handed) return { cls: 'handed', text: `活外派给${jobWorkerName(handed)} · ${firstLine(handed.title || handed.task, 40)}`, job: handed };
   const queued = S.jobs.find((j) => j.project === p.name && j.status === 'queued' && jobWorker(j)?.id === r.id);
   if (queued) return { cls: 'needs', text: `排队中：额度暂停 · ${firstLine(queued.title || queued.task, 40)}`, job: queued };
+  if (isOff) return { cls: '', text: `${ENGINE_NAME[r.engine]} 停用中` };
   // 这一家额度用完、在冷却：派给这个职位的活会自动换小时工接替
   const cool = S.cooldowns?.[r.engine];
   if (cool && !r.main) return { cls: 'needs', text: `额度用完 · 约 ${Math.max(1, Math.ceil((cool.until - Date.now()) / 60000))} 分钟后恢复，派来的活由${tempName()}接替` };
@@ -1011,7 +1032,6 @@ function memberStatus(r, p) {
   const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
   const cov = S.covers?.[r.id];
   if (cov && !S.pauses?.[cov.engine]?.paused) return { cls: '', text: `${standIn(cov.engine)}顶班中 · 约 ${hhmm(cov.until)} 换回来` };
-  const pause = S.pauses?.[r.engine];
   if (pause?.paused && !r.main) {
     return {
       cls: 'needs',

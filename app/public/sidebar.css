@@ -145,6 +145,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sb-dot.yellow { background: var(--sb-yellow); }
 .sb-dot.red { background: var(--sb-red); }
 .sb-dot.gray { background: var(--sb-gray); }
+.sb-dot.off {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--sb-gray);
+}
 
 /* ---------- 展开态：从右侧滑出的抽屉 ---------- */
 .sb-drawer {
@@ -384,6 +388,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .sb-quota:hover {
   background: var(--sb-item-hover);
+}
+.sb-quota.off {
+  opacity: 0.72;
 }
 
 .sb-q-top {
