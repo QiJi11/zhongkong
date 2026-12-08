@@ -9,7 +9,7 @@ if (/Electron/.test(navigator.userAgent)) document.documentElement.classList.add
 let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {}, enginesOff: {}, teamPlans: [], pauses: {}, health: [] };
 let T = { project: null, type: null, tasks: [] }; // 当前项目的任务图
 let current = localStorage.getItem('zk.project') || null;
-let page = 'project'; // project | roles | history | decisions | report | meeting
+let page = 'overview'; // overview | project | roles | history | decisions | report | meeting
 // 项目页的三个视图：当前进展（now）、任务图、时间轴（以前存的「对话」「终端」已经拆掉了，落回「当前进展」）
 let view = ['now', 'flow', 'time'].includes(localStorage.getItem('zk.view')) ? localStorage.getItem('zk.view') : 'now';
 let scope = 'project';
@@ -274,6 +274,7 @@ function showOffline() {
       },
     }),
   );
+  views.overview?.offline?.();
 }
 
 async function loadTasks() {
@@ -351,6 +352,7 @@ function renderSide() {
         );
       }),
     );
+  $('overviewBtn').classList.toggle('on', page === 'overview');
   $('rolesBtn').classList.toggle('on', page === 'roles');
   $('historyBtn').classList.toggle('on', page === 'history');
   $('decisionsBtn').classList.toggle('on', page === 'decisions');
@@ -399,6 +401,44 @@ $('archiveFold').addEventListener('click', () => {
   $('archiveList').hidden = !open;
 });
 
+// 待处理里带选项按钮的部分：待处理面板和总览页共用，都走 /api/inbox/:id/choose
+function inboxChoiceButtons(it) {
+  return (it.choices || []).map((c, i) =>
+    h('button', {
+      class: 'btn small' + ((c.action === 'cover' && i === 0) || c.action === 'pause-resume' ? ' primary' : c.action === 'decision-revert' ? ' danger' : ''),
+      type: 'button',
+      text: c.label,
+      onclick: async (e) => {
+        e.stopPropagation();
+        if (c.action === 'decision-revert') {
+          const ok = await confirmDlg('推翻这项决定？', `${it.title}\n确认后会撤回这项决定。`, '推翻', true);
+          if (!ok) return;
+        }
+        try {
+          // 带上看到的按钮：这一条刚在后台重画过（序号换了按钮）就不执行，回 409
+          const expect = { action: c.action, engine: c.engine, remember: !!c.remember, label: c.label };
+          const res = await api(`/api/inbox/${enc(it.id)}/choose`, { method: 'POST', body: { index: i, expect } });
+          toast(
+            c.action === 'cover'
+              ? res.message || `已${c.label}顶班，额度恢复后自动换回来`
+              : c.action === 'pause-resume'
+                ? '已恢复派活'
+                : c.action === 'decision-revert'
+                  ? res.message || '已推翻并撤回'
+                  : '已处理',
+          );
+          refresh();
+          views.decisions?.reload?.();
+        } catch (err) {
+          toast(err.message, true);
+          // 这一条刚更新过：重新拉一次，让用户看到现在的按钮
+          if (err.status === 409) refresh();
+        }
+      },
+    }),
+  );
+}
+
 function renderInbox() {
   const panel = $('inboxPanel');
   if (!S.inbox.length) return fill(panel, h('div', { class: 'hud-empty', style: { padding: '10px' }, text: '暂无待处理事项' }));
@@ -415,39 +455,7 @@ function renderInbox() {
         h(
           'div',
           { class: 'acts' },
-          (it.choices || []).map((c, i) =>
-            h('button', {
-              class: 'btn small' + ((c.action === 'cover' && i === 0) || c.action === 'pause-resume' ? ' primary' : c.action === 'decision-revert' ? ' danger' : ''),
-              type: 'button',
-              text: c.label,
-              onclick: async () => {
-                if (c.action === 'decision-revert') {
-                  const ok = await confirmDlg('推翻这项决定？', `${it.title}\n确认后会撤回这项决定。`, '推翻', true);
-                  if (!ok) return;
-                }
-                try {
-                  // 带上看到的按钮：这一条刚在后台重画过（序号换了按钮）就不执行，回 409
-                  const expect = { action: c.action, engine: c.engine, remember: !!c.remember, label: c.label };
-                  const res = await api(`/api/inbox/${enc(it.id)}/choose`, { method: 'POST', body: { index: i, expect } });
-                  toast(
-                    c.action === 'cover'
-                      ? res.message || `已${c.label}顶班，额度恢复后自动换回来`
-                      : c.action === 'pause-resume'
-                        ? '已恢复派活'
-                        : c.action === 'decision-revert'
-                          ? res.message || '已推翻并撤回'
-                          : '已处理',
-                  );
-                  refresh();
-                  views.decisions?.reload?.();
-                } catch (e) {
-                  toast(e.message, true);
-                  // 这一条刚更新过：重新拉一次，让用户看到现在的按钮
-                  if (e.status === 409) refresh();
-                }
-              },
-            }),
-          ),
+          ...inboxChoiceButtons(it),
           decisionId
             ? h('button', {
                 class: 'btn small',
@@ -536,6 +544,7 @@ $('rolesBtn').addEventListener('click', () => showPage('roles'));
 function showPage(p) {
   const was = page;
   page = p;
+  $('overviewView').hidden = p !== 'overview';
   $('projectView').hidden = p !== 'project';
   $('rolesView').hidden = p !== 'roles';
   $('historyView').hidden = p !== 'history';
@@ -546,7 +555,8 @@ function showPage(p) {
   renderSide();
   if (was === 'meeting' && p !== 'meeting') views.meeting?.leave();
   if (was === 'roles' && p !== 'roles') window.teamSwitch?.close?.();
-  if (p === 'roles') views.roles?.render();
+  if (p === 'overview') views.overview?.enter();
+  else if (p === 'roles') views.roles?.render();
   else if (p === 'history') views.history?.enter();
   else if (p === 'decisions') views.decisions?.enter();
   else if (p === 'report') views.report?.enter();
@@ -571,7 +581,7 @@ function selectProject(name) {
     for (const v of Object.values(views)) v.reset?.();
   }
   showPage('project');
-  refresh();
+  return refresh();
 }
 
 // ---------- 菜单 ----------
@@ -1786,15 +1796,11 @@ function inboxItemAttrs(it) {
   }
   return attrs;
 }
-async function followLink() {
-  const raw = location.hash.slice(1);
-  if (!raw) return;
-  window.history.replaceState(null, '', location.pathname + location.search);
-  const q = new URLSearchParams(raw);
-  const shouldFlash = q.get('flash') === '1';
-  await refresh();
-  if (q.has('job')) {
-    const id = q.get('job');
+// 总览页和直达链接（followLink）共用：按参数跳到外派任务、待处理、项目视图、报表、会议室或决定记录
+async function goTo(target = {}) {
+  const shouldFlash = !!target.flash;
+  if (target.job) {
+    const id = target.job;
     let j = S.jobs.find((x) => x.id === id);
     if (!j) {
       try {
@@ -1807,8 +1813,8 @@ async function followLink() {
     else showPage('project');
     await openJob(id);
     if (shouldFlash) flashTarget($('jobDetail'));
-  } else if (q.has('inbox')) {
-    const id = q.get('inbox');
+  } else if (target.inbox) {
+    const id = target.inbox;
     if (!S.inbox.some((it) => it.id === id)) return toast('这一条已经处理过了');
     clearTimeout(inboxFocusTimer);
     inboxFocus = { id, at: Date.now(), flash: shouldFlash };
@@ -1821,32 +1827,54 @@ async function followLink() {
         $('inboxPanel').querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.remove('notify-flash');
       }, FLASH_MS);
     }
-  } else if (q.has('project')) {
-    const name = q.get('project');
+  } else if (target.project) {
+    const name = target.project;
     if (!S.projects.some((p) => p.name === name)) return toast('找不到这个项目了', true);
-    selectProject(name);
-    if (['now', 'flow', 'time'].includes(q.get('view'))) showView(q.get('view'));
+    const refreshed = selectProject(name);
+    if (['now', 'flow', 'time'].includes(target.view)) showView(target.view);
     if (shouldFlash) flashTarget($('projectView'));
-  } else if (q.has('report')) {
-    const [kind, id] = q.get('report').split('/');
+    if (target.task && target.view === 'flow') {
+      await refreshed;
+      if (page === 'project' && view === 'flow' && current === name) {
+        await views.flow?.update?.();
+        views.flow?.focus?.(target.task);
+      }
+    }
+  } else if (target.report) {
+    const [kind, id] = String(target.report).split('/');
     if (['daily', '7d', 'weekly'].includes(kind) && id) {
       views.report?.open(kind, id);
       if (shouldFlash) flashTarget($('reportView'));
     }
-  } else if (q.has('meeting')) {
-    views.meeting?.openRoom(q.get('meeting'));
+  } else if (target.meeting) {
+    views.meeting?.openRoom(target.meeting);
     if (shouldFlash) flashTarget($('meetingView'));
-  } else if (q.has('decision')) {
-    await views.decisions?.open(q.get('decision'), { flash: shouldFlash });
+  } else if (target.decision) {
+    await views.decisions?.open(target.decision, { flash: shouldFlash });
   }
+}
+
+async function followLink() {
+  const raw = location.hash.slice(1);
+  if (!raw) return;
+  window.history.replaceState(null, '', location.pathname + location.search);
+  const q = new URLSearchParams(raw);
+  const flash = q.get('flash') === '1';
+  await refresh();
+  if (q.has('job')) return goTo({ job: q.get('job'), flash });
+  if (q.has('inbox')) return goTo({ inbox: q.get('inbox'), flash });
+  if (q.has('project')) return goTo({ project: q.get('project'), view: q.get('view'), task: q.get('task'), flash });
+  if (q.has('report')) return goTo({ report: q.get('report'), flash });
+  if (q.has('meeting')) return goTo({ meeting: q.get('meeting'), flash });
+  if (q.has('decision')) return goTo({ decision: q.get('decision'), flash });
 }
 window.addEventListener('hashchange', followLink);
 
 // ---------- 启动 ----------
 window.addEventListener('DOMContentLoaded', () => {
-  showPage('project');
-  refresh();
-  followLink();
+  showPage('overview');
+  if (location.hash.slice(1)) followLink();
+  else refresh();
   setInterval(() => {
     if (!document.hidden) refresh();
   }, 2000);
