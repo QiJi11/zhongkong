@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { api, fixture, until } from './fixture.mjs';
+import { notice } from '../lib/voices.mjs';
 
 // 这台机器上真实的 Codex 会话记录不能影响测试：本进程里读 Codex 额度时指向一个不存在的目录
 process.env.CODEX_HOME = path.join(os.tmpdir(), `zk-test-no-codex-${process.pid}`);
@@ -61,7 +62,7 @@ test('过了预警线才算快用完；窗口已恢复、关掉预警都不算',
   assert.ok(U.lowQuota('codex', { usage, cfg: {}, now }), '没配就按 85%');
 });
 
-test('快用完时按预设换人顶班，没预设的进待处理（每个窗口只问一次），到点还回去', async (t) => {
+test('快用完时按预设换人顶班，没预设的同一家合成一条进待处理（每个窗口只问一次），有人顶班就去掉，到点还回去', async (t) => {
   const f = await fixture(t);
   const { C } = f;
   const { R } = await load(f);
@@ -74,48 +75,119 @@ test('快用完时按预设换人顶班，没预设的进待处理（每个窗�
   const reason = '它的5 小时额度已用 90%';
 
   const events = R.watchQuota({ now, usage, cfg: CFG, roles });
-  const ids = (kind) => events.filter((e) => e.kind === kind).map((e) => e.role.id).sort();
-  assert.deepEqual(ids('start'), ['backend', 'checker']);
-  assert.deepEqual(ids('ask'), ['cfo', 'reviewer'], '没预设的 Codex 职位要问；不换的、Claude 和 Gemini 的职位不动');
+  assert.deepEqual(events.filter((e) => e.kind === 'start').map((e) => e.role.id).sort(), ['backend', 'checker']);
+  const asks = events.filter((e) => e.kind === 'ask');
+  assert.equal(asks.length, 1, '同一家要问的职位合成一条');
+  assert.deepEqual([asks[0].engine, asks[0].roles.map((r) => r.id)], ['codex', ['reviewer', 'cfo']], '没预设的 Codex 职位要问；不换的、Claude 和 Gemini 的职位不动');
   const active = R.covers(now);
   assert.deepEqual(Object.keys(active).sort(), ['backend', 'checker']);
   assert.deepEqual({ ...active.backend, at: 0 }, { engine: 'claude', from: 'codex', until: resetsAt, reason, by: 'preset', at: 0 });
   assert.equal(active.checker.engine, 'gemini');
 
-  const ask = C.listInbox().find((i) => i.key === `low-quota:reviewer:${resetsAt}`);
-  // 称呼用职位名和「小时工」，额度是哪一家的照样写在说明里
-  assert.equal(ask.title, '审查官的额度快用完了，要换人顶班吗？');
-  assert.match(ask.detail, new RegExp(`Codex 的5 小时额度已用 90%（约 ${R.clock(resetsAt)} 恢复）`));
-  assert.match(ask.detail, new RegExp(`可以先交给小时工顶班，约 ${R.clock(resetsAt)} 自动换回审查官`));
+  const ask = C.listInbox().find((i) => i.key === `low-quota:codex:${resetsAt}`);
+  assert.equal(ask.id, asks[0].item.id);
+  // 称呼用职位名和「小时工」，额度是哪一家的、用了多少、几点恢复写在说明里
+  assert.equal(ask.title, 'Codex 额度快用完了：2 个职位要不要换人顶班？');
+  assert.equal(ask.detail, [
+    `Codex 的5 小时额度已用 90%（约 ${R.clock(resetsAt)} 恢复）。`,
+    '要问的职位：审查官、首席财务官。',
+    `可以先交给小时工顶班，约 ${R.clock(resetsAt)} 自动换回来；选「以后也这样」的，以后额度快用完时直接交给那一家，不再问。`,
+    '不换的话照常用到额度用完，用完了中控会自动换小时工接着做。',
+  ].join('\n'));
+  const both = ['reviewer', 'cfo'];
+  const cover = (engine) => ({ action: 'cover', roles: both, engine, from: 'codex', until: resetsAt, reason });
   assert.deepEqual(ask.choices, [
-    { label: '交给小时工', action: 'cover', role: 'reviewer', engine: 'claude', until: resetsAt, reason },
-    { label: '交给小时工（Gemini）', action: 'cover', role: 'reviewer', engine: 'gemini', until: resetsAt, reason },
-    { label: '不换', action: 'none' },
+    { label: '全部交给小时工', ...cover('claude') },
+    { label: '全部交给小时工，以后也这样', ...cover('claude'), remember: true },
+    { label: '全部交给小时工（Gemini）', ...cover('gemini') },
+    { label: '全部交给小时工（Gemini），以后也这样', ...cover('gemini'), remember: true },
+    { label: '不换', action: 'none', roles: both },
   ]);
   assert.doesNotMatch(ask.title + ask.detail, /交给 ?(Claude|Codex|Gemini)|(Claude|Codex|Gemini) ?(接替|顶班)/);
+  assert.deepEqual(R.lowAskOf(ask), { until: resetsAt, engine: 'codex', roles: both });
 
-  // 再看一次：顶着的不动，问过的不再问；用户点了「不换」（标成已处理）也不再问
+  // 再看一次：顶着的不动，问过的不再问
   assert.deepEqual(R.watchQuota({ now: now + 60000, usage, cfg: CFG, roles }), []);
-  // 用户把预设换出去的后端大师提前还回去：这个窗口里不再自动换出去
+  // 用户把预设换出去的后端大师提前还回去：这个窗口里不再自动换出去，也不进那一问
   assert.equal(R.releaseCover('backend', now + 60000).engine, 'claude');
   assert.equal(R.covers(now + 60000).backend, undefined);
   assert.equal(R.releaseCover('backend', now + 60000), null);
   assert.deepEqual(R.watchQuota({ now: now + 90000, usage, cfg: CFG, roles }), []);
-  C.resolveInbox(ask.id);
-  assert.deepEqual(R.watchQuota({ now: now + 120000, usage, cfg: CFG, roles }), []);
   // 恢复时间报得和上次差几十秒，也算同一个窗口
-  assert.deepEqual(R.watchQuota({ now: now + 180000, usage: lowUsage('codex', 92, resetsAt + 30000), cfg: CFG, roles }), []);
-  assert.equal(C.listInbox(true).filter((i) => i.key?.startsWith('low-quota:')).length, 2);
-  // 用户在职位页给首席财务官安排了顶班：还没点的那一问收起来
+  assert.deepEqual(R.watchQuota({ now: now + 120000, usage: lowUsage('codex', 92, resetsAt + 30000), cfg: CFG, roles }), []);
+  assert.equal(C.listInbox(true).filter((i) => i.key?.startsWith('low-quota:')).length, 1, '一家只有一条');
+
+  // 用户在职位页给首席财务官安排了顶班：从那一条里去掉，标题、说明、按钮都只剩审查官
   R.setCover('cfo', { engine: 'claude', from: 'codex', until: resetsAt, reason, by: 'user' });
-  assert.ok(C.listInbox().some((i) => i.key === `low-quota:cfo:${resetsAt}`));
+  assert.deepEqual(R.watchQuota({ now: now + 180000, usage, cfg: CFG, roles }), []);
+  const left = C.getInbox(ask.id);
+  assert.equal(left.status, 'open');
+  assert.equal(left.title, 'Codex 额度快用完了：审查官要不要换人顶班？');
+  assert.ok(left.detail.startsWith(`Codex 的5 小时额度已用 90%（约 ${R.clock(resetsAt)} 恢复）。\n要问的职位：审查官。\n`), left.detail);
+  assert.deepEqual(left.choices.map((c) => [c.label, c.roles, c.engine]), [
+    ['交给小时工', ['reviewer'], 'claude'],
+    ['交给小时工，以后也这样', ['reviewer'], 'claude'],
+    ['交给小时工（Gemini）', ['reviewer'], 'gemini'],
+    ['交给小时工（Gemini），以后也这样', ['reviewer'], 'gemini'],
+    ['不换', ['reviewer'], undefined],
+  ]);
+  // 审查官也有人顶班了：一个职位都不剩，收起来；处理过的这一窗口也不再问
+  R.setCover('reviewer', { engine: 'gemini', from: 'codex', until: resetsAt, reason, by: 'user' });
   R.watchQuota({ now: now + 240000, usage, cfg: CFG, roles });
-  assert.equal(C.listInbox().some((i) => i.key === `low-quota:cfo:${resetsAt}`), false);
+  assert.equal(C.getInbox(ask.id).status, 'resolved');
+  R.clearCover('reviewer');
+  assert.deepEqual(R.watchQuota({ now: now + 300000, usage, cfg: CFG, roles }), []);
 
   // 到点：还回去（新窗口的额度没到预警线，不再换人）
   const back = R.watchQuota({ now: resetsAt + 1, usage: lowUsage('codex', 10, resetsAt + 5 * HOUR), cfg: CFG, roles });
   assert.deepEqual(back.map((e) => [e.kind, e.role.id]).sort(), [['end', 'cfo'], ['end', 'checker']], '提前还回去的不再报一次');
   assert.deepEqual(C.readJSON(path.join(C.STATE, 'cover.json')), {});
+});
+
+test('同一家三个职位快用完只出一条、通知只发一次；点「全部交给…，以后也这样」三个都顶班并存进 onLow', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const { R } = await load(f);
+  const request = await api(f);
+  const now = Date.now();
+  const resetsAt = now + 2 * HOUR;
+  const usage = lowUsage('codex', 91, resetsAt);
+  const three = ['reviewer', 'research', 'checker'];
+  const roles = C.loadRoles().filter((r) => three.includes(r.id) || r.id === 'temp');
+
+  const evs = R.watchQuota({ now, usage, cfg: CFG, roles });
+  assert.equal(evs.length, 1, '一家一条，Mac 通知也只发这一次');
+  const [ev] = evs;
+  assert.deepEqual([ev.kind, ev.engine, ev.roles.map((r) => r.id)], ['ask', 'codex', three]);
+  assert.equal(C.listInbox().filter((i) => i.key?.startsWith('low-quota:')).length, 1, '待处理只多一条');
+  assert.equal(ev.item.title, 'Codex 额度快用完了：3 个职位要不要换人顶班？');
+  assert.match(ev.item.detail, /\n要问的职位：审查官、调研员、核查员。\n/);
+  assert.deepEqual(ev.item.choices.map((c) => c.label), ['全部交给小时工', '全部交给小时工，以后也这样', '全部交给小时工（Gemini）', '全部交给小时工（Gemini），以后也这样', '不换']);
+  // 通知不写工具名：三个以上写前两个和一共几个，一两个直接写名字
+  assert.equal(notice('cover-ask', R.askNoticeVars(ev), C.loadRoles()).body, '审查官、调研员等 3 个职位额度已用 91%，要一起换人顶班吗？点开选。');
+  assert.equal(notice('cover-ask', R.askNoticeVars({ ...ev, roles: ev.roles.slice(0, 2) }), []).body, '审查官、调研员额度已用 91%，要换人顶班吗？点开选。');
+  assert.equal(notice('cover-ask', R.askNoticeVars({ ...ev, roles: ev.roles.slice(0, 1) }), []).body, '审查官额度已用 91%，要换人顶班吗？点开选。');
+  // 同一窗口不再问
+  assert.deepEqual(R.watchQuota({ now: now + 60000, usage, cfg: CFG, roles }), []);
+
+  const chosen = await request(`/api/inbox/${ev.item.id}/choose`, 'POST', { index: 1 });
+  assert.equal(chosen.code, 200);
+  assert.deepEqual(three.map((id) => [chosen.body.covers[id]?.engine, chosen.body.covers[id]?.by, chosen.body.covers[id]?.until]), three.map(() => ['claude', 'ask', resetsAt]));
+  assert.equal(chosen.body.message, `已安排小时工给审查官、调研员、核查员顶班，约 ${R.clock(resetsAt)} 换回来；以后审查官、调研员、核查员额度快用完时直接交给小时工。`);
+  assert.equal(C.getInbox(ev.item.id).status, 'resolved', '点一次就处理完');
+  assert.deepEqual(three.map((id) => C.findRole(id).onLow), ['claude', 'claude', 'claude']);
+  assert.equal(C.findRole('cfo').onLow, undefined, '没在这一问里的不动');
+
+  // 不带「以后也这样」的不改职位表；旧的单职位按钮（升级前留下的）照样能用
+  C.saveRoles(C.loadRoles().map((r) => (three.includes(r.id) ? { ...r, onLow: undefined } : r)));
+  const plain = R.chooseCover({ action: 'cover', roles: ['cfo'], engine: 'gemini', from: 'codex', until: resetsAt, reason: '' }, { now });
+  assert.deepEqual([plain.covered.map((c) => c.id), plain.remembered, C.findRole('cfo').onLow], [['cfo'], [], undefined]);
+  const old = R.chooseCover({ role: 'research', engine: 'gemini', until: resetsAt, reason: '' }, { now });
+  assert.deepEqual([old.engine, old.from, old.by], ['gemini', 'codex', 'ask']);
+  assert.equal(old.text, `已安排小时工（Gemini）给调研员顶班，约 ${R.clock(resetsAt)} 换回来。`);
+  // 都换不了（职位已经换了家）：报错，不改顶班
+  assert.throws(() => R.chooseCover({ action: 'cover', roles: ['frontend'], engine: 'claude', from: 'codex', until: resetsAt, reason: '' }, { now }), /没有能换的职位：前端大师已经换了人/);
+  assert.throws(() => R.chooseCover({ action: 'cover', roles: ['cfo'], engine: 'claude', from: 'codex', until: now - 1, reason: '' }, { now }), /Codex 的额度已经恢复了/);
 });
 
 test('预设的那家来不了就问；写代码的位子按 writeOrder 三家都能顶；关掉接力只还不换', async (t) => {
@@ -127,8 +199,8 @@ test('预设的那家来不了就问；写代码的位子按 writeOrder 三家�
   R.setCooldown('gemini', { until: now + HOUR, reason: '额度用完了' });
   const [ev] = R.watchQuota({ now, usage: lowUsage('codex', 88, now + HOUR), cfg: CFG, roles: [cfo] });
   assert.equal(ev.kind, 'ask');
-  assert.match(ev.item.detail, /预设的小时工（Gemini）现在来不了/);
-  assert.deepEqual(ev.item.choices.map((c) => c.label), ['交给小时工', '不换']);
+  assert.match(ev.item.detail, /\n首席财务官预设的小时工（Gemini）现在来不了。\n/);
+  assert.deepEqual(ev.item.choices.map((c) => c.label), ['交给小时工', '交给小时工，以后也这样', '不换']);
 
   const WRITE = ['gemini', 'codex', 'claude'];
   assert.deepEqual(R.coverCandidates(C.findRole('backend'), { cool: {}, order: ORDER, writeOrder: WRITE }), ['gemini', 'claude']);
@@ -158,10 +230,13 @@ test('待处理里选人顶班；职位页手动换人、提前还回去和出�
   const [ev] = R.watchQuota({ now, usage: lowUsage('codex', 91, now + HOUR), cfg: CFG, roles: [C.findRole('reviewer')] });
   const choose = (index) => request(`/api/inbox/${ev.item.id}/choose`, 'POST', { index });
   assert.equal((await choose(9)).code, 400);
-  const chosen = await choose(1);
+  assert.equal(ev.item.choices[2].label, '交给小时工（Gemini）');
+  const chosen = await choose(2);
   assert.equal(chosen.code, 200);
   assert.equal(chosen.body.covers.reviewer.engine, 'gemini');
   assert.equal(chosen.body.covers.reviewer.by, 'ask');
+  assert.equal(chosen.body.message, `已安排小时工（Gemini）给审查官顶班，约 ${R.clock(now + HOUR)} 换回来。`);
+  assert.equal(C.findRole('reviewer').onLow, undefined, '不带「以后也这样」不改职位表');
   assert.equal(C.listInbox().some((i) => i.id === ev.item.id), false, '选完就标成已处理');
   assert.equal((await choose(0)).code, 404);
   assert.equal((await request('/api/state')).body.covers.reviewer.engine, 'gemini');
@@ -272,8 +347,8 @@ test('接手、顶班的人统称小时工（用职位表里的名字），外�
   assert.equal(C.tempName(), '替班');
   const now = Date.now();
   const [ev] = R.watchQuota({ now, usage: lowUsage('codex', 90, now + HOUR), cfg: CFG, roles: roles.filter((r) => r.id === 'reviewer' || r.id === 'temp') });
-  assert.equal(ev.item.title, '审查官的额度快用完了，要换人顶班吗？');
-  assert.deepEqual(ev.item.choices.map((c) => c.label), ['交给替班', '交给替班（Gemini）', '不换']);
+  assert.equal(ev.item.title, 'Codex 额度快用完了：审查官要不要换人顶班？');
+  assert.deepEqual(ev.item.choices.map((c) => c.label), ['交给替班', '交给替班，以后也这样', '交给替班（Gemini）', '交给替班（Gemini），以后也这样', '不换']);
   const entry = { t: now, job: 'cc-1', role: { id: 'backend', name: '后端大师' }, engine: 'claude', coveringFor: 'codex', task: '做个功能', status: 'done' };
   assert.match(R.contextLine(entry), /替班接替后端大师「做个功能」完成/);
   assert.match(R.contextLine(entry, roles), /替班接替后端大师/);
