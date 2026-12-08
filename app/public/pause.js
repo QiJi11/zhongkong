@@ -13,7 +13,7 @@
       return h(
         'div',
         { class: 'epause epause-off', title: '你手动停用的，在职位页启用' },
-        h('span', { class: 'epause-txt', text: '停用' }),
+        h('span', { class: 'epause-txt', text: '已停用' }),
       );
     }
     if (!p?.paused) return null;

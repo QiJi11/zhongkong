@@ -365,6 +365,7 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 }
 .tag.main { background: color-mix(in srgb, var(--claude) 15%, transparent); color: color-mix(in srgb, var(--claude) 80%, var(--ink)); }
 .tag.cover { background: color-mix(in srgb, var(--st-review) 14%, transparent); color: var(--st-review); }
+.tag.bad { background: color-mix(in srgb, var(--st-blocked) 15%, transparent); color: var(--st-blocked); font-weight: 600; }
 
 .view { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .card-empty { flex: 1; display: grid; place-items: center; padding: 40px; }
@@ -702,6 +703,11 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .engine .etime { display: inline-flex; gap: 5px; white-space: nowrap; font-size: 10.5px; }
 .engine .et { color: var(--ink3); }
 .engine .et.old { opacity: 0.7; }
+.engine .et.stale { color: var(--q-hot); font-weight: 550; }
+.engine.stale .etime { max-width: 100%; flex-wrap: wrap; white-space: normal; }
+.engine.stale .ring .bar { stroke: var(--ink3); opacity: 0.45; }
+.engine.stale .ring .av { opacity: 0.72; }
+.engine.stale .eq, .engine.stale .eq b { color: var(--ink3); }
 .engine .ewarn { color: var(--q-hot); }
 .engine .eq { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 5px; font-size: 11.5px; color: var(--ink2); line-height: 1.4; }
 .engine .eq .ew { display: inline-block; min-width: 3.3em; margin-right: 4px; color: var(--ink3); }
@@ -896,6 +902,28 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .badge-foot .edot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--eng); }
 .badge-foot b { flex: none; max-width: calc(100% - 13px); color: var(--ink2); font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .badge-foot .mode { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge.health-bad .badge-card {
+  box-shadow: 0 0 0 1.5px var(--st-blocked), 0 14px 30px color-mix(in srgb, var(--st-blocked) 16%, transparent), 0 2px 4px rgba(28, 34, 80, 0.05);
+}
+.badge.health-bad .badge-card:hover {
+  box-shadow: 0 0 0 2px var(--st-blocked), 0 18px 36px color-mix(in srgb, var(--st-blocked) 22%, transparent);
+}
+.badge.health-bad .badge-foot .edot { background: var(--st-blocked); }
+.badge.health-bad .badge-foot b { color: var(--st-blocked); }
+.badge.health-bad .badge-foot.clickable:focus-visible { border-radius: 0; }
+.badge-health {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 14px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--st-blocked) 24%, transparent);
+  background: color-mix(in srgb, var(--st-blocked) 8%, var(--card));
+  font-size: 11.5px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.badge-health .bh-why { color: var(--st-blocked); font-weight: 550; }
+.badge-health .bh-fix { color: var(--ink2); font-size: 11px; }
 .badge.add .badge-card { display: grid; place-items: center; min-height: 360px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--line2); color: var(--ink3); }
 .badge.add .badge-card:hover { color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .badge.add .i { width: 30px; height: 30px; }
