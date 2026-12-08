@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="/flash.css" />
   <link rel="stylesheet" href="/decisions.css" />
   <link rel="stylesheet" href="/overview.css" />
+  <link rel="stylesheet" href="/settings.css" />
 </head>
 <body>
   <div class="app">
@@ -273,8 +274,8 @@
     <form method="dialog" class="dlg role-form" id="roleForm"></form>
   </dialog>
 
-  <dialog id="settingsDlg" class="glass-dlg">
-    <div class="dlg" id="settingsBody"></div>
+  <dialog id="settingsDlg" class="glass-dlg settings-dlg" aria-label="设置">
+    <div class="dlg st-dlg" id="settingsBody"></div>
   </dialog>
 
   <dialog id="diffDlg" class="glass-dlg wide">
@@ -318,5 +319,6 @@
   <script src="/overview.js"></script>
   <script src="/report.js"></script>
   <script src="/meeting.js"></script>
+  <script src="/settings.js"></script>
 </body>
 </html>

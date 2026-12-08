@@ -798,30 +798,7 @@ $('newProjectForm').addEventListener('submit', async (e) => {
   }
 });
 
-$('settingsBtn').addEventListener('click', () => {
-  const m = S.models || {};
-  const main = mainRole();
-  fill(
-    $('settingsBody'),
-    h('div', { class: 'dlg-title' }, h('h3', { text: '设置' }), h('button', { class: 'btn small', type: 'button', text: '关闭', 'data-close': '' })),
-    h('p', { class: 'dlg-text', text: '以下为未指定职位时的默认模型。Codex、Gemini 职位的模型可在「职位」页单独修改；主控用的模型在 Claude 桌面软件中切换。' }),
-    h(
-      'dl',
-      { class: 'settings-list' },
-      h('dt', { text: '主控' }),
-      h('dd', { text: `${main?.name || ''} · 在 Claude 桌面软件中切换` }),
-      h('dt', { text: '写代码' }),
-      h('dd', { text: prettyModel(m.codexWrite) }),
-      h('dt', { text: '审查' }),
-      h('dd', { text: prettyModel(m.codexReview) }),
-      h('dt', { text: '方案与文案（Gemini）' }),
-      h('dd', { text: prettyModel(m.gemini) }),
-      h('dt', { text: '语言' }),
-      h('dd', { text: '中文' }),
-    ),
-  );
-  $('settingsDlg').showModal();
-});
+// 设置弹窗的加载与保存由 settings.js 负责（挂载到 #settingsBtn）
 
 // ---------- 主卡片头部 ----------
 function renderHead() {
@@ -1851,6 +1828,9 @@ async function goTo(target = {}) {
     if (shouldFlash) flashTarget($('meetingView'));
   } else if (target.decision) {
     await views.decisions?.open(target.decision, { flash: shouldFlash });
+  } else if (target.overview) {
+    showPage('overview');
+    if (shouldFlash) flashTarget($('overviewView'));
   }
 }
 
@@ -1861,6 +1841,7 @@ async function followLink() {
   const q = new URLSearchParams(raw);
   const flash = q.get('flash') === '1';
   await refresh();
+  if (q.has('overview')) return goTo({ overview: true, flash });
   if (q.has('job')) return goTo({ job: q.get('job'), flash });
   if (q.has('inbox')) return goTo({ inbox: q.get('inbox'), flash });
   if (q.has('project')) return goTo({ project: q.get('project'), view: q.get('view'), task: q.get('task'), flash });
