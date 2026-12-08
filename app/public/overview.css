@@ -286,6 +286,11 @@
   gap: 6px;
   margin-top: 4px;
 }
+/* 「等你定的」里直接回复（样式在 style.css 的 .inbox-reply） */
+.ov-main .inbox-reply {
+  margin-top: 4px;
+  max-width: 560px;
+}
 
 .ov-dur,
 .ov-row > .ov-time {

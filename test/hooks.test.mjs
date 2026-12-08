@@ -170,6 +170,93 @@ test('批准按对话分开：别的对话的事件不关它，同一个对话�
   assert.deepEqual(C.listInbox().map((i) => i.key), ['claude-wait:甲乙:x']);
 });
 
+test('Stop 钩子递回复：有回复时拦下这一轮结束、取走递话、记 deliveredAt、记成 resume；stop_hook_active 时不拦；没有回复时照旧', async (t) => {
+  const f = await fixture(t);
+  const { C, zk } = f;
+  const request = await api(f);
+  const send = (event, session, more = {}) => zk(['hook', event], JSON.stringify({ session_id: session, transcript_path: `/对话/${session}.jsonl`, ...more }));
+  const ask = (session, title, ...opts) => zk(['ask', title, ...opts.flatMap((o) => ['--option', o])], undefined, { ZK_SESSION: session }).match(/待处理」：(in-[A-Za-z0-9_-]+)/)[1];
+  const queue = (session) => path.join(C.STATE, 'inbox-notices', `${session}.json`);
+  const lastHook = (session) => C.recentEvents().filter((e) => e.session === session).at(-1);
+
+  // 没有递话：stop 什么都不输出，照旧记 stop
+  send('prompt', 's');
+  assert.equal(send('stop', 's'), '');
+  assert.equal(C.readSessionState('s').event, 'stop');
+  assert.equal(lastHook('s').event, 'stop');
+
+  // 主控在干活时用户在中控点了快捷回复 A：这一轮结束时拦下，原因里写回复
+  send('prompt', 's');
+  const id = ask('s', '用 A 还是 B', 'A', 'B');
+  const res = await request(`/api/inbox/${id}/answer`, 'POST', { answer: 'A' });
+  assert.equal(res.code, 200, JSON.stringify(res.body));
+  assert.equal(res.body.deliveryText, '已记下，主控这一轮做完就会收到。');
+  assert.ok(fs.existsSync(queue('s')));
+  const out = JSON.parse(send('stop', 's'));
+  assert.deepEqual(Object.keys(out).sort(), ['decision', 'reason']);
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason, /^用户在中控回复了：A（回的是你问的「用 A 还是 B」）\n/);
+  // 取走了：队列空了，待处理记上 deliveredAt
+  assert.equal(fs.existsSync(queue('s')), false);
+  assert.equal(typeof C.getInbox(id).deliveredAt, 'number');
+  // 这一轮没结束：对话状态和事件记成 resume（带 relay），不记 stop
+  assert.equal(C.readSessionState('s').event, 'resume');
+  assert.deepEqual([lastHook('s').event, lastHook('s').relay], ['resume', 'inbox']);
+  assert.equal(C.recentEvents().filter((e) => e.session === 's' && e.event === 'stop').length, 1);
+
+  // 拦下后接着做的这一轮：对话状态记 relayedAt，这一轮里等批准、批准后接着干都留着
+  assert.equal(typeof C.readSessionState('s').relayedAt, 'number');
+  send('permission', 's', { message: '要跑命令' });
+  assert.equal(typeof C.readSessionState('s').relayedAt, 'number', '等批准时留着');
+  send('tool', 's');
+  assert.deepEqual([C.readSessionState('s').event, typeof C.readSessionState('s').relayedAt], ['resume', 'number'], '批准以后接着干也留着');
+  // 这时再回复：这一轮结束时不会再拦（stop_hook_active），要等下次说话，送达说明按空闲说
+  const idMid = ask('s', '顺便改个名');
+  const mid = await request(`/api/inbox/${idMid}/answer`, 'POST', { answer: '改' });
+  assert.deepEqual([mid.code, mid.body.delivery, mid.body.delivered], [200, 'idle', true]);
+  assert.equal(mid.body.deliveryText, '已记下，主控下次说话时会收到。想让它马上接着做，到 Claude 桌面软件里对那个对话说一句「继续」。');
+  // 接着做完的那次 stop（stop_hook_active）照常结束、不拦，清掉 relayedAt
+  assert.equal(send('stop', 's', { stop_hook_active: true }), '');
+  assert.equal(C.readSessionState('s').event, 'stop');
+  assert.equal(C.readSessionState('s').relayedAt, undefined);
+  assert.ok(fs.existsSync(queue('s')), '这一轮里的回复还在队列里');
+  // 下次说话时收到这一轮里的回复；第一条只递过一次，不再递
+  const next = send('prompt', 's');
+  assert.match(next, /用户在中控回复了：改/);
+  assert.doesNotMatch(next, /用户在中控回复了：A/);
+  assert.equal(C.readSessionState('s').relayedAt, undefined);
+
+  // stop_hook_active 为 true（已经是被拦下后接着做的那一轮）：有回复也不拦，防止停不下来；留到下次说话时递
+  const id2 = ask('s', '要不要清缓存');
+  assert.equal((await request(`/api/inbox/${id2}/answer`, 'POST', { answer: '清' })).code, 200);
+  assert.equal(send('stop', 's', { stop_hook_active: true }), '');
+  assert.equal(C.readSessionState('s').event, 'stop');
+  assert.ok(fs.existsSync(queue('s')), '没取走');
+  assert.equal(C.getInbox(id2).deliveredAt, undefined);
+  assert.match(send('prompt', 's'), /用户在中控回复了：清/);
+  assert.equal(typeof C.getInbox(id2).deliveredAt, 'number');
+
+  // 只有「总秘书已转告」（不用接着做）：stop 不拦，照旧记 stop，留到下次说话时递
+  const id3 = ask('s', '换不换主题');
+  zk(['inbox', 'relay', id3]);
+  assert.equal(send('stop', 's'), '');
+  assert.equal(C.readSessionState('s').event, 'stop');
+  assert.ok(fs.existsSync(queue('s')));
+  assert.match(send('prompt', 's'), /总秘书已经把「换不换主题」告诉你的用户了/);
+  assert.equal(C.getInbox(id3).deliveredAt, undefined, '还开着的不算送到回复');
+
+  // 转告过、后来又回复了：一起取走，「已转告、等回复」那句不再说；别的对话的 stop 拿不到
+  const id4 = ask('s', '用哪个端口');
+  zk(['inbox', 'relay', id4]);
+  zk(['inbox', 'answer', id4, '7788']);
+  send('prompt', 'other');
+  assert.equal(send('stop', 'other'), '');
+  const out4 = JSON.parse(send('stop', 's'));
+  assert.match(out4.reason, /用户回复了「用哪个端口」：7788/);
+  assert.doesNotMatch(out4.reason, /总秘书已经把/);
+  assert.equal(fs.existsSync(queue('s')), false);
+});
+
 test('全局钩子出错时退出码 0、什么都不输出：输入坏了、重模块加载失败、后台和会议里的对话、不认识的事件', async (t) => {
   const { C, root, home, env } = await fixture(t);
   const run = (entry, event, input, extraEnv = {}, cwd = root) =>

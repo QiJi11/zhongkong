@@ -174,35 +174,170 @@
       }),
     );
 
-    // 等你处理
-    waitCount.textContent = String(count);
-    waitCount.hidden = count <= 0;
-    if (!waiting.length) {
-      fill(waitList, h('div', { class: 'sb-empty', text: '暂无待处理事项' }));
-    } else {
-      fill(
-        waitList,
-        waiting.map((it) =>
-          h(
-            'button',
-            {
-              class: 'sb-item sb-wait',
-              type: 'button',
-              title: [it.title, it.waitText].filter(Boolean).join(' · '),
-              onclick: () => openInMain(it.link),
-            },
-            h('div', { class: 'sb-wait-title', text: it.title }),
-            h(
-              'div',
-              { class: 'sb-wait-meta' },
-              h('span', { text: it.project || '通用' }),
-              it.waitText ? h('span', { class: 'sb-wait-time', text: it.waitText }) : null,
-            ),
-          ),
-        ),
-      );
+    renderWaiting();
+  }
+
+  // ---------- 等你处理：不带按钮的在这里直接回复 ----------
+  // 快捷回复（zk ask --option）点一下就发；「回复…」点开一个小输入框，回车或「发送」发出。都走 /api/inbox/:id/answer。
+  // 每 15 秒重画一次：打了一半的字记在 drafts 里，光标重画后放回去；正在用输入法选字时先不重画这一块
+  const drafts = new Map(); // 待处理号 → 还没发出去的字
+  const sending = new Set(); // 正在发的待处理号
+  let replyOpen = null; // 点开了「回复…」的那一条
+  let composing = false;
+  let toastTimer = null;
+  const toastEl = h('div', { class: 'sb-toast', role: 'status', hidden: true });
+  drawer.append(toastEl);
+
+  function showToast(text, err = false) {
+    clearTimeout(toastTimer);
+    toastEl.textContent = text;
+    toastEl.classList.toggle('err', err);
+    toastEl.hidden = false;
+    toastTimer = setTimeout(() => (toastEl.hidden = true), 7000);
+  }
+
+  async function postAnswer(id, answer) {
+    const r = await fetch(`/api/inbox/${encodeURIComponent(id)}/answer`, {
+      method: 'POST',
+      headers: { 'X-ZK-Token': TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answer }),
+    });
+    let body = {};
+    try {
+      body = await r.json();
+    } catch {}
+    if (!r.ok) throw new Error(body.error || `请求失败（${r.status}）`);
+    return body;
+  }
+
+  async function sendReply(it, text) {
+    const answer = String(text || '').trim();
+    if (!answer || sending.has(it.id)) return;
+    sending.add(it.id);
+    renderWaiting();
+    try {
+      const res = await postAnswer(it.id, answer);
+      drafts.delete(it.id);
+      if (replyOpen === it.id) replyOpen = null;
+      // 先从列表里拿掉，再拉一次最新的
+      if (data) {
+        const waiting = (data.waiting || []).filter((x) => x.id !== it.id);
+        data = { ...data, waiting, waitingCount: Math.max(0, (Number(data.waitingCount) || 0) - 1) };
+      }
+      // 送没送到：后台按发问的对话现在的状态写好了，对话已经关了的用红色
+      showToast(res.deliveryText || '已记下。', res.delivery === 'offline');
+    } catch (e) {
+      showToast(e.message, true);
+    } finally {
+      sending.delete(it.id);
+      if (data) render(data);
+      refresh();
     }
   }
+
+  function waitItem(it) {
+    const tip = [it.title, it.waitText].filter(Boolean).join(' · ');
+    const head = [
+      h('div', { class: 'sb-wait-title', text: it.title }),
+      h(
+        'div',
+        { class: 'sb-wait-meta' },
+        h('span', { text: it.project || '通用' }),
+        it.waitText ? h('span', { class: 'sb-wait-time', text: it.waitText }) : null,
+      ),
+    ];
+    // 带按钮的（顶班、继续、推翻…）照旧点开主窗口去点
+    if (!it.canReply) {
+      return h('button', { class: 'sb-item sb-wait', type: 'button', title: tip, onclick: () => openInMain(it.link) }, ...head);
+    }
+    const busy = sending.has(it.id);
+    const open = replyOpen === it.id;
+    const chips = (it.options || []).map((o) =>
+      h('button', { class: 'sb-chip', type: 'button', text: o, title: `直接回复「${o}」`, disabled: busy, onclick: () => sendReply(it, o) }),
+    );
+    const toggle = h('button', {
+      class: 'sb-chip ghost',
+      type: 'button',
+      text: open ? '收起' : '回复…',
+      'aria-expanded': String(open),
+      disabled: busy,
+      onclick: () => {
+        replyOpen = open ? null : it.id;
+        renderWaiting();
+        if (!open) replyInput(it.id)?.focus();
+      },
+    });
+    let row = null;
+    if (open) {
+      const input = h('input', {
+        type: 'text',
+        placeholder: '写回复，回车发送',
+        maxlength: '2000',
+        'aria-label': `回复「${it.title}」`,
+        'data-reply': it.id,
+        disabled: busy,
+      });
+      input.value = drafts.get(it.id) || '';
+      const send = h('button', { class: 'sb-send', type: 'button', text: '发送', disabled: busy || !input.value.trim(), onclick: () => sendReply(it, input.value) });
+      input.addEventListener('input', () => {
+        if (input.value) drafts.set(it.id, input.value);
+        else drafts.delete(it.id);
+        send.disabled = !input.value.trim();
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          // 只收起输入框（字留着），不收起整个侧边栏
+          e.stopPropagation();
+          replyOpen = null;
+          renderWaiting();
+          return;
+        }
+        // 输入法选字时的回车是确认候选字，不是发送
+        if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        sendReply(it, input.value);
+      });
+      input.addEventListener('compositionstart', () => (composing = true));
+      input.addEventListener('compositionend', () => (composing = false));
+      input.addEventListener('blur', () => (composing = false));
+      row = h('div', { class: 'sb-reply-row' }, input, send);
+    }
+    return h(
+      'div',
+      { class: 'sb-item sb-wait sb-wait-box' },
+      h('button', { class: 'sb-wait-open', type: 'button', title: tip, onclick: () => openInMain(it.link) }, ...head),
+      h('div', { class: 'sb-reply' }, ...chips, toggle, row),
+    );
+  }
+
+  const replyInput = (id) => [...waitList.querySelectorAll('input[data-reply]')].find((x) => x.dataset.reply === id) || null;
+
+  function renderWaiting() {
+    const waiting = data?.waiting || [];
+    const count = Number(data?.waitingCount ?? waiting.length) || 0;
+    waitCount.textContent = String(count);
+    waitCount.hidden = count <= 0;
+    if (composing && waitList.contains(document.activeElement)) return;
+    const a = document.activeElement;
+    const focusId = waitList.contains(a) && a.dataset?.reply ? a.dataset.reply : null;
+    const sel = focusId ? [a.selectionStart, a.selectionEnd] : null;
+    if (!waiting.length) {
+      fill(waitList, h('div', { class: 'sb-empty', text: '暂无待处理事项' }));
+      return;
+    }
+    if (replyOpen && !waiting.some((x) => x.id === replyOpen && x.canReply)) replyOpen = null;
+    fill(waitList, waiting.map(waitItem));
+    const el = focusId ? replyInput(focusId) : null;
+    if (el) {
+      el.focus({ preventScroll: true });
+      try {
+        el.setSelectionRange(...sel);
+      } catch {}
+    }
+  }
+
+  // 正在回复框里打字：鼠标移开也先不收起；侧边栏窗口不在前台了（点了别的地方）照常收起
+  const typing = () => document.hasFocus() && !!document.activeElement?.closest?.('.sb-reply-row');
 
   function renderOffline() {
     summary.textContent = '未连接到中控后台';
@@ -267,7 +402,7 @@
   function scheduleCollapse() {
     clearTimeout(leaveTimer);
     leaveTimer = setTimeout(() => {
-      if (drawer.matches(':hover') || pill.matches(':hover')) return;
+      if (drawer.matches(':hover') || pill.matches(':hover') || typing()) return;
       collapseNow();
     }, LEAVE_DELAY_MS);
   }
@@ -292,7 +427,10 @@
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && expanded) collapseNow();
   });
-  window.zkSidebar?.onCollapse?.(() => collapseNow());
+  // 主窗口那边发现鼠标在侧边栏外面时也会让它收起：在回复框里打字时先不收
+  window.zkSidebar?.onCollapse?.(() => {
+    if (!typing()) collapseNow();
+  });
 
   refresh();
   setInterval(refresh, REFRESH_MS);

@@ -628,6 +628,210 @@ test('点按钮时核对看到的按钮：这一条重画后带旧按钮（expec
   assert.equal(C.getInbox(ev.item.id).status, 'resolved');
 });
 
+test('zk ask --option 存快捷回复，zk inbox、/api/state、/api/sidebar 都带上；空选项报错', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const request = await api(f);
+
+  // 能写多次，--option=写法也认，去掉前后空格、去重
+  const r = runZk(f, ['ask', '用 A 还是 B', '--option', 'A', '--option', ' B ', '--option=A'], { env: { ZK_SESSION: 'sess-opt-1111' } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /待处理」：in-[A-Za-z0-9_-]+（快捷回复：「A」 「B」）/);
+  const id = r.stdout.match(/待处理」：(in-[A-Za-z0-9_-]+)/)[1];
+  const item = C.getInbox(id);
+  assert.deepEqual(item.options, ['A', 'B']);
+  assert.equal(item.choices, undefined, 'options 不是 choices');
+  assert.equal(item.session, 'sess-opt-1111');
+  // 和 --check 一起用
+  const both = runZk(f, ['ask', '重开一次中控', '--check', 'restart', '--option', '好了'], { env: { ZK_SESSION: 'sess-opt-1111' } });
+  assert.equal(both.status, 0, both.stderr);
+  assert.match(both.stdout, /（将自动检测：重开中控；快捷回复：「好了」）/);
+  // 不带 --option 的照旧没有 options
+  const plain = runZk(f, ['ask', '普通问题']).stdout.match(/待处理」：(in-[A-Za-z0-9_-]+)/)[1];
+  assert.equal(C.getInbox(plain).options, undefined);
+
+  // 空的选项、--option 后面没写：报错，不建
+  const before = C.listInbox().length;
+  for (const args of [['--option', ''], ['--option', '  '], ['--option']]) {
+    const bad = runZk(f, ['ask', '坏选项', ...args]);
+    assert.equal(bad.status, 1, args.join(' '));
+    assert.match(bad.stderr, /--option 后面写选项文字/);
+  }
+  assert.equal(C.listInbox().length, before);
+
+  // zk inbox 列出快捷回复，并告诉总秘书怎么回
+  const list = runZk(f, ['inbox']).stdout;
+  assert.match(list, new RegExp(`快捷回复：「A」 「B」（用户选了哪个，就 zk inbox answer ${id} "选项文字"）`));
+
+  // 页面拿到的数据里带上：网页、总览读 /api/state 的 inbox，侧边栏读 /api/sidebar
+  const state = await request('/api/state');
+  assert.deepEqual(state.body.inbox.find((i) => i.id === id).options, ['A', 'B']);
+  const withChoices = C.addInbox({ project: '甲', title: '要继续吗', source: 'zk', session: null, choices: [{ label: '继续', action: 'pause-resume', engine: 'claude' }], options: ['不会画'] });
+  const side = await request('/api/sidebar');
+  const sw = side.body.waiting.find((w) => w.id === id);
+  assert.deepEqual([sw.canReply, sw.options], [true, ['A', 'B']]);
+  const sc = side.body.waiting.find((w) => w.id === withChoices.id);
+  assert.deepEqual([sc.canReply, sc.options], [false, []], '带按钮的不在侧边栏回复');
+  assert.deepEqual(side.body.waiting.find((w) => w.id === plain).options, []);
+});
+
+test('页面直接回复 /api/inbox/:id/answer：按发问对话的状态写清送没送到，by 记成 user；带按钮的回 400；递话记 deliveredAt', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const request = await api(f);
+  const ask = (session, title, ...opts) => {
+    const r = runZk(f, ['ask', title, ...opts.flatMap((o) => ['--option', o])], { env: session ? { ZK_SESSION: session } : {} });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.match(/待处理」：(in-[A-Za-z0-9_-]+)/)[1];
+  };
+  const answer = (id, text) => request(`/api/inbox/${id}/answer`, 'POST', { answer: text });
+
+  // 几种对话：在干活、空闲、已结束、超过 staleHours（默认 4 小时）没动静、从来没见过
+  hookCtx(f, 'prompt', 'sess-work-0001');
+  hookCtx(f, 'start', 'sess-idle-0001');
+  hookCtx(f, 'start', 'sess-ended-001');
+  f.zk(['hook', 'end'], JSON.stringify({ session_id: 'sess-ended-001' }));
+  C.writeSessionState({ session: 'sess-stale-001', project: '甲', event: 'prompt', t: Date.now() - 5 * 3600000 });
+
+  // 在干活：这一轮做完就会收到
+  const idWork = ask('sess-work-0001', '用 A 还是 B', 'A', 'B');
+  const rWork = await answer(idWork, 'A');
+  assert.equal(rWork.code, 200, JSON.stringify(rWork.body));
+  assert.deepEqual(rWork.body, { ok: true, delivered: true, delivery: 'working', deliveryText: '已记下，主控这一轮做完就会收到。' });
+  const closed = C.getInbox(idWork);
+  assert.deepEqual([closed.status, closed.answer, closed.resolvedBy, closed.delivery, closed.deliveredAt], ['resolved', 'A', 'user', 'working', undefined]);
+  assert.equal(typeof closed.answeredAt, 'number');
+  assert.equal(C.listInbox().some((i) => i.id === idWork), false, '回复后这一条从列表里消失');
+  const ev = C.recentEvents().find((e) => e.event === 'answered' && e.inbox === idWork);
+  assert.deepEqual([ev.answer, ev.by, ev.delivery, ev.deliveryText], ['A', 'user', 'working', '已记下，主控这一轮做完就会收到。']);
+  // 发问的对话下次说话时收到（Stop 钩子那条路见 hooks.test.mjs），收到时记下 deliveredAt
+  assert.doesNotMatch(hookCtx(f, 'prompt', 'sess-idle-0001'), /用户在中控回复了/, '别的对话收不到');
+  const ctx = hookCtx(f, 'prompt', 'sess-work-0001');
+  assert.ok(ctx.includes('用户在中控回复了：A（回的是你问的「用 A 还是 B」）'), ctx);
+  assert.equal(typeof C.getInbox(idWork).deliveredAt, 'number');
+  assert.doesNotMatch(hookCtx(f, 'prompt', 'sess-work-0001'), /用户在中控回复了/, '只递一次');
+
+  // 空闲：下次说话时收到，提示到桌面软件里说一句「继续」
+  hookCtx(f, 'start', 'sess-idle-0001');
+  const rIdle = await answer(ask('sess-idle-0001', '要不要加缓存'), '加');
+  assert.deepEqual([rIdle.code, rIdle.body.delivered, rIdle.body.delivery], [200, true, 'idle']);
+  assert.equal(rIdle.body.deliveryText, '已记下，主控下次说话时会收到。想让它马上接着做，到 Claude 桌面软件里对那个对话说一句「继续」。');
+
+  // 超过 staleHours 没动静、但最后一个事件不是 end：可能还开着，回复在队列里，不说「已经关了」
+  const idStale = ask('sess-stale-001', '问 sess-stale-001');
+  const rStale = await answer(idStale, '好');
+  assert.deepEqual([rStale.code, rStale.body.delivered, rStale.body.delivery], [200, true, 'quiet']);
+  assert.equal(rStale.body.deliveryText, '已记下。发问的对话很久没动静了，如果还开着，下次对它说话时会收到；关了的话交给总秘书或新开一个对话。');
+  assert.equal(C.getInbox(idStale).delivery, 'quiet');
+  assert.ok(fs.existsSync(path.join(C.STATE, 'inbox-notices', 'sess-stale-001.json')), '回复在递话队列里');
+
+  // 最后一个事件是 end、找不到这个对话：写清对话已经关了，只记在待处理里，建议交给总秘书或新开对话
+  for (const sess of ['sess-ended-001', 'sess-never-001']) {
+    const id = ask(sess, `问 ${sess}`);
+    const r = await answer(id, '好');
+    assert.deepEqual([r.code, r.body.delivered, r.body.delivery], [200, false, 'offline'], sess);
+    assert.match(r.body.deliveryText, /^已记下，但发问的对话已经关了/);
+    assert.match(r.body.deliveryText, /只记在待处理里/);
+    assert.match(r.body.deliveryText, /交给总秘书或新开一个对话/);
+    assert.equal(C.getInbox(id).delivery, 'offline');
+  }
+
+  // 没有对话号（后台建的、没设 ZK_SESSION 的）：只说已记下
+  const rNone = await answer(ask(null, '没有对话号'), '知道了');
+  assert.deepEqual([rNone.code, rNone.body], [200, { ok: true, delivered: false, delivery: 'none', deliveryText: '已记下。' }]);
+
+  // 带动作按钮的：400，照旧开着，只能点按钮
+  const withChoices = C.addInbox({ project: '甲', title: '要继续吗', source: 'zk', session: null, choices: [{ label: '继续', action: 'pause-resume', engine: 'claude' }] });
+  const rBtn = await answer(withChoices.id, '继续');
+  assert.equal(rBtn.code, 400);
+  assert.equal(rBtn.body.error, '这一条要点上面的按钮处理，不能直接回复');
+  assert.equal(C.getInbox(withChoices.id).status, 'open');
+
+  // 空回复 400；找不到、已经处理过 404
+  const idEmpty = ask('sess-work-0001', '空回复');
+  for (const text of ['', '   ']) {
+    const r = await answer(idEmpty, text);
+    assert.deepEqual([r.code, r.body.error], [400, '回复不能为空']);
+  }
+  assert.equal((await request(`/api/inbox/${idEmpty}/answer`, 'POST', {})).code, 400);
+  assert.equal(C.getInbox(idEmpty).status, 'open');
+  assert.equal((await answer(idWork, '再回一次')).code, 404);
+  assert.equal((await answer('in-missing', 'A')).code, 404);
+
+  // 总秘书用命令行回：by 记成 chief-secretary，照旧打印「已记下回复并关闭」并说清什么时候送到，递的话照旧是「用户回复了」
+  const idSec = ask('sess-idle-0001', '发不发版');
+  const out = runZk(f, ['inbox', 'answer', idSec, '先不发']);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, new RegExp(`已记下回复并关闭 ${idSec}：主控下次说话时会收到`));
+  assert.equal(C.getInbox(idSec).resolvedBy, 'chief-secretary');
+  const evSec = C.recentEvents().find((e) => e.event === 'answered' && e.inbox === idSec);
+  assert.deepEqual([evSec.by, evSec.delivery], ['chief-secretary', 'idle']);
+  assert.ok(hookCtx(f, 'prompt', 'sess-idle-0001').includes('用户回复了「发不发版」：先不发'));
+  // 很久没动静的，命令行也照这个说
+  const idSecStale = ask('sess-stale-001', '还做不做');
+  assert.match(runZk(f, ['inbox', 'answer', idSecStale, '做']).stdout, /：发问的对话很久没动静了，如果还开着，下次对它说话时会收到/);
+});
+
+test('只有主控问的事能在页面上直接回复：等批准、自查这些提醒没有回复框、接口回 400；旧的 zk ask 条目也能回；总秘书命令行照旧都能回', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const S = await loadSecretary(f);
+  const request = await api(f);
+  const answer = (id, text) => request(`/api/inbox/${id}/answer`, 'POST', { answer: text });
+  const NOT_HERE = '这一条不能直接回复，处理完点「已处理」';
+
+  // zk ask 建的记 ask: true
+  const r = runZk(f, ['ask', '用 A 还是 B', '--option', 'A'], { env: { ZK_SESSION: 'sess-ask-0001' } });
+  assert.equal(r.status, 0, r.stderr);
+  const askId = r.stdout.match(/待处理」：(in-[A-Za-z0-9_-]+)/)[1];
+  assert.equal(C.getInbox(askId).ask, true);
+
+  // 钩子建的「主控等你批准」（source 是 claude，但有 key）
+  f.zk(['hook', 'prompt'], JSON.stringify({ session_id: 'sess-ask-0001' }));
+  f.zk(['hook', 'permission'], JSON.stringify({ session_id: 'sess-ask-0001', message: 'Claude 要运行 rm' }));
+  const approval = C.listInbox().find((i) => i.key === 'claude-wait:甲:sess-ask-0001');
+  assert.ok(approval);
+  // 上下文快满（source 默认 claude，有 key）、中控自查（source zk）
+  const ctx = C.addInbox({ key: 'ctx80:sess-ask-0001', once: true, project: '甲', title: '上下文快满了', session: 'sess-ask-0001' });
+  const health = C.addInbox({ key: 'health:model:backend', once: true, source: 'zk', session: null, project: null, title: '后端大师的模型用不了' });
+  // 加 ask 标记以前用 zk ask 建的旧条目：source 是 claude、没有 key、没挂外派任务
+  const legacyId = 'in-legacy-ask-0001';
+  C.writeJSON(path.join(C.INBOX, `${legacyId}.json`), {
+    id: legacyId, project: '甲', title: '旧的提问', detail: '', source: 'claude', key: null, jobId: null,
+    created: new Date().toISOString(), createdAt: Date.now(), session: 'sess-ask-0001', status: 'open',
+  });
+
+  assert.deepEqual(
+    [askId, approval.id, ctx.id, health.id, legacyId].map((id) => C.canReplyInbox(C.getInbox(id))),
+    [true, false, false, false, true],
+  );
+  // 页面拿到的：网页和总览读 /api/state 的 canReply，侧边栏读 /api/sidebar 的 canReply
+  const state = (await request('/api/state')).body.inbox;
+  const side = (await request('/api/sidebar')).body.waiting;
+  for (const [id, want] of [[askId, true], [approval.id, false], [ctx.id, false], [health.id, false], [legacyId, true]]) {
+    assert.equal(state.find((i) => i.id === id).canReply, want, `/api/state ${id}`);
+    assert.equal(side.find((i) => i.id === id).canReply, want, `/api/sidebar ${id}`);
+  }
+
+  // 等批准、上下文、自查：接口回 400，照旧开着
+  for (const id of [approval.id, ctx.id, health.id]) {
+    const res = await answer(id, '可以');
+    assert.deepEqual([res.code, res.body.error], [400, NOT_HERE], id);
+    assert.equal(C.getInbox(id).status, 'open');
+  }
+  assert.throws(() => S.answerInbox(approval.id, '可以', { by: 'user' }), (e) => e.status === 400 && e.message === NOT_HERE);
+
+  // zk ask 建的、旧的 zk ask 条目：能回
+  assert.equal((await answer(askId, 'A')).code, 200);
+  assert.equal((await answer(legacyId, '照旧')).code, 200);
+  assert.deepEqual([C.getInbox(legacyId).status, C.getInbox(legacyId).answer], ['resolved', '照旧']);
+
+  // 总秘书用命令行回不受限制
+  const out = runZk(f, ['inbox', 'answer', health.id, '已经换了模型']);
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(C.getInbox(health.id).status, 'resolved');
+});
+
 test('设了 ZK_SESSION 时后台建的待处理条目 session 为 null，server 启动时也会清掉 ZK_SESSION', async (t) => {
   const f = await fixture(t);
   const { C, H } = f;
