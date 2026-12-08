@@ -12,7 +12,7 @@ import * as history from '../lib/history.mjs';
 import { runFreezeReminders } from '../lib/freeze.mjs';
 import { startTaskPlan, taskPlanResult } from '../lib/task-plan.mjs';
 import { financeDir, getReport, listReports, quotaSampler, reportScheduler } from '../lib/finance.mjs';
-import { covers, cooldowns, readContext, releaseCover, startCover, watchQuota } from '../lib/relay.mjs';
+import { askNoticeVars, covers, cooldowns, readContext, releaseCover, startCover, watchQuota } from '../lib/relay.mjs';
 import { span } from '../lib/voices.mjs';
 import { modelCatalog, modelLabels } from '../lib/models.mjs';
 import { claudeUsage, codexUsage, engineUsage, lowQuota, refreshClaudeUsage, refreshGeminiUsage } from '../lib/usage.mjs';
@@ -711,11 +711,14 @@ async function handleApi(req, res, url) {
   // 待处理里点了选项（比如额度快用完时「交给小时工」、7 天额度暂停时「继续」、大决定「推翻」「知道了」）：照选的做，再把这一条标成已处理
   if (parts[1] === 'inbox' && parts[2] && parts[3] === 'choose' && method === 'POST') {
     try {
-      const r = chooseInbox(parts[2], body?.index, { revertOpts: WEB_REVERT_LOCK });
+      // expect：页面上点的那个按钮。这一条在后台刚重画过、同一个序号换成了别的按钮，就回 409 不执行
+      const r = chooseInbox(parts[2], body?.index, { revertOpts: WEB_REVERT_LOCK, expect: body?.expect });
       return send(res, 200, {
         ok: true,
         covers: covers(),
         pauses: allPauseStates({ usage: engineUsage(), cfg: C.loadConfig() }),
+        // 顶班：给哪几个职位安排了、哪些没换、「以后也这样」存没存上，页面直接拿来提示
+        ...(r.cover?.text ? { message: r.cover.text } : {}),
         ...(r.decision ? { decision: r.decision, message: r.message } : {}),
       });
     } catch (e) {
@@ -825,14 +828,13 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   // 定时的活（出报表、读额度、进度监控、冻结提醒、会议落实提醒）只在用户正在用的那个中控（配置里的端口）上跑：
   // 开发时另起的测试后台（ZK_PORT 换了端口）和它共用数据，一起跑会重复派单、重复花额度、重复提醒
   const primary = PORT === Number(cfg.port || 7788);
-  // 额度快用完：按职位的预设换人顶班，没预设的进待处理让用户选；到点的顶班还回去。每件事发一条通知
+  // 额度快用完：按职位的预设换人顶班，没预设的同一家合成一条进待处理让用户选；到点的顶班还回去。每件事发一条通知（合成的那一问一家只发一条）
   function quotaTick() {
     for (const ev of watchQuota({ usage: engineUsage() })) {
       // 通知里不写工具名，只说职位（文字在 lib/voices.mjs）
-      const 职位 = ev.role.name;
-      if (ev.kind === 'start') C.macNotify(...C.noticeArgs('cover-start', { 职位, 时长: span(ev.rec.until - Date.now()) }));
-      else if (ev.kind === 'ask') C.macNotify(...C.noticeArgs('cover-ask', { 职位, 比例: ev.low.used }, { link: C.pageLink({ inbox: ev.item.id }) }));
-      else if (ev.kind === 'end') C.macNotify(...C.noticeArgs('cover-end', { 职位 }));
+      if (ev.kind === 'ask') C.macNotify(...C.noticeArgs('cover-ask', askNoticeVars(ev), { link: C.pageLink({ inbox: ev.item.id }) }));
+      else if (ev.kind === 'start') C.macNotify(...C.noticeArgs('cover-start', { 职位: ev.role.name, 时长: span(ev.rec.until - Date.now()) }));
+      else if (ev.kind === 'end') C.macNotify(...C.noticeArgs('cover-end', { 职位: ev.role.name }));
     }
   }
   // 额度暂停巡检：7 天额度到阈值进待处理发通知，5 小时重置或用户点继续后自动派出排队中的外派任务

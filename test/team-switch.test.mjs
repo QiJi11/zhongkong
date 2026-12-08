@@ -223,9 +223,36 @@ test('停用的那家不派活：pauseState 为 off，派给它的写代码换�
   assert.equal(C.readJSON(path.join(C.STATE, 'cover.json'), {}).ideas, undefined);
   const geminiLow = { claude: null, codex: null, gemini: { updated: now, short: { used: 88, resetsAt: now + HOUR }, long: null, shortLabel: '5 小时', longLabel: '7 天' } };
   const watched = R.watchQuota({ now, usage: geminiLow, cfg: { failover: { enabled: true, warnAt: 85 } }, roles: C.loadRoles() });
-  const ideas = watched.find((o) => o.role.id === 'ideas');
-  assert.ok(ideas && ['start', 'ask'].includes(ideas.kind), JSON.stringify(watched.map((o) => [o.kind, o.role.id])));
+  // 按预设换人的一个职位一条（role），要问的同一家合成一条（roles）
+  const ideas = watched.find((o) => (o.roles || [o.role]).some((x) => x.id === 'ideas'));
+  assert.ok(ideas && ['start', 'ask'].includes(ideas.kind), JSON.stringify(watched.map((o) => [o.kind, (o.roles || [o.role]).map((x) => x.id)])));
   if (ideas.kind === 'ask') assert.ok(ideas.item.choices.every((c) => c.engine !== 'codex'), '停用的 Codex 不在候选里');
+});
+
+test('停用时换了人的职位从「额度快用完」合成的那一问里去掉：一个职位不剩就收起，没换人的照样留着', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const { T, R } = await load(f);
+  const now = Date.now();
+  const ask = (engine, ids) => C.addInbox({
+    key: `low-quota:${engine}:${now + HOUR}`, once: true, source: 'zk', session: null, title: '额度快用完了', detail: `${engine} 额度那一句。\n要问的职位：…`,
+    choices: [
+      { label: '全部交给小时工', action: 'cover', roles: ids, engine: 'claude', from: engine, until: now + HOUR, reason: '测试' },
+      { label: '不换', action: 'none', roles: ids },
+    ],
+  });
+  const codexAsk = ask('codex', ['reviewer', 'cfo']);
+  // Gemini 那条里拿调研员（Codex 的职位）凑一个，测「只去掉换了人的」
+  const geminiAsk = ask('gemini', ['ideas', 'research']);
+
+  T.engineOff('codex');
+  assert.equal(C.getInbox(codexAsk.id).status, 'resolved', 'Codex 那条的职位都换了人，收起来');
+  const left = C.getInbox(geminiAsk.id);
+  assert.equal(left.status, 'open');
+  assert.deepEqual(R.lowAskOf(left).roles, ['ideas'], '只去掉换了人的调研员');
+  assert.equal(left.title, 'Gemini 额度快用完了：点子王要不要换人顶班？');
+  assert.ok(left.detail.startsWith('gemini 额度那一句。\n要问的职位：点子王。\n'), left.detail);
+  assert.deepEqual(left.choices.map((c) => [c.label, c.roles]), [['交给小时工', ['ideas']], ['交给小时工，以后也这样', ['ideas']], ['不换', ['ideas']]]);
 });
 
 function writeCodexRollout(f, { short = null, shortReset = null } = {}) {

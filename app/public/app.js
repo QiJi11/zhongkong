@@ -426,10 +426,12 @@ function renderInbox() {
                   if (!ok) return;
                 }
                 try {
-                  const res = await api(`/api/inbox/${enc(it.id)}/choose`, { method: 'POST', body: { index: i } });
+                  // 带上看到的按钮：这一条刚在后台重画过（序号换了按钮）就不执行，回 409
+                  const expect = { action: c.action, engine: c.engine, remember: !!c.remember, label: c.label };
+                  const res = await api(`/api/inbox/${enc(it.id)}/choose`, { method: 'POST', body: { index: i, expect } });
                   toast(
                     c.action === 'cover'
-                      ? `已${c.label}顶班，额度恢复后自动换回来`
+                      ? res.message || `已${c.label}顶班，额度恢复后自动换回来`
                       : c.action === 'pause-resume'
                         ? '已恢复派活'
                         : c.action === 'decision-revert'
@@ -440,6 +442,8 @@ function renderInbox() {
                   views.decisions?.reload?.();
                 } catch (e) {
                   toast(e.message, true);
+                  // 这一条刚更新过：重新拉一次，让用户看到现在的按钮
+                  if (e.status === 409) refresh();
                 }
               },
             }),
