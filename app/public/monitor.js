@@ -70,6 +70,13 @@ function queueText(j) {
   return '排队中：额度暂停';
 }
 const byText = (by) => (by === 'user' ? '你' : by === 'zk' || by === 'claude' || !by ? '主控' : whoLabel(by));
+// 回复待处理时发问的对话怎样（answered 事件的 delivery，lib/secretary.mjs 的 DELIVERY）
+const ANSWER_DELIVERY = {
+  working: '主控这一轮做完就收到',
+  idle: '主控下次说话时收到',
+  quiet: '发问的对话很久没动静了，还开着的话下次说话时收到',
+  offline: '发问的对话已经关了，没送到',
+};
 
 // 一条动态 → { who: 职位对象 | 'user' | 'main', to?, text, cls }。不想显示的返回 null
 function eventLine(e, mainRecent = false) {
@@ -87,8 +94,9 @@ function eventLine(e, mainRecent = false) {
     case 'compact':
       return { who: main, text: '正在整理对话' };
     case 'resume':
-      // 等你批准之后接着往下做：让「等你批准」那一条有个下文
-      return { who: main, text: '继续工作了' };
+      // 等你批准之后接着往下做：让「等你批准」那一条有个下文。
+      // relay：这一轮本来要结束了，中控把你在中控的回复递过去（Stop 钩子拦下），主控接着做
+      return { who: main, text: e.relay === 'inbox' ? '收到了中控递过去的回复，接着做了' : '继续工作了' };
     case 'permission':
       return { who: main, text: `等你批准${e.message ? '：' + firstLine(e.message, 60) : ''}`, cls: 'ask' };
     case 'notification':
@@ -158,11 +166,14 @@ function eventLine(e, mainRecent = false) {
     case 'ask':
       return { who: main, to: 'user', text: mainRecent ? e.title || '' : firstLine(e.title, 80), cls: 'ask' };
     case 'answered':
-      return {
-        who: e.auto ? { name: '中控' } : 'user',
-        text: e.auto ? `${e.note || '你做完了，自动确认'}：${firstLine(e.title || '', 60)}` : `处理了：${firstLine(e.title || '', 60)}`,
-        cls: 'good',
-      };
+      if (e.auto) return { who: { name: '中控' }, text: `${e.note || '你做完了，自动确认'}：${firstLine(e.title || '', 60)}`, cls: 'good' };
+      // 回复了的（页面上回的 by: 'user'，总秘书代回的 by: 'chief-secretary'）：写上回复和当时能不能送到
+      if (e.answer) {
+        const who = e.by === 'chief-secretary' ? roleById('chief-secretary') || { name: '总秘书' } : 'user';
+        const sent = ANSWER_DELIVERY[e.delivery];
+        return { who, text: `回复了「${firstLine(e.title || '', 40)}」：${firstLine(e.answer, 60)}${sent ? `（${sent}）` : ''}`, cls: e.delivery === 'offline' ? 'bad' : 'good' };
+      }
+      return { who: 'user', text: `处理了：${firstLine(e.title || '', 60)}`, cls: 'good' };
     case 'decision': {
       const lv = e.level === 'big' ? '大决定' : '小决定';
       const what = firstLine(e.what || '', 80);

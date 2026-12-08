@@ -439,8 +439,110 @@ function inboxChoiceButtons(it) {
   );
 }
 
+// 主控问的、不带按钮（choices）的待处理（后台给的 canReply）在页面上直接回复：快捷回复（zk ask --option）点一下就发，也可以自己写，回车或点「回复」发出。
+// 待处理面板和总览页共用，都走 /api/inbox/:id/answer。页面每 2 秒重画一次：打了一半的字记在 inboxDrafts 里，
+// 光标在哪个框里重画后放回去（keepReplyFocus），正在用输入法选字时先不重画（replyComposing）
+const inboxDrafts = new Map(); // 待处理号 → 还没发出去的字
+const inboxSending = new Set(); // 正在发的待处理号
+let inboxComposing = false;
+const replyComposing = (box) => inboxComposing && !!box?.contains(document.activeElement);
+
+function keepReplyFocus(render) {
+  const a = document.activeElement;
+  const key = a?.dataset?.reply || null;
+  const sel = key ? [a.selectionStart, a.selectionEnd] : null;
+  render();
+  if (!key) return;
+  const el = [...document.querySelectorAll('input[data-reply]')].find((x) => x.dataset.reply === key);
+  if (!el || el === a) return;
+  el.focus({ preventScroll: true });
+  try {
+    el.setSelectionRange(...sel);
+  } catch {}
+}
+
+// 回复送没送到：后台按发问的对话现在的状态写好了，对话已经关了的用红色
+function deliveryToast(res) {
+  const el = h('div', { class: 'toast wide' + (res.delivery === 'offline' ? ' err' : ''), text: res.deliveryText || '已记下。' });
+  $('toasts').append(el);
+  setTimeout(() => el.remove(), 7000);
+}
+
+async function answerInboxItem(it, answer) {
+  const text = String(answer || '').trim();
+  if (!text || inboxSending.has(it.id)) return false;
+  inboxSending.add(it.id);
+  try {
+    const res = await api(`/api/inbox/${enc(it.id)}/answer`, { method: 'POST', body: { answer: text } });
+    inboxDrafts.delete(it.id);
+    S.inbox = S.inbox.filter((x) => x.id !== it.id);
+    deliveryToast(res);
+    return true;
+  } catch (err) {
+    toast(err.message, true);
+    return false;
+  } finally {
+    inboxSending.delete(it.id);
+    refresh();
+  }
+}
+
+// where：在哪画的（panel 待处理面板 / ov 总览），同一条两处都开着时光标各回各的框
+function inboxReplyBox(it, where) {
+  const options = (it.options || []).filter((o) => typeof o === 'string' && o.trim());
+  const busy = inboxSending.has(it.id);
+  const input = h('input', {
+    type: 'text',
+    placeholder: options.length ? '或者自己写回复，回车发送' : '写回复，回车发送',
+    maxlength: '2000',
+    'aria-label': `回复「${it.title || '待处理事项'}」`,
+    'data-reply': `${where}:${it.id}`,
+    disabled: busy,
+  });
+  input.value = inboxDrafts.get(it.id) || '';
+  const sendBtn = h('button', { class: 'btn small primary', type: 'button', text: '回复', disabled: busy || !input.value.trim() });
+  const optBtns = options.map((o) => h('button', { class: 'btn small', type: 'button', text: o, title: `直接回复「${o}」`, disabled: busy }));
+  const box = h(
+    'div',
+    // 总览里整行点了会跳到待处理面板：点回复框里的东西不跳
+    { class: 'inbox-reply', onclick: (e) => e.stopPropagation() },
+    optBtns.length ? h('div', { class: 'opts' }, ...optBtns) : null,
+    h('div', { class: 'row' }, input, sendBtn),
+  );
+  const setBusy = (on) => {
+    for (const el of box.querySelectorAll('button, input')) el.disabled = on || (el === sendBtn && !input.value.trim());
+  };
+  const go = async (text) => {
+    if (!String(text || '').trim() || inboxSending.has(it.id)) return;
+    setBusy(true);
+    if (!(await answerInboxItem(it, text))) setBusy(false);
+  };
+  optBtns.forEach((b, i) => b.addEventListener('click', () => go(options[i])));
+  sendBtn.addEventListener('click', () => go(input.value));
+  input.addEventListener('input', () => {
+    if (input.value) inboxDrafts.set(it.id, input.value);
+    else inboxDrafts.delete(it.id);
+    sendBtn.disabled = !input.value.trim();
+  });
+  input.addEventListener('keydown', (e) => {
+    // 输入法选字时的回车是确认候选字，不是发送
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    go(input.value);
+  });
+  input.addEventListener('compositionstart', () => (inboxComposing = true));
+  input.addEventListener('compositionend', () => (inboxComposing = false));
+  input.addEventListener('blur', () => (inboxComposing = false));
+  return box;
+}
+
 function renderInbox() {
   const panel = $('inboxPanel');
+  if (replyComposing(panel)) return;
+  keepReplyFocus(() => fillInbox(panel));
+}
+
+function fillInbox(panel) {
   if (!S.inbox.length) return fill(panel, h('div', { class: 'hud-empty', style: { padding: '10px' }, text: '暂无待处理事项' }));
   fill(
     panel,
@@ -452,6 +554,8 @@ function renderInbox() {
         h('div', { class: 'meta' }, h('span', { text: it.project || '通用' }), h('span', { text: ago(it.createdAt || it.created) + (it.relayedAt ? ' · 总秘书已转告' : '') })),
         h('div', { class: 'title', text: it.title }),
         it.detail ? h('div', { class: 'detail', text: it.detail, style: inboxFocus?.id === it.id ? { maxHeight: 'none' } : null }) : null,
+        // 只有主控问的、不带按钮的才能直接回复（后台给的 canReply）；等批准、自查这些提醒照旧只有「去看看」「已处理」
+        it.canReply ? inboxReplyBox(it, 'panel') : null,
         h(
           'div',
           { class: 'acts' },
@@ -482,6 +586,7 @@ function renderInbox() {
             class: 'btn small',
             type: 'button',
             text: '已处理',
+            title: '不回复，直接关掉这一条',
             onclick: async () => {
               try {
                 await api(`/api/inbox/${enc(it.id)}/resolve`, { method: 'POST' });
