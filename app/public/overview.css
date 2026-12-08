@@ -1,0 +1,323 @@
+/* 全局总览首页：一句话总结 + 三块（等你定的、正在跑或卡住的、刚做完的）。
+   颜色一律用 style.css 开头 :root 里的变量，自动适配浅色与深色模式。 */
+
+.ov-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ov-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 56px 20px;
+  text-align: center;
+  color: var(--ink3);
+  font-size: 13px;
+}
+.ov-state b {
+  color: var(--ink2);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* 顶部一句话总结 */
+.ov-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 15px;
+  border-radius: 14px;
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.ov-summary.tone-ok {
+  background: color-mix(in srgb, var(--st-done) 9%, var(--sunk));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-done) 24%, transparent);
+}
+.ov-summary.tone-running {
+  background: linear-gradient(135deg, var(--accent-soft), transparent 72%), var(--sunk);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.ov-summary.tone-wait {
+  background: color-mix(in srgb, var(--stage-wait, var(--st-review)) 10%, var(--sunk));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stage-wait, var(--st-review)) 28%, transparent);
+}
+.ov-summary.tone-blocked {
+  background: color-mix(in srgb, var(--st-blocked) 10%, var(--sunk));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-blocked) 30%, transparent);
+}
+
+.ov-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ink3);
+}
+.ov-dot.tone-ok {
+  background: var(--st-done);
+}
+.ov-dot.tone-running {
+  background: var(--st-doing);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ov-dot.tone-wait {
+  background: var(--stage-wait, var(--st-review));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--stage-wait, var(--st-review)) 22%, transparent);
+}
+.ov-dot.tone-blocked {
+  background: var(--st-blocked);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-blocked) 22%, transparent);
+}
+
+/* 三个区块 */
+.ov-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ov-sec-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 2px;
+}
+.ov-sec-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink2);
+}
+.ov-sec-hint {
+  font-size: 11.5px;
+  color: var(--ink3);
+}
+.ov-sec-count {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--sunk);
+  color: var(--ink2);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 19px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.ov-sec-wait .ov-sec-count {
+  background: color-mix(in srgb, var(--stage-wait, var(--st-review)) 15%, transparent);
+  color: var(--stage-wait, var(--st-review));
+}
+
+.ov-empty {
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--sunk) 72%, transparent);
+  color: var(--ink3);
+  font-size: 12.5px;
+}
+
+.ov-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+/* 单行条目 */
+.ov-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 10px 13px 10px 15px;
+  border-radius: 13px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--line2);
+  transition: box-shadow 0.14s, background-color 0.14s;
+}
+.ov-row.clickable {
+  cursor: pointer;
+}
+.ov-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--line2);
+}
+.ov-row.is-wait {
+  background: color-mix(in srgb, var(--stage-wait, var(--st-review)) 5%, var(--card));
+}
+.ov-row.is-wait::before {
+  background: var(--stage-wait, var(--st-review));
+}
+.ov-row.is-blocked {
+  background: color-mix(in srgb, var(--st-blocked) 7%, var(--card));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--st-blocked) 35%, transparent);
+}
+.ov-row.is-blocked::before {
+  background: var(--st-blocked);
+}
+.ov-row.is-running::before {
+  background: var(--st-doing);
+}
+.ov-row.is-queued::before {
+  background: var(--st-review);
+}
+.ov-row.is-done::before {
+  background: var(--st-done);
+}
+.ov-row.clickable:hover {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 46%, transparent);
+}
+.ov-row.is-blocked.clickable:hover {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--st-blocked) 65%, transparent);
+}
+
+.ov-av {
+  margin-top: 2px;
+}
+
+.ov-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ov-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink2);
+}
+
+.ov-who {
+  font-weight: 550;
+  color: var(--ink);
+}
+
+.ov-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ov-badge .spin {
+  width: 9px;
+  height: 9px;
+}
+.ov-badge.is-blocked {
+  color: var(--st-blocked);
+  background: color-mix(in srgb, var(--st-blocked) 14%, transparent);
+}
+.ov-badge.is-running {
+  color: var(--st-doing);
+  background: var(--accent-soft);
+}
+.ov-badge.is-queued {
+  color: color-mix(in srgb, var(--st-review) 88%, var(--ink));
+  background: color-mix(in srgb, var(--st-review) 14%, transparent);
+}
+.ov-badge.is-done {
+  color: var(--st-done);
+  background: color-mix(in srgb, var(--st-done) 13%, transparent);
+}
+
+.ov-tag-muted {
+  font-size: 11.5px;
+  color: var(--ink3);
+}
+
+.ov-title {
+  font-size: 13.5px;
+  font-weight: 550;
+  line-height: 1.45;
+  color: var(--ink);
+  word-break: break-word;
+}
+.ov-id {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink3);
+  margin-right: 6px;
+}
+
+.ov-detail {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.ov-dur,
+.ov-row > .ov-time {
+  flex: none;
+  margin-left: auto;
+  padding-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ov-dur {
+  font-family: var(--mono);
+}
+.ov-dur.is-live {
+  color: var(--st-doing);
+}
+.ov-dur.is-blocked {
+  color: var(--st-blocked);
+}
+.ov-dur.is-queued {
+  color: var(--st-review);
+}
+
+.ov-meta .ov-time {
+  font-size: 11.5px;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ov-row {
+    transition: none;
+  }
+}

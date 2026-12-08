@@ -1,0 +1,578 @@
+'use strict';
+// 全局总览首页：打开中控先看所有项目情况，只放三块——等你定的、正在跑或卡住的、刚做完的（24 小时内）。
+// 所有来自后台和文件的文字一律使用 textContent（h() 的 text），不拼 innerHTML。
+(() => {
+  const DAY_MS = 24 * 3600000;
+  const OVERVIEW_POLL_MS = 10000;
+
+  const st = {
+    data: null,
+    err: null,
+    offline: false,
+    fetching: false,
+    seenState: false,
+    fetchedAt: 0,
+    stateHint: '',
+  };
+  let loadSeq = 0;
+  let lastSig = '';
+
+  // 从 /api/state 里抽和任务图相关的变化信号，有变动时立刻重拉 /api/overview，平时按 10 秒节流
+  function taskHint() {
+    return JSON.stringify([
+      (S.projects || []).map((p) => [p.name, p.stage?.id, (p.sessions || []).map((s) => s.doing)]),
+      (S.jobs || []).filter((j) => j?.taskId).map((j) => [j.id, j.project, j.taskId, j.status, j.outcome]),
+    ]);
+  }
+
+  function parseTimeMs(v) {
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    if (typeof v === 'string' && v) {
+      const ms = Date.parse(v);
+      if (Number.isFinite(ms)) return ms;
+    }
+    return null;
+  }
+
+  function toIso(v) {
+    const ms = parseTimeMs(v);
+    return ms != null ? new Date(ms).toISOString() : '';
+  }
+
+  function inboxTimeMs(it) {
+    return parseTimeMs(it?.createdAt) ?? parseTimeMs(it?.created) ?? parseTimeMs(it?.updated);
+  }
+
+  function waitTimeText(ms, now = Date.now()) {
+    if (!Number.isFinite(ms)) return '';
+    const minutes = Math.max(0, Math.floor((now - ms) / 60000));
+    if (minutes < 1) return '刚刚到你这';
+    if (minutes < 60) return `${minutes} 分钟前到你这`;
+    if (minutes < 1440) {
+      const hours = Math.floor(minutes / 60);
+      const rem = minutes % 60;
+      return rem ? `${hours} 小时 ${rem} 分钟前到你这` : `${hours} 小时前到你这`;
+    }
+    return `${Math.floor(minutes / 1440)} 天前到你这`;
+  }
+
+  function fullTime(v) {
+    const ms = parseTimeMs(v);
+    return ms != null ? new Date(ms).toLocaleString('zh-CN') : '';
+  }
+
+  function rowKeyHandler(onActivate) {
+    return (e) => {
+      if (e.target !== e.currentTarget && e.target.closest('button, a, input, textarea, select')) return;
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      if (!e.repeat) onActivate(e);
+    };
+  }
+
+  function buildHead() {
+    fill(
+      $('ovActs'),
+      h('button', {
+        class: 'btn small',
+        type: 'button',
+        text: '刷新',
+        onclick: () => {
+          lastSig = '';
+          refresh();
+          load({ force: true });
+        },
+      }),
+    );
+  }
+
+  function collectModel(now) {
+    const waiting = (S.inbox || [])
+      .filter((it) => it && (!it.status || it.status === 'open'))
+      .map((it) => ({ it, ts: inboxTimeMs(it) }))
+      .sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
+
+    const ovTasks = st.data?.tasks || { blocked: [], doing: [], done: [] };
+    const taskMap = new Map();
+    for (const list of [ovTasks.blocked || [], ovTasks.doing || [], ovTasks.done || []]) {
+      for (const t of list) if (t?.project && t?.id) taskMap.set(`${t.project}\0${t.id}`, t);
+    }
+
+    const runningJobs = [];
+    const queuedJobs = [];
+    const activeTaskKeys = new Set();
+    for (const j of S.jobs || []) {
+      if (!j || (j.status !== 'running' && j.status !== 'queued')) continue;
+      if (j.project && j.taskId) activeTaskKeys.add(`${j.project}\0${j.taskId}`);
+      if (j.status === 'running') runningJobs.push(j);
+      else queuedJobs.push(j);
+    }
+    runningJobs.sort((a, b) => (parseTimeMs(b.started) ?? 0) - (parseTimeMs(a.started) ?? 0));
+    queuedJobs.sort((a, b) => (parseTimeMs(b.queuedAt || b.started) ?? 0) - (parseTimeMs(a.queuedAt || a.started) ?? 0));
+
+    const blockedTasks = [...(ovTasks.blocked || [])];
+    const doingTasks = (ovTasks.doing || []).filter(
+      (t) => !(t.project && t.id && activeTaskKeys.has(`${t.project}\0${t.id}`)),
+    );
+
+    const runningItems = [
+      ...runningJobs.map((j) => ({ kind: 'job-running', j, ts: parseTimeMs(j.started) ?? 0 })),
+      ...doingTasks.map((t) => ({ kind: 'task-doing', t, ts: parseTimeMs(t.statusSince || t.updated) ?? 0 })),
+    ].sort((a, b) => b.ts - a.ts);
+
+    const activeItems = [
+      ...blockedTasks.map((t) => ({ kind: 'task-blocked', t, ts: parseTimeMs(t.statusSince || t.updated) ?? 0 })),
+      ...runningItems,
+      ...queuedJobs.map((j) => ({ kind: 'job-queued', j, ts: parseTimeMs(j.queuedAt || j.started) ?? 0 })),
+    ];
+
+    const doneCutoff = now - DAY_MS;
+    const doneTaskKeys = new Set();
+    const doneItems = [];
+    for (const t of ovTasks.done || []) {
+      const ts = parseTimeMs(t.updated || t.statusSince);
+      if (ts == null || ts < doneCutoff) continue;
+      if (t.project && t.id) doneTaskKeys.add(`${t.project}\0${t.id}`);
+      doneItems.push({ kind: 'task-done', t, ts });
+    }
+
+    const adoptedJobs = (S.jobs || [])
+      .filter((j) => j && j.outcome === 'adopted')
+      .map((j) => ({ j, ts: parseTimeMs(j.ended || j.started) }))
+      .filter((x) => x.ts != null && x.ts >= doneCutoff)
+      .sort((a, b) => b.ts - a.ts);
+
+    const seenWorktrees = new Set();
+    for (const { j, ts } of adoptedJobs) {
+      if (j.worktree) {
+        if (seenWorktrees.has(j.worktree)) continue;
+        seenWorktrees.add(j.worktree);
+      }
+      if (j.project && j.taskId && doneTaskKeys.has(`${j.project}\0${j.taskId}`)) continue;
+      doneItems.push({ kind: 'job-adopted', j, ts });
+    }
+    doneItems.sort((a, b) => b.ts - a.ts);
+    const recentDone = doneItems.slice(0, 10);
+
+    return {
+      waiting,
+      activeItems,
+      recentDone,
+      taskMap,
+      counts: {
+        wait: waiting.length,
+        running: runningItems.length,
+        queued: queuedJobs.length,
+        blocked: blockedTasks.length,
+      },
+      projectCount: (S.projects || []).length,
+    };
+  }
+
+  function modelSignature(m, now) {
+    return JSON.stringify([
+      m.projectCount,
+      m.waiting.map(({ it, ts }) => [
+        it.id,
+        it.project,
+        it.title,
+        it.detail,
+        it.relayedAt,
+        ts != null ? waitTimeText(ts, now) : '',
+        (it.choices || []).map((c) => [c.label, c.action]),
+      ]),
+      m.activeItems.map((x) => {
+        if (x.kind === 'task-blocked' || x.kind === 'task-doing') {
+          const t = x.t;
+          return [x.kind, t.project, t.id, t.title, t.who, t.status, t.statusSince || t.updated, t.note];
+        }
+        const j = x.j;
+        const linked = j.project && j.taskId ? m.taskMap.get(`${j.project}\0${j.taskId}`)?.title : '';
+        return [
+          x.kind,
+          j.id,
+          j.project,
+          j.status,
+          j.queueReason,
+          j.statusNote,
+          j.kind,
+          j.coveringFor,
+          j.role?.id,
+          j.taskId,
+          linked,
+          j.title,
+          j.started,
+          j.queuedAt,
+        ];
+      }),
+      m.recentDone.map((x) => {
+        if (x.kind === 'task-done') {
+          const t = x.t;
+          return ['t', t.project, t.id, t.title, t.who, ago(t.updated || t.statusSince)];
+        }
+        const j = x.j;
+        return ['j', j.id, j.project, j.kind, j.coveringFor, j.role?.id, j.taskId, j.title, ago(j.ended || j.started)];
+      }),
+      (S.roles || []).map((r) => [r.id, r.name, r.faceUrl, r.crop?.face, r.color]),
+    ]);
+  }
+
+  function renderSummary(counts) {
+    const parts = [];
+    if (counts.wait) parts.push(`${counts.wait} 件事等你定`);
+    if (counts.running) parts.push(`${counts.running} 个在跑`);
+    if (counts.queued) parts.push(`${counts.queued} 个排队`);
+    if (counts.blocked) parts.push(`${counts.blocked} 个卡住`);
+
+    const allZero = parts.length === 0;
+    const tone = allZero ? 'ok' : counts.blocked ? 'blocked' : counts.wait ? 'wait' : 'running';
+    const text = allZero ? '一切正常，没有要你管的事' : parts.join(' · ');
+
+    return h(
+      'div',
+      { class: `ov-summary tone-${tone}`, role: 'status' },
+      h('span', { class: `ov-dot tone-${tone}`, 'aria-hidden': 'true' }),
+      h('span', { class: 'ov-summary-text', text }),
+    );
+  }
+
+  function renderWaitRow({ it, ts }, now) {
+    const waitTxt = ts != null ? waitTimeText(ts, now) : '';
+    const choices = it.choices?.length ? inboxChoiceButtons(it) : [];
+    const activate = (e) => {
+      e.stopPropagation();
+      goTo({ inbox: it.id, flash: true });
+    };
+    return h(
+      'li',
+      {
+        class: 'ov-row is-wait clickable',
+        'data-inbox-id': it.id,
+        tabindex: '0',
+        role: 'button',
+        title: '点击打开待处理查看详情',
+        onclick: activate,
+        onkeydown: rowKeyHandler(activate),
+      },
+      h(
+        'div',
+        { class: 'ov-main' },
+        h(
+          'div',
+          { class: 'ov-meta' },
+          h('span', { class: 'tag', text: it.project || '通用' }),
+          waitTxt ? h('span', { class: 'ov-time', text: waitTxt, title: fullTime(ts) }) : null,
+          it.relayedAt ? h('span', { class: 'ov-tag-muted', text: '总秘书已转告' }) : null,
+        ),
+        h('div', { class: 'ov-title', text: it.title || '待处理事项' }),
+        it.detail ? h('div', { class: 'ov-detail', text: firstLine(it.detail, 140) }) : null,
+        choices.length ? h('div', { class: 'ov-acts' }, ...choices) : null,
+      ),
+    );
+  }
+
+  function renderActiveRow(entry, taskMap) {
+    if (entry.kind === 'task-blocked' || entry.kind === 'task-doing') {
+      const t = entry.t;
+      const blocked = entry.kind === 'task-blocked';
+      const sinceIso = toIso(t.statusSince || t.updated);
+      const activate = () => goTo({ project: t.project, view: 'flow', task: t.id, flash: true });
+      return h(
+        'li',
+        {
+          class: `ov-row ${blocked ? 'is-blocked' : 'is-running'} clickable`,
+          tabindex: '0',
+          role: 'button',
+          title: `点击查看「${t.project}」的任务图`,
+          onclick: activate,
+          onkeydown: rowKeyHandler(activate),
+        },
+        whoAvatar(t.who, 'ov-av'),
+        h(
+          'div',
+          { class: 'ov-main' },
+          h(
+            'div',
+            { class: 'ov-meta' },
+            blocked
+              ? h('span', { class: 'ov-badge is-blocked', text: '已卡住' })
+              : h('span', { class: 'ov-badge is-running' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), '进行中'),
+            h('span', { class: 'tag', text: t.project }),
+            h('span', { class: 'ov-who', text: whoLabel(t.who) }),
+          ),
+          h('div', { class: 'ov-title' }, h('span', { class: 'ov-id', text: t.id }), t.title),
+          t.note ? h('div', { class: 'ov-detail', text: firstLine(t.note, 120) }) : null,
+        ),
+        sinceIso
+          ? h('span', {
+              class: `ov-dur ${blocked ? 'is-blocked' : 'is-live'}`,
+              'data-clock': sinceIso,
+              text: dur(sinceIso),
+              title: fullTime(sinceIso),
+            })
+          : null,
+      );
+    }
+
+    const j = entry.j;
+    const queued = entry.kind === 'job-queued';
+    const linked = j.project && j.taskId ? taskMap.get(`${j.project}\0${j.taskId}`) : null;
+    const titleText = linked?.title || firstLine(j.title || j.task, 90) || jobKindBase(j);
+    const sinceIso = toIso(queued ? j.queuedAt || j.started : j.started);
+    const activate = () => goTo({ job: j.id, flash: true });
+    return h(
+      'li',
+      {
+        class: `ov-row ${queued ? 'is-queued' : 'is-running'} clickable`,
+        tabindex: '0',
+        role: 'button',
+        title: '点击查看这项外派任务',
+        onclick: activate,
+        onkeydown: rowKeyHandler(activate),
+      },
+      avatar(jobWorker(j), 'ov-av'),
+      h(
+        'div',
+        { class: 'ov-main' },
+        h(
+          'div',
+          { class: 'ov-meta' },
+          queued
+            ? h('span', { class: 'ov-badge is-queued', text: queueText(j) })
+            : h('span', { class: 'ov-badge is-running' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), '进行中'),
+          h('span', { class: 'tag', text: j.project || '通用' }),
+          h('span', { class: 'ov-who', text: jobWorkerName(j) + coverSuffix(j) }),
+        ),
+        h('div', { class: 'ov-title' }, j.taskId ? h('span', { class: 'ov-id', text: j.taskId }) : null, titleText),
+      ),
+      sinceIso
+        ? h('span', {
+            class: `ov-dur ${queued ? 'is-queued' : 'is-live'}`,
+            'data-clock': sinceIso,
+            text: dur(sinceIso),
+            title: fullTime(sinceIso),
+          })
+        : null,
+    );
+  }
+
+  function renderDoneRow(entry) {
+    if (entry.kind === 'task-done') {
+      const t = entry.t;
+      const at = t.updated || t.statusSince;
+      const activate = () => goTo({ project: t.project, view: 'flow', task: t.id, flash: true });
+      return h(
+        'li',
+        {
+          class: 'ov-row is-done clickable',
+          tabindex: '0',
+          role: 'button',
+          title: `点击查看「${t.project}」的任务图`,
+          onclick: activate,
+          onkeydown: rowKeyHandler(activate),
+        },
+        whoAvatar(t.who, 'ov-av'),
+        h(
+          'div',
+          { class: 'ov-main' },
+          h(
+            'div',
+            { class: 'ov-meta' },
+            h('span', { class: 'ov-badge is-done', text: '已完成' }),
+            h('span', { class: 'tag', text: t.project }),
+            h('span', { class: 'ov-who', text: whoLabel(t.who) }),
+          ),
+          h('div', { class: 'ov-title' }, h('span', { class: 'ov-id', text: t.id }), t.title),
+        ),
+        h('span', { class: 'ov-time', text: ago(at), title: fullTime(at) }),
+      );
+    }
+
+    const j = entry.j;
+    const at = j.ended || j.started;
+    const titleText = firstLine(j.title || j.task, 90) || jobKindBase(j);
+    const activate = () => goTo({ job: j.id, flash: true });
+    return h(
+      'li',
+      {
+        class: 'ov-row is-done clickable',
+        tabindex: '0',
+        role: 'button',
+        title: '点击查看这项外派任务',
+        onclick: activate,
+        onkeydown: rowKeyHandler(activate),
+      },
+      avatar(jobWorker(j), 'ov-av'),
+      h(
+        'div',
+        { class: 'ov-main' },
+        h(
+          'div',
+          { class: 'ov-meta' },
+          h('span', { class: 'ov-badge is-done', text: '已采纳' }),
+          h('span', { class: 'tag', text: j.project || '通用' }),
+          h('span', { class: 'ov-who', text: jobWorkerName(j) + coverSuffix(j) }),
+        ),
+        h('div', { class: 'ov-title' }, j.taskId ? h('span', { class: 'ov-id', text: j.taskId }) : null, titleText),
+      ),
+      h('span', { class: 'ov-time', text: ago(at), title: fullTime(at) }),
+    );
+  }
+
+  function renderSection({ cls, title, hint, count, empty, items }) {
+    return h(
+      'section',
+      { class: `ov-sec ${cls || ''}` },
+      h(
+        'div',
+        { class: 'ov-sec-head' },
+        h('h2', { text: title }),
+        hint ? h('span', { class: 'ov-sec-hint', text: hint }) : null,
+        count > 0 ? h('span', { class: 'ov-sec-count', text: String(count) }) : null,
+      ),
+      items.length
+        ? h('ul', { class: 'ov-list' }, ...items)
+        : h('div', { class: 'ov-empty', text: empty }),
+    );
+  }
+
+  function render(force = false) {
+    if (page !== 'overview') return;
+    const body = $('ovBody');
+    const sub = $('ovSub');
+
+    if (st.offline && !st.data) {
+      lastSig = '';
+      if (sub) sub.textContent = '请重新打开中控，或稍后再试';
+      fill(
+        body,
+        h(
+          'div',
+          { class: 'ov-state' },
+          h('b', { text: '未连接到中控后台' }),
+          h('span', { text: '请重新打开中控，或稍后再试' }),
+          h('button', {
+            class: 'btn small',
+            type: 'button',
+            text: '重试',
+            onclick: async () => {
+              if (!(await refresh())) toast('仍未连接到中控后台，请重新打开中控，或稍后再试', true);
+              else load({ force: true });
+            },
+          }),
+        ),
+      );
+      return;
+    }
+
+    if (st.err && !st.data) {
+      lastSig = '';
+      if (sub) sub.textContent = '';
+      fill(
+        body,
+        h(
+          'div',
+          { class: 'ov-state' },
+          h('b', { text: '读取总览失败' }),
+          h('span', { text: st.err }),
+          h('button', { class: 'btn small', type: 'button', text: '重试', onclick: () => load({ force: true }) }),
+        ),
+      );
+      return;
+    }
+
+    if (!st.data || !st.seenState) {
+      if (sub) sub.textContent = '';
+      if (!body.childElementCount) fill(body, h('div', { class: 'ov-state', text: '读取中…' }));
+      return;
+    }
+
+    const now = Date.now();
+    const m = collectModel(now);
+    const sig = modelSignature(m, now);
+    if (!force && sig === lastSig) return;
+    lastSig = sig;
+
+    if (sub) sub.textContent = m.projectCount ? `共 ${m.projectCount} 个项目` : '还没有项目';
+
+    const prevScroll = body.scrollTop;
+    fill(
+      body,
+      renderSummary(m.counts),
+      renderSection({
+        cls: 'ov-sec-wait',
+        title: '等你定的',
+        count: m.waiting.length,
+        empty: '没有要你定的事',
+        items: m.waiting.map((w) => renderWaitRow(w, now)),
+      }),
+      renderSection({
+        cls: 'ov-sec-active',
+        title: '正在跑或卡住的',
+        count: m.activeItems.length,
+        empty: '当前没有进行中或已卡住的任务',
+        items: m.activeItems.map((x) => renderActiveRow(x, m.taskMap)),
+      }),
+      renderSection({
+        cls: 'ov-sec-done',
+        title: '刚做完的',
+        hint: '最近 24 小时',
+        count: m.recentDone.length,
+        empty: '最近 24 小时还没有刚做完的事',
+        items: m.recentDone.map(renderDoneRow),
+      }),
+    );
+    body.scrollTop = prevScroll;
+  }
+
+  async function load({ force = false } = {}) {
+    if (!force && st.fetching) return;
+    const seq = ++loadSeq;
+    st.fetching = true;
+    try {
+      const d = await api('/api/overview');
+      if (seq !== loadSeq) return;
+      st.data = d;
+      st.err = null;
+      st.offline = false;
+      st.fetchedAt = Date.now();
+      render();
+    } catch (e) {
+      if (seq !== loadSeq) return;
+      st.err = e.message;
+      if (st.data) st.fetchedAt = Date.now();
+      render();
+    } finally {
+      if (seq === loadSeq) st.fetching = false;
+    }
+  }
+
+  function enter() {
+    lastSig = '';
+    if (st.seenState) st.stateHint = taskHint();
+    if (st.data && st.seenState) render(true);
+    return load({ force: true });
+  }
+
+  function update() {
+    st.seenState = true;
+    st.offline = false;
+    if (page !== 'overview') return;
+    if (st.data) render();
+    const hint = taskHint();
+    const hintChanged = st.stateHint !== '' && hint !== st.stateHint;
+    st.stateHint = hint;
+    if (!st.data || hintChanged || Date.now() - st.fetchedAt >= OVERVIEW_POLL_MS) {
+      load();
+    }
+  }
+
+  function offline() {
+    st.offline = true;
+    if (page === 'overview' && !st.data) render(true);
+  }
+
+  $('overviewBtn').addEventListener('click', () => showPage('overview'));
+  buildHead();
+  views.overview = { enter, update, offline };
+})();

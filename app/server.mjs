@@ -165,6 +165,60 @@ function snapshotState() {
   };
 }
 
+const OVERVIEW_DONE_MS = 24 * 3600000;
+
+function parseTimeMs(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v) {
+    const ms = Date.parse(v);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+
+// 全局总览页数据：只汇总各项目任务图里 doing、blocked 和 24 小时内 done 的任务（项目阶段、外派任务和待处理均由 /api/state 提供）
+function snapshotOverview() {
+  const nowMs = Date.now();
+  const doneCutoff = nowMs - OVERVIEW_DONE_MS;
+  const blocked = [];
+  const doing = [];
+  const done = [];
+
+  for (const p of C.listProjects()) {
+    const list = C.loadTasks(p.name).tasks || [];
+    for (const t of list) {
+      if (!t || !Object.hasOwn(C.TASK_STATUS, t.status)) continue;
+      if (t.status !== 'doing' && t.status !== 'blocked' && t.status !== 'done') continue;
+      const updated = t.updated ?? t.statusSince ?? t.created ?? null;
+      const updatedMs = parseTimeMs(updated);
+      if (t.status === 'done' && (updatedMs == null || updatedMs < doneCutoff)) continue;
+      const item = {
+        project: p.name,
+        id: t.id,
+        title: t.title,
+        who: t.who,
+        status: t.status,
+        ...(updated != null ? { updated } : {}),
+        ...(t.statusSince ? { statusSince: t.statusSince } : {}),
+        ...(t.note ? { note: t.note } : {}),
+      };
+      if (t.status === 'blocked') blocked.push(item);
+      else if (t.status === 'doing') doing.push(item);
+      else done.push(item);
+    }
+  }
+
+  const byUpdatedDesc = (a, b) => (parseTimeMs(b.updated) ?? 0) - (parseTimeMs(a.updated) ?? 0);
+  blocked.sort(byUpdatedDesc);
+  doing.sort(byUpdatedDesc);
+  done.sort(byUpdatedDesc);
+
+  return {
+    now: nowMs,
+    tasks: { blocked, doing, done },
+  };
+}
+
 // 页面用的职位表：职位本身的字段加上页面显示用的（只读、工具名、干活方式名、头像）。
 // GET /api/state 和换人、停用、套用方案的接口返回同一个形状
 function pageRoles(roles, lib = avatarLibrary()) {
@@ -417,6 +471,10 @@ async function handleApi(req, res, url) {
 
   if (method === 'GET' && parts[1] === 'state') {
     return send(res, 200, snapshotState());
+  }
+
+  if (method === 'GET' && parts[1] === 'overview' && parts.length === 2) {
+    return send(res, 200, snapshotOverview());
   }
 
   if (method === 'GET' && parts[1] === 'sidebar' && parts.length === 2) {
