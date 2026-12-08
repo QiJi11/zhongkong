@@ -6,7 +6,7 @@ const TOKEN = document.querySelector('meta[name="zk-token"]').content;
 const $ = (id) => document.getElementById(id);
 if (/Electron/.test(navigator.userAgent)) document.documentElement.classList.add('is-app');
 
-let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {}, enginesOff: {}, teamPlans: [], pauses: {} };
+let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {}, enginesOff: {}, teamPlans: [], pauses: {}, health: [] };
 let T = { project: null, type: null, tasks: [] }; // 当前项目的任务图
 let current = localStorage.getItem('zk.project') || null;
 let page = 'project'; // project | roles | history | decisions | report | meeting
@@ -955,14 +955,15 @@ function renderEngines() {
   };
   // 一个窗口一行：「5 小时  47%  · 约 13:20 恢复」。窗口名和百分比不拆开，放不下时只在恢复时间前面换行
   // later：已过恢复时间的窗口什么时候会有新数（Gemini 是后台定时读的，别家要用一次）
-  const quotaLine = (w, label, later) => {
+  const quotaLine = (w, label, later, stale) => {
     if (w?.reset)
       return h('div', { class: 'eq', title: `${label}额度已过恢复时间，${later}` }, nowrap(h('span', { class: 'ew', text: label }), h('b', { text: '已恢复' })), h('span', { class: 'er', text: '· ' + later }));
     if (w?.used == null) return null;
     const pct = h('b', { text: Math.round(w.used) + '%' });
-    pct.style.color = quotaColor(w.used);
+    if (!stale) pct.style.color = quotaColor(w.used);
     return h('div', { class: 'eq' }, nowrap(h('span', { class: 'ew', text: label }), pct), w.resetsAt ? h('span', { class: 'er', text: '· ' + resetText(w.resetsAt) }) : null);
   };
+  const STALE_MS = 2 * 3600000;
   // how：数据怎么更新（悬停说明）；none：还没读到额度时写什么
   const tile = (engine, raw, busy, how, none) => {
     const off = S.pauses?.[engine]?.window === 'off' || !!S.enginesOff?.[engine];
@@ -979,25 +980,33 @@ function renderEngines() {
           'div',
           { class: 'eb' },
           h('div', { class: 'eh' }, h('span', { class: 'en', text: ENGINE_NAME[engine] })),
-          pauseEl || h('div', { class: 'epause epause-off', title: tip }, h('span', { class: 'epause-txt', text: '停用' })),
+          pauseEl || h('div', { class: 'epause epause-off', title: tip }, h('span', { class: 'epause-txt', text: '已停用' })),
         ),
       );
     }
     const usage = raw && { ...raw, short: fresh(raw.short), long: fresh(raw.long) };
+    const age = usage?.updated ? now - usage.updated : 0;
+    const stale = !!(usage?.updated && age > STALE_MS);
+    const staleHours = stale ? Math.max(2, Math.floor(age / 3600000)) : 0;
     const later = engine === 'gemini' ? '10 分钟内自动更新' : engine === 'claude' ? '5 分钟内自动更新' : '下次使用后更新';
-    const lines = [quotaLine(usage?.short, usage?.shortLabel || '5 小时', later), quotaLine(usage?.long, usage?.longLabel || '7 天', later)].filter(Boolean);
+    const lines = [quotaLine(usage?.short, usage?.shortLabel || '5 小时', later, stale), quotaLine(usage?.long, usage?.longLabel || '7 天', later, stale)].filter(Boolean);
+    const hasData = lines.length > 0;
     const head = [h('span', { class: 'en', text: ENGINE_NAME[engine] })];
-    if (!lines.length) lines.push(h('div', { class: 'eq none', text: raw?.error || none, title: raw?.error ? how : '' }));
-    else {
-      const old = usage.updated && now - usage.updated > 30 * 60000;
+    if (!hasData) lines.push(h('div', { class: 'eq none', text: raw?.error || none, title: raw?.error ? how : '' }));
+    if (hasData || stale) {
+      const old = usage?.updated && age > 30 * 60000;
       const time = [];
-      if (raw.error) time.push(h('span', { class: 'ewarn', text: '读取失败', title: raw.error }));
-      if (usage.updated) time.push(h('span', { class: 'et' + (old ? ' old' : ''), text: dataTime(usage.updated), title: how }));
+      if (hasData && raw?.error) time.push(h('span', { class: 'ewarn', text: '读取失败', title: raw.error }));
+      if (stale) {
+        time.push(h('span', { class: 'et stale', text: `数据已过期（${staleHours} 小时前）`, title: `${dataTime(usage.updated)}；${how}` }));
+      } else if (usage?.updated) {
+        time.push(h('span', { class: 'et' + (old ? ' old' : ''), text: dataTime(usage.updated), title: how }));
+      }
       if (time.length) head.push(h('span', { class: 'etime' }, ...time));
     }
     return h(
       'div',
-      { class: 'engine' + (busy ? ' busy' : '') + (pauseEl ? ' paused' : ''), title: busy ? '工作中' : '' },
+      { class: 'engine' + (busy ? ' busy' : '') + (pauseEl ? ' paused' : '') + (stale ? ' stale' : ''), title: stale ? `数据采集于 ${staleHours} 小时前，已过期` : busy ? '工作中' : '' },
       ring(usage, face(engine), busy, ENGINE_COLOR[engine]),
       h('div', { class: 'eb' }, h('div', { class: 'eh' }, ...head), ...lines, pauseEl),
     );

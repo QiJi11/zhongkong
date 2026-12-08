@@ -91,14 +91,19 @@
     );
   }
 
+  const roleHealth = (id) => (S.health || []).find((x) => x.id === 'model:' + id || (x.role === id && String(x.id || '').startsWith('model:'))) || null;
+
   function badge(r) {
     const fig = h('div', { class: 'fig' });
     setBg(fig, r.avatarUrl, r.crop?.card);
     const isOff = isEngineOff(r.engine);
+    const hp = roleHealth(r.id);
+    const healthTip = hp ? [hp.detail, hp.fix].filter(Boolean).join('\n') : '';
     const tags = [];
     if (r.main) tags.push(h('span', { class: 'tag main', text: '主控' }));
     if (r.readOnly) tags.push(h('span', { class: 'tag', text: '只读' }));
     if (isOff && !r.main) tags.push(h('span', { class: 'tag off', text: '停用', title: `${ENGINE_NAME[r.engine]} 停用中，派给它的活会换别家做` }));
+    if (hp) tags.push(h('span', { class: 'tag bad', text: '模型异常', title: healthTip }));
     const cov = S.covers?.[r.id];
     if (cov) {
       const tip = cov.until ? `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` : `现在由${standIn(cov.engine)}顶班`;
@@ -109,7 +114,7 @@
     const offTip = isOff ? `${ENGINE_NAME[r.engine]} 停用中，派给它的活会换别家做` : '';
     const footTip = r.main
       ? `${r.name}是主控对话本身，只能用 Claude`
-      : [baseTip, offTip].filter(Boolean).join(' · ');
+      : [baseTip, offTip, healthTip].filter(Boolean).join('\n');
     const footAttrs = r.main
       ? {
           class: 'badge-foot locked',
@@ -137,11 +142,11 @@
         };
     const el = h(
       'div',
-      { class: 'badge' },
+      { class: 'badge' + (hp ? ' health-bad' : '') },
       lanyard(r.color),
       h(
         'div',
-        { class: 'badge-card', tabindex: '0', role: 'button', 'aria-label': `编辑职位：${r.name}`, onclick: () => edit(r), onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), edit(r)) },
+        { class: 'badge-card', tabindex: '0', role: 'button', title: healthTip || null, 'aria-label': `编辑职位：${r.name}`, onclick: () => edit(r), onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), edit(r)) },
         h('div', { class: 'slot' }),
         h('div', { class: 'portrait' }, fig, h('span', { class: 'engine-tag', text: r.engineLabel })),
         h('div', { class: 'badge-body' }, h('div', { class: 'bn' }, h('h3', { text: r.name, title: r.name }), ...tags), h('p', { text: r.desc || '未填写职责' })),
@@ -153,6 +158,14 @@
           h('b', { text: model }),
           r.modeLabel ? h('span', { class: 'mode', text: `· ${r.modeLabel}` }) : null,
         ),
+        hp
+          ? h(
+              'div',
+              { class: 'badge-health', title: healthTip },
+              h('span', { class: 'bh-why', text: hp.detail }),
+              hp.fix ? h('span', { class: 'bh-fix', text: hp.fix }) : null,
+            )
+          : null,
       ),
     );
     el.style.setProperty('--tint', r.color);
@@ -164,7 +177,7 @@
     if (tab === 'skills' && pending) return;
     const box = tab === 'roles' ? $('badgeGrid') : $('skillLib');
     const bar = $('teamSwitchBar');
-    const s = JSON.stringify([tab, S.roles, S.skills, S.skillsMissing, S.covers, S.enginesOff || {}, S.teamPlans || [], S.pauses || {}]);
+    const s = JSON.stringify([tab, S.roles, S.skills, S.skillsMissing, S.covers, S.enginesOff || {}, S.teamPlans || [], S.pauses || {}, S.health || []]);
     if (s === sig && box.childElementCount && (tab !== 'roles' || !bar || bar.childElementCount)) return;
     sig = s;
     if (tab === 'roles') loadCatalog(); // 先在后台把模型列表拿好，点开职位时就不用等
