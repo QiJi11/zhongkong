@@ -163,7 +163,17 @@
 
 ## 改模型和设置
 
-每个职位的模型在「职位」页点开职位从下拉框里选（见上面）。没在职位上指定时用的默认模型，编辑 `_zhongkong/config.json`：
+常用设置可以直接在中控左下角「设置」里改（开关、滑块、时间、上下排序、选文件夹），保存后立即生效，不用手动改文件；也可以点「恢复默认」还原：
+- **通知**：Mac 通知总开关（`notify.mac`）、外派任务做完通知（`notify.jobs`）、主控每轮说完通知（`notify.claudeDone`，默认关）、屏幕边缘侧边栏开关（`sidebar.enabled`，改动后需重开 Mac 软件）。
+- **免打扰时段**（`notify.quiet`：默认关，`from` `"22:00"` 到 `to` `"08:00"`，支持跨午夜）：开启后，时段内不弹 Mac 通知，待处理照常记录、页面照常显示；时段结束后如果期间有被压下的通知，会补发一条汇总提醒（点开进总览）。
+- **额度**：快用完预警线（`failover.warnAt`，默认 85%，0 是关）、暂停派活线（`pause.threshold`，默认 90%，0 是关）、额度用完自动换人开关（`failover.enabled`，默认开）、默认冷却分钟数（`failover.cooldownMin`，默认 60 分钟）。
+- **换人顺序**：只读任务的接力顺序（`failover.order`，默认 Claude → Codex → Gemini）和写代码任务的接力顺序（`failover.writeOrder`，默认 Gemini → Codex → Claude），用上下移动排顺序；已停用的工具会标出来，仍可提前排好。
+- **忽略的项目文件夹**（`projects.ignore`，默认 `[]`）：不自动接入中控的文件夹名单，支持直接填文件夹名或点「选择文件夹…」添加和移除。
+- **提醒间隔**（`watchdog`）：主控无动静提醒（`mainSilentMin`，默认 30 分钟）、外派任务无动静提醒（`jobSilentMin`，默认 30 分钟）、等待批准再提醒（`permissionRemindMin`，默认 10 分钟）。
+
+页面上改过的设置存在中控自己的记录里（`_zhongkong/state/settings.json`），不会改动 `config.json`，优先级高于 `config.json`。如果你之前在页面上改过某一项，之后手改 `config.json` 里的同一项会被页面上改过的值盖住；想让手改的生效，在页面上把那一项改回去（改成和 `config.json` 一样的值会自动清掉这条覆盖记录），或者点「恢复默认」还原后再按需要调整。
+
+每个职位的模型在「职位」页点开职位从下拉框里选（见上面）。下面这些高级项或默认模型需要时可编辑 `_zhongkong/config.json`：
 - 主控的模型在 Claude 桌面软件里选。
 - Claude 后台顾问用职位上填的模型，留空时用 `claude.model`。
 - `codex.write`：写代码的模型和思考档位（默认 `gpt-6.2-astra`，档位 `xhigh`）
@@ -173,16 +183,12 @@
   可用的名字在终端运行 `agy models` 查看，名字后缀就是思考档位（low / medium / high / xhigh）。
 - `gemini.writeSettings`：Gemini 写代码时的权限（默认能读副本以外的文件、命令一律拒绝）。不要放开命令：放开后它跑的命令能写到副本以外。
 - `gemini.readSettings`：Gemini 做只读的活（审查、调研、方案、开会发言……）时的权限，默认和上面一样。不要删掉「命令一律拒绝」：不带的话它想跑一次命令（比如看 git diff），这一单就整个停掉。
-- `notify.claudeDone`：Claude 每做完一轮都弹通知（默认关）
 - 任务冻结提醒在 `watchdog` 里设置。手头的活做完后等 `freezeIdleMin` 分钟提醒（默认 10），冻结后连续 `freezeQuietMin` 分钟没改任务图也提醒（默认 30）。之后还冻着，每 `freezeRepeatMin` 分钟再提醒（默认 120）。
 - `port`：网页端口（默认 7788）
 - `netRetry` 的 `max` 设置网络重试次数（默认 3），`delaysMin` 依次设置每次等待的分钟数（默认 `[1, 3, 10]`）。
-- `failover`：有人额度用完时换人接着做（见上面「有人倒下了」）。`enabled` 开关（默认开）；`order` 只读的位子按这个顺序找人接（默认 `["claude", "codex", "gemini"]`）；`writeOrder` 写代码的位子按这个顺序找人接（默认 `["gemini", "codex", "claude"]`）；`cooldownMin` 报错里没写多久恢复时冷却几分钟（默认 60）；`warnAt` 5 小时额度用到百分之几算快用完，开始留交接、换人顶班（默认 85，设成 0 关掉）。
-- `pause.threshold`：任何一家 5 小时或 7 天额度用到百分之几自动暂停派新活（默认 90，设成 0 关掉）。
-- `sidebar.enabled`：是否显示 Mac 软件右侧屏幕边缘的悬浮侧边栏（默认 `true`，设成 `false` 并重开 Mac 软件即可关掉）。
-- `projects`：自动接上新文件夹的范围和排除名单。`roots` 是要扫描的项目根目录数组（默认 `[General]`；根下有 `项目/` 子目录时它下面的一层也会自动算进去）；`ignore` 是不想自动接上的文件夹名单（可写文件夹名、相对根目录的路径或绝对路径，默认 `[]`）。
+- `projects.roots`：自动接上新文件夹时要扫描的项目根目录数组（默认 `[General]`；根下有 `项目/` 子目录时它下面的一层也会自动算进去）。
 
-改完派新的活就生效，不用重启中控（端口除外；改 `sidebar.enabled` 需重开 Mac 软件）。
+改完保存立即生效，不用重启中控（端口除外；改 `sidebar.enabled` 需重开 Mac 软件）。正在跑的外派任务按开跑时的设置算，下一单起用新值。
 
 ## 头像
 
@@ -251,6 +257,8 @@
 - `_zhongkong/state/engines-off.json`：你停用了哪家工具、几号起、停用时哪些职位换成了谁（启用时照它换回来）。
 - `_zhongkong/state/team-plans.json`：团队方案（手存的和停用、套用前自动存的）。
 - `_zhongkong/state/health.json`：中控自查首次启用的时间（避免上线把之前的历史失败单灌进待处理）。
+- `_zhongkong/state/settings.json`：你在页面「设置」里改过的项（不改写 `config.json`，优先级高于 `config.json`）。
+- `_zhongkong/state/quiet.json`：免打扰时段内被压下的 Mac 通知计数（时段结束后补发一条汇总并清零）。
 - `_zhongkong/state/decisions.jsonl`：所有项目的小决定、大决定和合并记录。
 - `_zhongkong/state/projects.json`：自动接上的新项目注册表（不搬动原文件夹）。
 - `_zhongkong/state/sidebar-quota.jsonl`：侧边栏计算最近 1 小时额度消耗速度用的轻量快照。

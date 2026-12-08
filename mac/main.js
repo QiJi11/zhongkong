@@ -18,23 +18,41 @@ function zkHome() {
 }
 const ZK = zkHome();
 
-function port() {
+function readJSON(file) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(ZK, 'config.json'), 'utf8')).port || 7788;
+    const v = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
   } catch {
-    return 7788;
+    return {};
   }
+}
+
+// 按与 lib/core.mjs loadConfig 相同的顺序叠加：state/detected.json ← config.json ← state/settings.json
+function configLayers() {
+  return [
+    readJSON(path.join(ZK, 'state', 'detected.json')),
+    readJSON(path.join(ZK, 'config.json')),
+    readJSON(path.join(ZK, 'state', 'settings.json')),
+  ];
+}
+
+function port() {
+  let p = 7788;
+  for (const layer of configLayers()) {
+    if (layer.port) p = layer.port;
+  }
+  return p;
 }
 const PORT = port();
 const APP_URL = `http://127.0.0.1:${PORT}/`;
 
-// 侧边栏设置：默认开启（在 config.json 里把 sidebar.enabled 设成 false 可关掉）
+// 侧边栏设置：默认开启（页面设置写入 state/settings.json，优先于 config.json；改完需重开 Mac 软件）
 function sidebarEnabled() {
-  try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(ZK, 'config.json'), 'utf8'));
-    if (cfg?.sidebar?.enabled === false) return false;
-  } catch {}
-  return true;
+  let enabled = true;
+  for (const layer of configLayers()) {
+    if (typeof layer?.sidebar?.enabled === 'boolean') enabled = layer.sidebar.enabled;
+  }
+  return enabled;
 }
 
 const SIDEBAR_COLLAPSED_W = 18;

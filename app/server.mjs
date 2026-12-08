@@ -387,9 +387,10 @@ function serveFile(res, file, type) {
 }
 
 // 系统的「选择文件夹」窗口（只在 Mac 上）。先 activate，窗口才会出现在最前面；点取消返回 cancelled
-function pickFolder() {
-  if (process.platform !== 'darwin') return Promise.resolve({ error: '只有 Mac 上能弹出选择窗口，请直接粘贴文件夹路径' });
-  const script = ['activate', 'POSIX path of (choose folder with prompt "选一个已有的项目文件夹")'];
+function pickFolder(promptText = '选一个已有的项目文件夹') {
+  if (process.platform !== 'darwin') return Promise.resolve({ error: '只有 Mac 上能弹出选择窗口，请直接填写文件夹名或路径' });
+  const safe = String(promptText || '选一个已有的项目文件夹').replace(/["\\]/g, '');
+  const script = ['activate', `POSIX path of (choose folder with prompt "${safe}")`];
   return new Promise((resolve) => {
     execFile('osascript', script.flatMap((l) => ['-e', l]), { timeout: 10 * 60000, encoding: 'utf8' }, (err, out, errOut) => {
       if (!err) return resolve({ path: out.trim().replace(/(.)\/$/, '$1') });
@@ -408,11 +409,29 @@ async function handleApi(req, res, url) {
   if (method === 'GET' && parts[1] === 'models' && parts.length === 2) {
     return send(res, 200, await modelCatalog({ refresh: url.searchParams.get('refresh') === '1' }));
   }
-  // 新建项目时选已有的文件夹：弹出系统的选择窗口，返回选中的路径、默认的项目名和能不能用
+  // 新建项目或设置忽略文件夹时选文件夹：弹出系统的选择窗口，返回选中的路径、默认的项目名和能不能用
   if (method === 'POST' && parts[1] === 'pick-folder' && parts.length === 2) {
-    const r = await pickFolder();
+    const promptText = body?.purpose === 'ignore' ? '选一个要忽略的文件夹' : '选一个已有的项目文件夹';
+    const r = await pickFolder(promptText);
     if (r.path) Object.assign(r, { name: C.defaultProjectName(r.path), problem: C.linkProblem(r.path) });
     return send(res, 200, r);
+  }
+  // 页面设置：读取当前生效值与默认值；提交改动过的项，校验后原子写入 state/settings.json（不动 config.json）并立即生效
+  if (parts[1] === 'config' && parts.length === 2) {
+    if (method === 'GET') return send(res, 200, C.editableConfig());
+    if (method === 'POST') {
+      try {
+        const saved = C.updateConfig(body);
+        cfg = C.loadConfig();
+        return send(res, 200, saved);
+      } catch (e) {
+        return send(res, e.status || (e.code ? 500 : 400), {
+          error: e.message,
+          ...(e.field ? { field: e.field } : {}),
+          ...(e.errors ? { errors: e.errors } : {}),
+        });
+      }
+    }
   }
 
   if (method === 'GET' && parts[1] === 'reports') {
@@ -919,6 +938,12 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   function autoConfirmTick() {
     checkAutoConfirm({ port: PORT }).catch((e) => console.error('自动确认检查失败', e.message));
   }
+  // 免打扰时段结束后补发汇总通知（期间有被压下的通知才发一条，点开进总览）
+  function quietTick() {
+    try {
+      C.flushQuietSummary();
+    } catch (e) { console.error('免打扰汇总通知失败', e.message); }
+  }
   // Claude 额度：活跃或暂停期间在后台读，refreshClaudeUsage 自己管 5 分钟缓存（5 分钟内直接返回缓存，过期再读）
   function claudeTick(startup = false) {
     try {
@@ -987,6 +1012,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
     claudeTick();
     geminiTick();
     healthTick();
+    quietTick();
     try {
       history.runMainWatchdog();
       runFreezeReminders();
@@ -1011,6 +1037,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       geminiTick(true);
       pauseTick();
       autoConfirmTick();
+      quietTick();
       scheduleHealthLater();
       try { ensureHealthSince(healthTickWall); } catch {}
     } else console.log('这是测试用的后台：不跑出报表、读额度、各种提醒这些定时的活。');
