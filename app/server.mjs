@@ -22,7 +22,7 @@ import { projectStage } from '../lib/project-stage.mjs';
 import { avatarEntryMeta } from '../lib/avatar-meta.mjs';
 import { buildSidebar } from '../lib/sidebar.mjs';
 import { listDecisions, revertDecision } from '../lib/decisions.mjs';
-import { checkAutoConfirm, chooseInbox } from '../lib/secretary.mjs';
+import { answerInbox, checkAutoConfirm, chooseInbox } from '../lib/secretary.mjs';
 import { applyPlan, assignRole, deletePlan, engineOff, engineOn, enginesOff, listPlans, savePlan } from '../lib/team-switch.mjs';
 import { ensureHealthSince, resolveFixedHealthInbox, runHealthCheck, syncHealthInbox } from '../lib/health.mjs';
 
@@ -163,7 +163,8 @@ function snapshotState() {
     // 技能证据和调用统计只在历史接口取，避免随状态轮询重复传输。
     jobs: jobs.map(({ assignedSkills, actualModel, usage, toolCount, errorCount, firstError, skills, context, ...j }) =>
       ({ ...j, title: jobTitle(j.task), task: j.task?.length > 4000 ? j.task.slice(0, 4000) + '…' : j.task })),
-    inbox,
+    // canReply：主控问的、没有按钮的，页面上画回复框（等批准、上下文快满、自查这些提醒不画）
+    inbox: inbox.map((i) => ({ ...i, canReply: C.canReplyInbox(i) })),
     archived: C.listArchived(),
     rolesVersion: rolesSnap.version,
     roles: pageRoles(rolesSnap.roles, lib),
@@ -815,6 +816,16 @@ async function handleApi(req, res, url) {
   if (parts[1] === 'inbox' && parts[2] && parts[3] === 'resolve' && method === 'POST') {
     C.resolveInbox(parts[2]);
     return send(res, 200, { ok: true });
+  }
+  // 不带动作按钮的待处理在页面上直接回复（点快捷回复也走这里）：记下回复、关掉，递给发问的主控对话。
+  // deliveryText 按那个对话现在的状态写清什么时候能收到；带动作按钮的回 400，要点按钮
+  if (parts[1] === 'inbox' && parts[2] && parts[3] === 'answer' && method === 'POST') {
+    try {
+      const r = answerInbox(parts[2], typeof body?.answer === 'string' ? body.answer : '', { by: 'user' });
+      return send(res, 200, { ok: true, delivered: r.delivered, delivery: r.delivery, deliveryText: r.deliveryText });
+    } catch (e) {
+      return send(res, e.status || 400, { error: e.message });
+    }
   }
 
   return send(res, 404, { error: '没有这个接口' });

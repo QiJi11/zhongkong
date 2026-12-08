@@ -180,6 +180,8 @@
         it.relayedAt,
         ts != null ? waitTimeText(ts, now) : '',
         (it.choices || []).map((c) => [c.label, c.action]),
+        !!it.canReply,
+        it.options || [],
       ]),
       m.activeItems.map((x) => {
         if (x.kind === 'task-blocked' || x.kind === 'task-doing') {
@@ -239,6 +241,8 @@
   function renderWaitRow({ it, ts }, now) {
     const waitTxt = ts != null ? waitTimeText(ts, now) : '';
     const choices = it.choices?.length ? inboxChoiceButtons(it) : [];
+    // 主控问的、不带按钮的（后台给的 canReply）：快捷回复和输入框，在这里直接回（app.js 的 inboxReplyBox，和待处理面板同一套）
+    const reply = it.canReply ? inboxReplyBox(it, 'ov') : null;
     const activate = (e) => {
       e.stopPropagation();
       goTo({ inbox: it.id, flash: true });
@@ -267,6 +271,7 @@
         h('div', { class: 'ov-title', text: it.title || '待处理事项' }),
         it.detail ? h('div', { class: 'ov-detail', text: firstLine(it.detail, 140) }) : null,
         choices.length ? h('div', { class: 'ov-acts' }, ...choices) : null,
+        reply,
       ),
     );
   }
@@ -487,6 +492,8 @@
       return;
     }
 
+    // 正在回复框里用输入法选字：先不重画（下一次刷新再画），不然候选字会被打断
+    if (replyComposing(body)) return;
     const now = Date.now();
     const m = collectModel(now);
     const sig = modelSignature(m, now);
@@ -496,7 +503,8 @@
     if (sub) sub.textContent = m.projectCount ? `共 ${m.projectCount} 个项目` : '还没有项目';
 
     const prevScroll = body.scrollTop;
-    fill(
+    // 重画后光标放回原来那个回复框（打了一半的字在 inboxDrafts 里）
+    keepReplyFocus(() => fill(
       body,
       renderSummary(m.counts),
       renderSection({
@@ -521,7 +529,7 @@
         empty: '最近 24 小时还没有刚做完的事',
         items: m.recentDone.map(renderDoneRow),
       }),
-    );
+    ));
     body.scrollTop = prevScroll;
   }
 

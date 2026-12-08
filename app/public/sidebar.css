@@ -365,6 +365,113 @@ button { font: inherit; color: inherit; cursor: pointer; }
   white-space: nowrap;
 }
 
+/* 能直接回复的待处理：上面点开主窗口，下面是快捷回复和「回复…」 */
+.sb-wait-open {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.sb-reply {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.sb-chip {
+  max-width: 100%;
+  padding: 2px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sb-item-bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sb-orange) 45%, transparent);
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--sb-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-chip:hover {
+  background: var(--sb-item-hover);
+}
+
+.sb-chip.ghost {
+  box-shadow: inset 0 0 0 1px var(--sb-line);
+  color: var(--sb-ink2);
+}
+
+.sb-chip:disabled,
+.sb-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sb-reply-row {
+  display: flex;
+  gap: 5px;
+  width: 100%;
+}
+
+.sb-reply-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--sb-item-bg);
+  box-shadow: inset 0 0 0 1px var(--sb-line);
+  font: inherit;
+  font-size: 12px;
+  color: var(--sb-ink);
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sb-reply-row input:focus {
+  box-shadow: inset 0 0 0 1.5px var(--sb-accent);
+}
+
+.sb-send {
+  flex: none;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--sb-accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* 回复发出去以后：写清送到没有 */
+.sb-toast {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(28, 29, 35, 0.92);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 8px 22px var(--sb-shade);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sb-toast.err {
+  background: var(--sb-red);
+}
+
 /* ---------- 三家额度 ---------- */
 .sb-quotas {
   display: flex;
