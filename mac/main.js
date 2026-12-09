@@ -55,9 +55,8 @@ function sidebarEnabled() {
   return enabled;
 }
 
-const SIDEBAR_COLLAPSED_W = 18;
-const SIDEBAR_COLLAPSED_H = 120;
-const SIDEBAR_EXPANDED_W = 340;
+const { DEFAULT_COLLAPSED_SIZE, collapsedSize } = require('./sidebar-size.js');
+const SIDEBAR_EXPANDED_W = 324;
 const SIDEBAR_EXPANDED_H = 520;
 
 // 后台的版本号，和 server.mjs 里的 ZK_VERSION 对上才算是新版
@@ -179,19 +178,30 @@ function createWindow() {
 }
 
 // ---------- 右侧屏幕边缘侧边栏 ----------
-// 无边框、透明、置顶、不进任务切换，贴屏幕右边缘竖直居中；收起约 18px，鼠标碰到扩到 340px，离开收回
+// 无边框、透明、置顶、不进任务切换，贴屏幕右边缘竖直居中；收起按胶囊大小自动调整（默认 44×96），鼠标碰到扩到 324px，离开收回
 let sidebarWin = null;
 let sidebarExpanded = false;
+let sidebarCollapsed = { ...DEFAULT_COLLAPSED_SIZE };
 let sidebarWatch = null;
 let serverReady = false;
 
 function sidebarBounds(expanded) {
   const wa = screen.getPrimaryDisplay().workArea;
-  const width = expanded ? SIDEBAR_EXPANDED_W : SIDEBAR_COLLAPSED_W;
-  const height = expanded ? Math.min(SIDEBAR_EXPANDED_H, Math.max(320, wa.height - 80)) : SIDEBAR_COLLAPSED_H;
+  const width = expanded ? SIDEBAR_EXPANDED_W : sidebarCollapsed.width;
+  const height = expanded ? Math.min(SIDEBAR_EXPANDED_H, Math.max(320, wa.height - 80)) : sidebarCollapsed.height;
   const x = wa.x + wa.width - width;
   const y = Math.round(wa.y + (wa.height - height) / 2);
   return { x, y, width, height };
+}
+
+function setSidebarCollapsedSize(raw) {
+  const next = collapsedSize(raw);
+  if (!next) return;
+  if (next.width === sidebarCollapsed.width && next.height === sidebarCollapsed.height) return;
+  sidebarCollapsed = next;
+  if (!sidebarExpanded && sidebarWin && !sidebarWin.isDestroyed()) {
+    sidebarWin.setBounds(sidebarBounds(false), false);
+  }
 }
 
 function setSidebarExpanded(expanded) {
@@ -383,6 +393,7 @@ else {
     serverReady = true;
     ipcMain.on('sidebar:expand', () => setSidebarExpanded(true));
     ipcMain.on('sidebar:collapse', () => setSidebarExpanded(false));
+    ipcMain.on('sidebar:size', (_, size) => setSidebarCollapsedSize(size));
     ipcMain.on('sidebar:open', (_, link) => openInMain(link));
     const alignSidebar = () => {
       if (sidebarWin && !sidebarWin.isDestroyed()) sidebarWin.setBounds(sidebarBounds(sidebarExpanded), false);

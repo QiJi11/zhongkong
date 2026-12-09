@@ -69,7 +69,7 @@ function roleAvatar(r, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '47';
+export const ZK_VERSION = '48';
 export const STARTED_AT = Date.now();
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
@@ -524,7 +524,30 @@ async function handleApi(req, res, url) {
   }
 
   if (method === 'GET' && parts[1] === 'sidebar' && parts.length === 2) {
-    return send(res, 200, buildSidebar({ record: true }));
+    const data = buildSidebar({ record: true });
+    const roles = C.loadRoles();
+    const roleById = new Map(roles.map((r) => [r.id, r]));
+    const lib = avatarLibrary();
+    const faceOf = (role) => {
+      if (!role) return null;
+      const av = roleAvatar(role, lib);
+      return av.faceUrl ? { url: av.faceUrl, crop: av.crop?.face || ['cover', 50, 20] } : null;
+    };
+    const working = (data.working || []).map((w) => ({
+      ...w,
+      face: faceOf(roleById.get(w.roleId)),
+    }));
+    const main = roles.find((r) => r.main) || roles[0] || null;
+    const mainAv = main ? roleAvatar(main, lib) : null;
+    const mainFace = main
+      ? {
+          url: mainAv?.faceUrl || null,
+          crop: mainAv?.faceUrl ? mainAv.crop?.face || ['cover', 50, 20] : null,
+          name: main.name || '项目经理',
+          color: main.color || '#7b8494',
+        }
+      : null;
+    return send(res, 200, { ...data, working, mainFace });
   }
 
   if (parts[1] === 'decisions') {

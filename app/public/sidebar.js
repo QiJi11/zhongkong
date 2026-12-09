@@ -1,24 +1,39 @@
 'use strict';
-// 侧边栏前端：收起时显示三家额度小圆点和橙色待处理数；鼠标碰到滑出展开，显示在干活的职位、三家额度和消耗速度、等你处理的事。
-// 每 15 秒刷新一次；所有文字使用 textContent，不拼 innerHTML。
+// 侧边栏前端（B 胶囊）：收起时为贴右边缘的深色小胶囊（有人干活时叠放头像并绕转亮弧、没人干活时淡色呼吸主控头像、底部三家额度小点、左上角橙色待处理数），
+// 并按胶囊实际尺寸通知主进程调整收起窗口（旧版未重新打包的 Mac 软件无 zkSidebar.size 时自动退回 18×120 兼容样式）；
+// 悬停先探出、120ms 后展开成浮起卡片（正在干活含转动光环与计时、等你处理可直接回复、额度细条与消耗速度）。
+// 每 15 秒刷新一次（胶囊头像与正在干活行按差异局部更新，避免重播动效）；所有文字使用 textContent，不拼 innerHTML。
 (() => {
   const TOKEN = document.querySelector('meta[name="zk-token"]')?.content || '';
   const $ = (id) => document.getElementById(id);
   const REFRESH_MS = 15000;
+  const PEEK_DELAY_MS = 120;
   const LEAVE_DELAY_MS = 180;
-  const COLLAPSE_ANIM_MS = 200;
+  const COLLAPSE_ANIM_MS = 260;
 
   const root = $('sbRoot');
   const pill = $('sbPill');
   const badge = $('sbBadge');
+  const capFaces = $('sbCapFaces');
   const dots = $('sbDots');
   const drawer = $('sbDrawer');
+  const card = $('sbCard');
   const summary = $('sbSummary');
+  const headFaces = $('sbHeadFaces');
+  const workHead = $('sbWorkHead');
   const workCount = $('sbWorkCount');
   const workList = $('sbWorking');
-  const quotaList = $('sbQuotas');
+  const waitSec = $('sbWaitSec');
+  const waitHead = $('sbWaitHead');
   const waitCount = $('sbWaitCount');
   const waitList = $('sbWaiting');
+  const quotaHead = $('sbQuotaHead');
+  const quotaList = $('sbQuotas');
+
+  const inApp = !!window.zkSidebar;
+  const isLegacy = inApp && typeof window.zkSidebar.size !== 'function';
+  if (inApp) root.classList.add('in-app');
+  if (isLegacy) root.classList.add('legacy');
 
   const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -48,15 +63,110 @@
     if (rate == null || !Number.isFinite(Number(rate))) return '';
     const n = Number(rate);
     const num = Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
-    return `${num}%/小时`;
+    return `每小时约 ${num}%`;
   }
 
   function levelLabel(level) {
     return { green: '充足', yellow: '偏高', red: '紧张', gray: '暂无数据' }[level] || '暂无数据';
   }
 
+  function formatElapsed(sinceMs, nowMs = Date.now()) {
+    const ms = Number(sinceMs);
+    if (!Number.isFinite(ms) || ms <= 0) return '';
+    const sec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+    const hr = Math.floor(sec / 3600);
+    const min = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return hr > 0 ? `${hr}:${pad(min)}:${pad(s)}` : `${pad(min)}:${pad(s)}`;
+  }
+
+  function firstChar(name) {
+    return Array.from(String(name || '').trim())[0] || '·';
+  }
+
+  // ---------- 头像地址校验与裁切（非法地址或加载失败退回职位色首字圆） ----------
+  const imgStatus = new Map(); // url → 'loading' | 'ok' | 'err'
+
+  function safeFaceUrl(url) {
+    if (typeof url !== 'string') return null;
+    if (!url.startsWith('/avatars/')) return null;
+    if (/[\\'"\r\n]/.test(url)) return null;
+    return url;
+  }
+
+  function probeImage(url) {
+    if (!url || imgStatus.has(url)) return;
+    imgStatus.set(url, 'loading');
+    const img = new Image();
+    img.onload = () => imgStatus.set(url, 'ok');
+    img.onerror = () => {
+      imgStatus.set(url, 'err');
+      if (data) render(data);
+    };
+    img.src = url;
+  }
+
+  function applyFaceBg(style, face) {
+    const url = safeFaceUrl(face?.url);
+    if (!url) return false;
+    const [size, x = 50, y = 20] = Array.isArray(face.crop) ? face.crop : ['cover', 50, 20];
+    style.backgroundImage = `url("${url}")`;
+    style.backgroundPosition = `${x}% ${y}%`;
+    style.backgroundSize = size === 'cover' ? 'cover' : `${size}% auto`;
+    return true;
+  }
+
+  function avatarKey(face, name, color) {
+    const url = safeFaceUrl(face?.url);
+    if (url && imgStatus.get(url) !== 'err') {
+      const crop = Array.isArray(face.crop) ? face.crop.join(',') : '';
+      return `img:${url}|${crop}`;
+    }
+    return `fb:${color || '#7b8494'}|${firstChar(name)}`;
+  }
+
+  function makeAvatar({ face, name, color, cls = '', title, style = {} }) {
+    const url = safeFaceUrl(face?.url);
+    if (url && imgStatus.get(url) !== 'err') {
+      probeImage(url);
+      const st = { ...style };
+      if (applyFaceBg(st, face)) {
+        return h('span', { class: cls ? `sb-av ${cls}` : 'sb-av', title: title ?? name ?? '', style: st });
+      }
+    }
+    return h('span', {
+      class: cls ? `sb-av fallback ${cls}` : 'sb-av fallback',
+      title: title ?? name ?? '',
+      style: { ...style, '--c': color || '#7b8494' },
+      text: firstChar(name),
+    });
+  }
+
+  function makeWorkAvatar(it) {
+    return h(
+      'span',
+      { class: 'sb-av-work', style: { '--c': it.color || 'var(--sb-accent)' } },
+      h('span', { class: 'sb-av-ring', 'aria-hidden': 'true' }, h('i')),
+      makeAvatar({ face: it.face, name: it.who, color: it.color, title: it.who }),
+    );
+  }
+
+  function uniqueWorking(list, max) {
+    const seen = new Set();
+    const out = [];
+    for (const it of list || []) {
+      const key = it.roleId || it.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(it);
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
   function openInMain(link) {
-    collapseNow();
+    state.collapseNow();
     const target = String(link || '');
     if (window.zkSidebar?.open) {
       window.zkSidebar.open(target);
@@ -66,115 +176,405 @@
     window.open(url, '_blank');
   }
 
-  let data = null;
+  // ---------- 按胶囊实际大小同步收起窗口 ----------
+  let sizeRaf = 0;
+  let lastSentSize = '';
+
+  function measureCapsule() {
+    const pw = pill.offsetWidth;
+    const ph = pill.offsetHeight;
+    if (!(pw > 0 && ph > 0)) return null;
+    let left = 0;
+    let top = 0;
+    let right = pw;
+    let bottom = ph;
+    if (!badge.hidden && badge.offsetWidth > 0 && badge.offsetHeight > 0) {
+      left = Math.min(left, badge.offsetLeft);
+      top = Math.min(top, badge.offsetTop);
+      right = Math.max(right, badge.offsetLeft + badge.offsetWidth);
+      bottom = Math.max(bottom, badge.offsetTop + badge.offsetHeight);
+    }
+    return { width: Math.ceil(right - left), height: Math.ceil(bottom - top) };
+  }
+
+  function reportSize() {
+    if (typeof window.zkSidebar?.size !== 'function') return;
+    if (sizeRaf) cancelAnimationFrame(sizeRaf);
+    sizeRaf = requestAnimationFrame(() => {
+      sizeRaf = 0;
+      const next = measureCapsule();
+      if (!next) return;
+      const key = `${next.width}x${next.height}`;
+      if (key === lastSentSize) return;
+      lastSentSize = key;
+      window.zkSidebar.size(next);
+    });
+  }
+
+  // ---------- 展开态实时计时器 ----------
+  let tickTimer = null;
+
+  function updateTimers() {
+    const now = Date.now();
+    workList.querySelectorAll('.sb-tm[data-since]').forEach((el) => {
+      el.textContent = formatElapsed(Number(el.dataset.since), now);
+    });
+  }
+
+  function startTick() {
+    stopTick();
+    updateTimers();
+    tickTimer = setInterval(updateTimers, 1000);
+  }
+
+  function stopTick() {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+
+  // ---------- 展开与收起状态机 ----------
+  let openAnimTimer = null;
+  let openedAt = 0;
   let lastFetch = 0;
+
+  // 正在回复框里打字：鼠标移开也先不收起；侧边栏窗口不在前台了（点了别的地方）照常收起
+  const typing = () => document.hasFocus() && !!document.activeElement?.closest?.('.sb-reply-row');
+
+  const state = window.zkSidebarState.createSidebarState({
+    peekDelayMs: PEEK_DELAY_MS,
+    leaveDelayMs: LEAVE_DELAY_MS,
+    collapseAnimMs: COLLAPSE_ANIM_MS,
+    reducedMotion,
+    isHovered: () => drawer.matches(':hover'),
+    isTyping: () => typing(),
+    onPeekChange: (peeking) => root.classList.toggle('peek', peeking),
+    onExpand: () => {
+      openedAt = Date.now();
+      window.zkSidebar?.expand?.();
+      startTick();
+      const apply = () => {
+        if (!state.isExpanded()) return;
+        root.classList.add('expanded');
+        root.dataset.state = 'expanded';
+        drawer.setAttribute('aria-hidden', 'false');
+        if (!reducedMotion()) {
+          root.classList.add('opening');
+          clearTimeout(openAnimTimer);
+          const totalMs = Math.min(1600, Math.max(1200, 80 + drawer.querySelectorAll('.sb-stag').length * 40 + 480));
+          openAnimTimer = setTimeout(() => root.classList.remove('opening'), totalMs);
+        }
+      };
+      if (reducedMotion()) apply();
+      else requestAnimationFrame(apply);
+      if (Date.now() - lastFetch > 3000) refresh();
+    },
+    onCollapseStart: () => {
+      clearTimeout(openAnimTimer);
+      stopTick();
+      root.classList.remove('expanded', 'opening', 'peek');
+      root.dataset.state = 'collapsed';
+      drawer.setAttribute('aria-hidden', 'true');
+    },
+    onCollapseEnd: () => {
+      window.zkSidebar?.collapse?.();
+    },
+  });
+
+  // ---------- 增量渲染状态（减少 15 秒刷新时的整块重建） ----------
+  let data = null;
+  let prevCapRoles = new Set();
+  let lastCapFacesKey = '';
+  let lastHeadFacesKey = '';
+  let lastWorkEmptyKey = '';
+  let lastQuotasKey = '';
+  const workNodes = new Map(); // working item id → 行 DOM 引用
+
+  function clearOpeningIfSettled() {
+    if (state.isExpanded() && Date.now() > openedAt + 150) root.classList.remove('opening');
+  }
+
+  function renderCapFaces(capWorkers, mainFace) {
+    const busy = capWorkers.length > 0;
+    pill.classList.toggle('busy', busy);
+    pill.removeAttribute('title');
+    dots.hidden = false;
+
+    if (busy) {
+      const key = 'busy:' + capWorkers.map((w) => `${w.roleId || w.id}=${avatarKey(w.face, w.who, w.color)}`).join(';');
+      if (key !== lastCapFacesKey) {
+        let popIdx = 0;
+        fill(
+          capFaces,
+          capWorkers.map((w, idx) => {
+            const rid = w.roleId || w.id;
+            const isNew = !prevCapRoles.has(rid);
+            return makeAvatar({
+              face: w.face,
+              name: w.who,
+              color: w.color,
+              cls: isNew ? 'pop' : '',
+              title: w.who,
+              style: { '--i': idx, ...(isNew ? { '--pop-i': popIdx++ } : {}) },
+            });
+          }),
+        );
+        prevCapRoles = new Set(capWorkers.map((w) => w.roleId || w.id));
+        lastCapFacesKey = key;
+      } else {
+        capWorkers.forEach((w, idx) => {
+          const el = capFaces.children[idx];
+          if (el && el.title !== w.who) el.title = w.who;
+        });
+      }
+      return;
+    }
+
+    const idleFace = mainFace.url ? { url: mainFace.url, crop: mainFace.crop } : null;
+    const key = 'idle:' + avatarKey(idleFace, mainFace.name, mainFace.color);
+    prevCapRoles = new Set();
+    if (key !== lastCapFacesKey) {
+      fill(
+        capFaces,
+        makeAvatar({
+          face: idleFace,
+          name: mainFace.name,
+          color: mainFace.color,
+          cls: 'idle breathe',
+          title: mainFace.name,
+        }),
+      );
+      lastCapFacesKey = key;
+    }
+  }
+
+  function renderHeadFaces(headWorkers, mainFace) {
+    if (headWorkers.length) {
+      const key = 'busy:' + headWorkers.map((w) => `${w.roleId || w.id}=${avatarKey(w.face, w.who, w.color)}`).join(';');
+      if (key !== lastHeadFacesKey) {
+        fill(
+          headFaces,
+          headWorkers.map((w) => makeAvatar({ face: w.face, name: w.who, color: w.color, title: w.who })),
+        );
+        lastHeadFacesKey = key;
+      }
+      return;
+    }
+    const idleFace = mainFace.url ? { url: mainFace.url, crop: mainFace.crop } : null;
+    const key = 'idle:' + avatarKey(idleFace, mainFace.name, mainFace.color);
+    if (key !== lastHeadFacesKey) {
+      fill(
+        headFaces,
+        makeAvatar({
+          face: idleFace,
+          name: mainFace.name,
+          color: mainFace.color,
+          cls: 'idle',
+          title: mainFace.name,
+        }),
+      );
+      lastHeadFacesKey = key;
+    }
+  }
+
+  function renderWorking(working, mainFace, stagStart) {
+    workCount.textContent = working.length ? String(working.length) : '';
+    workCount.hidden = !working.length;
+    if (!working.length) {
+      workNodes.clear();
+      const idleFace = mainFace.url ? { url: mainFace.url, crop: mainFace.crop } : null;
+      const key = 'empty:' + avatarKey(idleFace, mainFace.name, mainFace.color);
+      if (lastWorkEmptyKey !== key || !workList.firstElementChild?.classList.contains('sb-empty')) {
+        fill(
+          workList,
+          h(
+            'div',
+            { class: 'sb-empty sb-stag', style: { '--i': stagStart } },
+            makeAvatar({
+              face: idleFace,
+              name: mainFace.name,
+              color: mainFace.color,
+              cls: 'idle',
+              title: mainFace.name,
+            }),
+            h('span', { text: '现在没人在干活' }),
+          ),
+        );
+        lastWorkEmptyKey = key;
+      } else {
+        workList.firstElementChild.style.setProperty('--i', stagStart);
+      }
+      return stagStart + 1;
+    }
+
+    lastWorkEmptyKey = '';
+    if (workList.firstElementChild?.classList.contains('sb-empty')) workList.replaceChildren();
+
+    const nextIds = new Set(working.map((it) => it.id));
+    for (const [id, rec] of workNodes) {
+      if (!nextIds.has(id)) {
+        rec.row.remove();
+        workNodes.delete(id);
+      }
+    }
+
+    const now = Date.now();
+    working.forEach((it, idx) => {
+      const avKey = avatarKey(it.face, it.who, it.color);
+      let rec = workNodes.get(it.id);
+      if (!rec) {
+        const workAv = makeWorkAvatar(it);
+        const whoEl = h('span', { class: 'sb-who', text: it.who });
+        const projEl = h('span', { class: 'sb-proj', text: it.project || '', hidden: !it.project });
+        const whatEl = h('span', { class: 'sb-what', text: it.title });
+        const tmEl = h('span', { class: 'sb-tm', hidden: true });
+        rec = { row: null, workAv, avKey, whoEl, projEl, whatEl, tmEl, link: it.link };
+        rec.row = h(
+          'button',
+          {
+            class: 'sb-w-row sb-stag',
+            type: 'button',
+            onclick: () => openInMain(rec.link),
+          },
+          workAv,
+          h('span', { class: 'sb-w-txt' }, h('span', { class: 'sb-w-top' }, whoEl, projEl), whatEl),
+          tmEl,
+        );
+        workNodes.set(it.id, rec);
+      } else if (rec.avKey !== avKey) {
+        rec.avKey = avKey;
+        rec.workAv.style.setProperty('--c', it.color || 'var(--sb-accent)');
+        const oldAv = rec.workAv.querySelector('.sb-av');
+        const nextAv = makeAvatar({ face: it.face, name: it.who, color: it.color, title: it.who });
+        if (oldAv) oldAv.replaceWith(nextAv);
+        else rec.workAv.append(nextAv);
+      }
+
+      rec.link = it.link;
+      rec.row.style.setProperty('--i', stagStart + idx);
+      const nextTip = `${it.who}${it.project ? ' · ' + it.project : ''}：${it.title}`;
+      if (rec.row.title !== nextTip) rec.row.title = nextTip;
+      if (rec.whoEl.textContent !== it.who) rec.whoEl.textContent = it.who;
+      const proj = it.project || '';
+      if (rec.projEl.textContent !== proj) rec.projEl.textContent = proj;
+      rec.projEl.hidden = !proj;
+      if (rec.whatEl.textContent !== it.title) rec.whatEl.textContent = it.title;
+
+      const elapsed = formatElapsed(it.since, now);
+      if (elapsed) {
+        rec.tmEl.dataset.since = String(it.since);
+        rec.tmEl.textContent = elapsed;
+        rec.tmEl.hidden = false;
+      } else {
+        delete rec.tmEl.dataset.since;
+        rec.tmEl.textContent = '';
+        rec.tmEl.hidden = true;
+      }
+
+      // 已经在正确位置时不重插节点，避免转动光环重新从 0 度开始
+      const curAtIdx = workList.children[idx];
+      if (curAtIdx !== rec.row) workList.insertBefore(rec.row, curAtIdx || null);
+    });
+
+    return stagStart + working.length;
+  }
+
+  function renderQuotas(quotas, stagStart) {
+    const key = JSON.stringify(quotas);
+    if (key !== lastQuotasKey) {
+      fill(
+        dots,
+        quotas.map((q) => {
+          if (q.off) {
+            const tip = `${q.label} 停用`;
+            return h('span', { class: 'sb-dot off', 'data-engine': q.engine, title: tip, 'aria-label': tip });
+          }
+          const tip = q.used != null
+            ? `${q.label}：已用 ${q.used}%（${levelLabel(q.level)}）`
+            : `${q.label}：${q.reset ? '已恢复' : '暂无数据'}`;
+          return h('span', { class: `sb-dot ${q.level || 'gray'}`, 'data-engine': q.engine, title: tip, 'aria-label': tip });
+        }),
+      );
+      fill(
+        quotaList,
+        quotas.map((q, idx) => {
+          if (q.off) {
+            const tip = `${q.label} 停用`;
+            return h(
+              'button',
+              { class: 'sb-quota off sb-stag', type: 'button', style: { '--i': stagStart + idx }, title: tip, onclick: () => openInMain('') },
+              h('span', { class: 'sb-q-name', text: q.label }),
+              h('span', { class: 'sb-q-bar' }, h('i', { class: 'gray', style: { '--v': '0' } })),
+              h('span', { class: 'sb-q-pct gray', text: '停用' }),
+            );
+          }
+          const rateText = formatRate(q.burnRate);
+          const pctText = q.used != null ? `${q.used}%` : q.reset ? '已恢复' : '暂无';
+          const ratio = q.used != null ? Math.min(100, Math.max(0, q.used)) / 100 : 0;
+          const tip = [
+            `${q.label} ${q.shortLabel || '5 小时'}`,
+            q.used != null ? `已用 ${q.used}%` : q.reset ? '已恢复' : '暂无数据',
+            rateText ? `消耗速度 ${rateText}` : '',
+          ].filter(Boolean).join(' · ');
+          return h(
+            'button',
+            { class: 'sb-quota sb-stag', type: 'button', style: { '--i': stagStart + idx }, title: tip, onclick: () => openInMain('') },
+            h('span', { class: 'sb-q-name', text: q.label }),
+            h('span', { class: 'sb-q-bar' }, h('i', { class: q.level || 'gray', style: { '--v': String(ratio) } })),
+            h('span', { class: `sb-q-pct ${q.level || 'gray'}`, text: pctText }),
+            rateText ? h('span', { class: 'sb-q-sub', text: rateText }) : null,
+          );
+        }),
+      );
+      lastQuotasKey = key;
+    } else {
+      [...quotaList.children].forEach((el, idx) => el.style.setProperty('--i', stagStart + idx));
+    }
+  }
 
   function render(d) {
     data = d;
+    clearOpeningIfSettled();
     const quotas = d?.quotas || [];
     const working = d?.working || [];
     const waiting = d?.waiting || [];
     const count = Number(d?.waitingCount ?? waiting.length) || 0;
+    const mainFace = d?.mainFace || { url: null, crop: null, name: '项目经理', color: '#7b8494' };
 
-    // 收起态：橙色角标 + 三家小圆点
-    badge.textContent = count > 99 ? '99+' : String(count);
+    // 收起态：深色小胶囊
+    renderCapFaces(uniqueWorking(working, 3), mainFace);
+    const badgeText = count > 99 ? '99+' : String(count);
+    if (badge.textContent !== badgeText) badge.textContent = badgeText;
     badge.hidden = count <= 0;
-    pill.classList.toggle('has-wait', count > 0);
     pill.setAttribute('aria-label', count > 0 ? `展开中控侧边栏，有 ${count} 件事等你处理` : '展开中控侧边栏');
 
-    fill(
-      dots,
-      quotas.map((q) => {
-        if (q.off) {
-          const tip = `${q.label} 停用`;
-          return h('span', { class: 'sb-dot off', 'data-engine': q.engine, title: tip, 'aria-label': tip });
-        }
-        const tip = q.used != null
-          ? `${q.label}：已用 ${q.used}%（${levelLabel(q.level)}）`
-          : `${q.label}：${q.reset ? '已恢复' : '暂无数据'}`;
-        return h('span', { class: `sb-dot ${q.level || 'gray'}`, 'data-engine': q.engine, title: tip, 'aria-label': tip });
-      }),
-    );
+    // 顶栏摘要与头像堆叠
+    const nextSummary = working.length || count > 0
+      ? [working.length ? `${working.length} 人在干活` : '没人在干活', count > 0 ? `${count} 件等你` : null].filter(Boolean).join(' · ')
+      : '都空闲着';
+    if (summary.textContent !== nextSummary) summary.textContent = nextSummary;
+    renderHeadFaces(uniqueWorking(working, 4), mainFace);
 
-    // 顶栏状态摘要
-    const bits = [];
-    if (working.length) bits.push(`${working.length} 位正在干活`);
-    if (count > 0) bits.push(`${count} 件等你处理`);
-    summary.textContent = bits.length ? bits.join(' · ') : '当前空闲';
+    // 展开态各块按顺序编号（--i），仅展开瞬间依次上浮
+    let stag = 0;
 
-    // 在干活的职位
-    workCount.textContent = working.length ? String(working.length) : '';
-    if (!working.length) {
-      fill(workList, h('div', { class: 'sb-empty', text: '现在没人正在干活' }));
-    } else {
-      fill(
-        workList,
-        working.map((it) =>
-          h(
-            'button',
-            {
-              class: 'sb-item',
-              type: 'button',
-              title: `${it.who}${it.project ? ' · ' + it.project : ''}：${it.title}`,
-              onclick: () => openInMain(it.link),
-            },
-            h(
-              'div',
-              { class: 'sb-item-top' },
-              h('span', { class: 'sb-role-dot', style: { background: it.color || 'var(--sb-accent)' } }),
-              h('span', { class: 'sb-who', text: it.who }),
-              it.project ? h('span', { class: 'sb-proj', text: it.project }) : null,
-            ),
-            h('div', { class: 'sb-what', text: it.title }),
-          ),
-        ),
-      );
+    // 1. 正在干活（按 id 复用节点，减少重建）
+    workHead.style.setProperty('--i', stag++);
+    stag = renderWorking(working, mainFace, stag);
+
+    // 2. 等你处理（没有就整块不显示）
+    let waitBase = 0;
+    if (waiting.length) {
+      waitHead.style.setProperty('--i', stag++);
+      waitBase = stag;
+      stag += waiting.length;
     }
+    renderWaiting(waitBase, true);
 
-    // 三家额度与消耗速度
-    fill(
-      quotaList,
-      quotas.map((q) => {
-        if (q.off) {
-          const tip = `${q.label} 停用`;
-          return h(
-            'button',
-            { class: 'sb-quota off', type: 'button', title: tip, onclick: () => openInMain('') },
-            h(
-              'div',
-              { class: 'sb-q-top' },
-              h('span', { class: 'sb-dot off' }),
-              h('span', { class: 'sb-q-name', text: q.label }),
-              h('span', { class: 'sb-q-pct gray', text: '停用' }),
-            ),
-            h('div', { class: 'sb-q-bar' }, h('i', { class: 'gray', style: { width: '0%' } })),
-          );
-        }
-        const rateText = formatRate(q.burnRate);
-        const pctText = q.used != null ? `${q.used}%` : q.reset ? '已恢复' : '暂无';
-        const width = q.used != null ? `${Math.min(100, Math.max(0, q.used))}%` : '0%';
-        const tip = [
-          `${q.label} ${q.shortLabel || '5 小时'}`,
-          q.used != null ? `已用 ${q.used}%` : q.reset ? '已恢复' : '暂无数据',
-          rateText ? `消耗速度 ${rateText}` : '',
-        ].filter(Boolean).join(' · ');
-        return h(
-          'button',
-          { class: 'sb-quota', type: 'button', title: tip, onclick: () => openInMain('') },
-          h(
-            'div',
-            { class: 'sb-q-top' },
-            h('span', { class: `sb-dot ${q.level || 'gray'}` }),
-            h('span', { class: 'sb-q-name', text: q.label }),
-            rateText ? h('span', { class: 'sb-q-rate', text: rateText }) : null,
-            h('span', { class: `sb-q-pct ${q.level || 'gray'}`, text: pctText }),
-          ),
-          h('div', { class: 'sb-q-bar' }, h('i', { class: q.level || 'gray', style: { width } })),
-        );
-      }),
-    );
+    // 3. 额度（同时更新胶囊底部三颗小点）
+    quotaHead.style.setProperty('--i', stag++);
+    renderQuotas(quotas, stag);
 
-    renderWaiting();
+    reportSize();
   }
 
   // ---------- 等你处理：不带按钮的在这里直接回复 ----------
@@ -186,7 +586,7 @@
   let composing = false;
   let toastTimer = null;
   const toastEl = h('div', { class: 'sb-toast', role: 'status', hidden: true });
-  drawer.append(toastEl);
+  card.append(toastEl);
 
   function showToast(text, err = false) {
     clearTimeout(toastTimer);
@@ -235,20 +635,17 @@
     }
   }
 
-  function waitItem(it) {
+  function waitItem(it, stagIdx) {
+    const metaText = [it.project || '通用', it.waitText].filter(Boolean).join(' · ');
     const tip = [it.title, it.waitText].filter(Boolean).join(' · ');
     const head = [
       h('div', { class: 'sb-wait-title', text: it.title }),
-      h(
-        'div',
-        { class: 'sb-wait-meta' },
-        h('span', { text: it.project || '通用' }),
-        it.waitText ? h('span', { class: 'sb-wait-time', text: it.waitText }) : null,
-      ),
+      h('div', { class: 'sb-wait-meta', text: metaText }),
     ];
+    const stagStyle = stagIdx != null ? { '--i': stagIdx } : undefined;
     // 带按钮的（顶班、继续、推翻…）照旧点开主窗口去点
     if (!it.canReply) {
-      return h('button', { class: 'sb-item sb-wait', type: 'button', title: tip, onclick: () => openInMain(it.link) }, ...head);
+      return h('button', { class: 'sb-wait sb-stag', type: 'button', style: stagStyle, title: tip, onclick: () => openInMain(it.link) }, ...head);
     }
     const busy = sending.has(it.id);
     const open = replyOpen === it.id;
@@ -304,7 +701,7 @@
     }
     return h(
       'div',
-      { class: 'sb-item sb-wait sb-wait-box' },
+      { class: 'sb-wait sb-wait-box sb-stag', style: stagStyle },
       h('button', { class: 'sb-wait-open', type: 'button', title: tip, onclick: () => openInMain(it.link) }, ...head),
       h('div', { class: 'sb-reply' }, ...chips, toggle, row),
     );
@@ -312,21 +709,26 @@
 
   const replyInput = (id) => [...waitList.querySelectorAll('input[data-reply]')].find((x) => x.dataset.reply === id) || null;
 
-  function renderWaiting() {
+  function renderWaiting(stagBase = null, fromRender = false) {
+    if (!fromRender) root.classList.remove('opening');
     const waiting = data?.waiting || [];
     const count = Number(data?.waitingCount ?? waiting.length) || 0;
     waitCount.textContent = String(count);
     waitCount.hidden = count <= 0;
+    waitSec.hidden = !waiting.length;
     if (composing && waitList.contains(document.activeElement)) return;
     const a = document.activeElement;
     const focusId = waitList.contains(a) && a.dataset?.reply ? a.dataset.reply : null;
     const sel = focusId ? [a.selectionStart, a.selectionEnd] : null;
     if (!waiting.length) {
-      fill(waitList, h('div', { class: 'sb-empty', text: '暂无待处理事项' }));
+      fill(waitList);
       return;
     }
     if (replyOpen && !waiting.some((x) => x.id === replyOpen && x.canReply)) replyOpen = null;
-    fill(waitList, waiting.map(waitItem));
+    fill(
+      waitList,
+      waiting.map((it, idx) => waitItem(it, stagBase != null ? stagBase + idx : null)),
+    );
     const el = focusId ? replyInput(focusId) : null;
     if (el) {
       el.focus({ preventScroll: true });
@@ -336,18 +738,32 @@
     }
   }
 
-  // 正在回复框里打字：鼠标移开也先不收起；侧边栏窗口不在前台了（点了别的地方）照常收起
-  const typing = () => document.hasFocus() && !!document.activeElement?.closest?.('.sb-reply-row');
-
   function renderOffline() {
     summary.textContent = '未连接到中控后台';
     badge.hidden = true;
-    pill.classList.remove('has-wait');
-    dots.querySelectorAll('.sb-dot').forEach((d) => (d.className = 'sb-dot gray'));
-    if (!data) {
-      fill(workList, h('div', { class: 'sb-empty', text: '等待中控后台响应…' }));
-      fill(waitList, h('div', { class: 'sb-empty', text: '暂无数据' }));
+    pill.classList.remove('busy');
+    pill.setAttribute('title', '未连接到中控后台');
+    pill.setAttribute('aria-label', '未连接到中控后台');
+    dots.hidden = true;
+    prevCapRoles = new Set();
+    if (lastCapFacesKey !== 'offline') {
+      fill(capFaces, h('span', { class: 'sb-av offline', title: '未连接到中控后台' }));
+      lastCapFacesKey = 'offline';
     }
+    if (!data) {
+      if (lastHeadFacesKey !== 'offline') {
+        fill(headFaces, h('span', { class: 'sb-av offline', title: '未连接到中控后台' }));
+        lastHeadFacesKey = 'offline';
+      }
+      workNodes.clear();
+      lastWorkEmptyKey = '';
+      lastQuotasKey = '';
+      workCount.hidden = true;
+      fill(workList, h('div', { class: 'sb-empty', text: '等待中控后台响应…' }));
+      waitSec.hidden = true;
+      fill(quotaList);
+    }
+    reportSize();
   }
 
   async function refresh() {
@@ -362,76 +778,35 @@
     }
   }
 
-  // ---------- 展开与收起 ----------
-  let expanded = false;
-  let leaveTimer = null;
-  let collapseTimer = null;
-
-  function expand() {
-    clearTimeout(leaveTimer);
-    clearTimeout(collapseTimer);
-    if (expanded) return;
-    expanded = true;
-    window.zkSidebar?.expand?.();
-    const apply = () => {
-      if (!expanded) return;
-      root.classList.add('expanded');
-      root.dataset.state = 'expanded';
-      drawer.setAttribute('aria-hidden', 'false');
-    };
-    if (reducedMotion()) apply();
-    else requestAnimationFrame(apply);
-    if (Date.now() - lastFetch > 3000) refresh();
+  // 收起时的悬停触发区：在 Mac 软件里挂在 #sbRoot（含右边 4px 缝隙，探出不移触发区，且不清 collapseTimer）；
+  // 浏览器直接打开预览时挂在胶囊上，避免鼠标划过空白区域误展开。
+  if (inApp) {
+    root.addEventListener('mouseenter', () => state.rootEnter());
+    root.addEventListener('mouseleave', () => state.rootLeave());
+  } else {
+    pill.addEventListener('mouseenter', () => state.rootEnter());
+    pill.addEventListener('mouseleave', () => {
+      if (!state.isExpanded()) state.rootLeave();
+    });
+    root.addEventListener('mouseleave', () => state.rootLeave());
   }
-
-  function collapseNow() {
-    clearTimeout(leaveTimer);
-    clearTimeout(collapseTimer);
-    if (!expanded) return;
-    expanded = false;
-    root.classList.remove('expanded');
-    root.dataset.state = 'collapsed';
-    drawer.setAttribute('aria-hidden', 'true');
-    const shrink = () => {
-      if (!expanded) window.zkSidebar?.collapse?.();
-    };
-    if (reducedMotion()) shrink();
-    else collapseTimer = setTimeout(shrink, COLLAPSE_ANIM_MS);
-  }
-
-  function scheduleCollapse() {
-    clearTimeout(leaveTimer);
-    leaveTimer = setTimeout(() => {
-      if (drawer.matches(':hover') || pill.matches(':hover') || typing()) return;
-      collapseNow();
-    }, LEAVE_DELAY_MS);
-  }
-
-  pill.addEventListener('mouseenter', expand);
-  drawer.addEventListener('mouseenter', () => {
-    clearTimeout(leaveTimer);
-    clearTimeout(collapseTimer);
-    if (!expanded) expand();
-  });
-  pill.addEventListener('mouseleave', scheduleCollapse);
-  drawer.addEventListener('mouseleave', scheduleCollapse);
-  root.addEventListener('mouseleave', scheduleCollapse);
-  pill.addEventListener('click', expand);
+  drawer.addEventListener('mouseenter', () => state.drawerEnter());
+  drawer.addEventListener('mouseleave', () => state.drawerLeave());
+  pill.addEventListener('click', () => state.expand());
   pill.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      expand();
+      state.expand();
     }
   });
   $('sbOpenMain').addEventListener('click', () => openInMain(''));
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && expanded) collapseNow();
+    if (e.key === 'Escape' && state.isExpanded()) state.collapseNow();
   });
-  // 主窗口那边发现鼠标在侧边栏外面时也会让它收起：在回复框里打字时先不收
-  window.zkSidebar?.onCollapse?.(() => {
-    if (!typing()) collapseNow();
-  });
+  // 主进程光标轮询兜底要求收起：打字时不收，收起动画中不清原定时器，已收起时补发一次 collapse 自愈
+  window.zkSidebar?.onCollapse?.(() => state.forceCollapse());
 
+  reportSize();
   refresh();
   setInterval(refresh, REFRESH_MS);
 })();

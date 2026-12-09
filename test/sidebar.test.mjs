@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { api, fixture, lines } from './fixture.mjs';
 import { burnRate, extractQuotaPoints, quotaLevel, waitTimeText } from '../lib/sidebar.mjs';
@@ -303,4 +304,309 @@ test('侧边栏样式、闪烁样式和 Electron 配置符合无障碍与安全�
   assert.match(macMain, /skipTaskbar:\s*true/);
   assert.match(macMain, /alwaysOnTop:\s*true/);
   assert.ok(macPkg.build.files.includes('sidebar-preload.js'));
+});
+
+test('GET /api/sidebar 为运行中外派任务补上 face，顶层带 mainFace，职位找不到时 face 为 null 且不报错', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const now = Date.now();
+
+  const avDir = path.join(f.home, 'avatars');
+  fs.mkdirSync(avDir, { recursive: true });
+  for (const file of [
+    'ai-claude-pm.webp',
+    'ai-claude-pm-head.webp',
+    'ai-chatgpt-backend.webp',
+    'ai-chatgpt-backend-head.webp',
+    'ai-gemini.webp',
+  ]) {
+    fs.writeFileSync(path.join(avDir, file), 'stub');
+  }
+  C.writeJSON(path.join(avDir, 'library.json'), {
+    'ai-claude-pm.webp': {
+      name: '项目经理',
+      engine: 'claude',
+      face: [274, 50.5, 13],
+      head: { file: 'ai-claude-pm-head.webp', crop: [106, 50, 50] },
+    },
+    'ai-chatgpt-backend.webp': {
+      name: '后端大师',
+      engine: 'codex',
+      face: [313, 49.5, 9.8],
+      head: { file: 'ai-chatgpt-backend-head.webp', crop: [106, 50, 50] },
+    },
+    'ai-gemini.webp': {
+      name: 'Gemini',
+      engine: 'gemini',
+      face: [310, 48, 8],
+    },
+  });
+
+  C.saveJob({
+    id: 'cx-face-1',
+    kind: 'codex',
+    mode: 'write',
+    role: { id: 'backend', name: '后端大师' },
+    project: '甲',
+    task: '补侧边栏头像',
+    status: 'running',
+    started: new Date(now - 2 * MIN).toISOString(),
+  });
+  C.saveJob({
+    id: 'xx-missing-2',
+    kind: 'unknown',
+    mode: 'write',
+    role: { id: 'ghost-role', name: '已删职位' },
+    project: '甲',
+    task: '找不到职位的任务',
+    status: 'running',
+    started: new Date(now - 5 * MIN).toISOString(),
+  });
+
+  const request = await api(f);
+  const res = await request('/api/sidebar');
+  assert.equal(res.code, 200);
+  assert.equal(res.body.working.length, 2);
+
+  // 最新开始的 cx-face-1 排在 working[0]
+  const first = res.body.working[0];
+  assert.equal(first.id, 'cx-face-1');
+  assert.ok(first.face, '正常职位应带 face');
+  assert.ok(first.face.url.startsWith('/avatars/'), 'face.url 应以 /avatars/ 开头');
+  assert.equal(first.face.url, '/avatars/ai-chatgpt-backend-head.webp');
+  assert.ok(Array.isArray(first.face.crop) && first.face.crop.length === 3, 'crop 应为三项数组');
+  assert.deepEqual(first.face.crop, [106, 50, 50]);
+
+  // 找不到职位时 face 为 null 且接口不报错
+  const missing = res.body.working.find((w) => w.id === 'xx-missing-2');
+  assert.ok(missing);
+  assert.equal(missing.roleId, 'ghost-role');
+  assert.equal(missing.face, null);
+
+  // 顶层 mainFace 带主控头像、名称和颜色
+  assert.ok(res.body.mainFace, '顶层应带 mainFace');
+  assert.ok(res.body.mainFace.url.startsWith('/avatars/'), 'mainFace.url 应以 /avatars/ 开头');
+  assert.equal(res.body.mainFace.url, '/avatars/ai-claude-pm-head.webp');
+  assert.ok(Array.isArray(res.body.mainFace.crop) && res.body.mainFace.crop.length === 3);
+  assert.equal(res.body.mainFace.name, '项目经理');
+  assert.match(res.body.mainFace.color, /^#[0-9a-fA-F]{6}$/);
+});
+
+test('B 胶囊页面与 Mac 侧边栏源码检查：纯 transform 旋转、无 @property、有 sidebar:size 与宽高上下限', () => {
+  const sidebarHtml = fs.readFileSync(path.join(REPO, 'app/public/sidebar.html'), 'utf8');
+  const sidebarCss = fs.readFileSync(path.join(REPO, 'app/public/sidebar.css'), 'utf8');
+  const sidebarJs = fs.readFileSync(path.join(REPO, 'app/public/sidebar.js'), 'utf8');
+  const sidebarStateJs = fs.readFileSync(path.join(REPO, 'app/public/sidebar-state.js'), 'utf8');
+  const preloadJs = fs.readFileSync(path.join(REPO, 'mac/sidebar-preload.js'), 'utf8');
+  const macMain = fs.readFileSync(path.join(REPO, 'mac/main.js'), 'utf8');
+  const sizeJs = fs.readFileSync(path.join(REPO, 'mac/sidebar-size.js'), 'utf8');
+  const macPkg = JSON.parse(fs.readFileSync(path.join(REPO, 'mac/package.json'), 'utf8'));
+
+  assert.match(sidebarHtml, /src="\/sidebar-state\.js"/);
+  assert.match(sidebarCss, /transform:\s*rotate\(/, '胶囊与头像转动动画应使用 transform: rotate');
+  assert.doesNotMatch(sidebarCss, /@property\b/, '不得使用 @property 动画渐变角度');
+  assert.doesNotMatch(sidebarCss, /backdrop-filter\s*:/, '透明 Electron 窗口不使用无效果的 backdrop-filter');
+  assert.match(sidebarCss, /\.sb-root\.legacy\b/, '应包含旧 Mac 软件 18×120 收起窗口的兼容样式');
+  assert.match(sidebarCss, /prefers-reduced-motion:\s*reduce/);
+  assert.doesNotMatch(sidebarJs, /\.innerHTML\b/);
+  assert.doesNotMatch(sidebarStateJs, /\.innerHTML\b/);
+  assert.match(sidebarJs, /['"]legacy['"]/, '无 zkSidebar.size 时应给 #sbRoot 加 legacy 类');
+  assert.match(sidebarJs, /startsWith\(['"]\/avatars\/['"]\)/, '头像地址应校验以 /avatars/ 开头');
+  assert.match(preloadJs, /sidebar:size/);
+  assert.match(macMain, /sidebar:size/);
+  assert.match(macMain, /collapsedSize\(/);
+  assert.match(macMain, /SIDEBAR_EXPANDED_W\s*=\s*324/);
+  assert.match(sizeJs, /MIN_W\s*=\s*24/);
+  assert.match(sizeJs, /MAX_W\s*=\s*60/);
+  assert.match(sizeJs, /MIN_H\s*=\s*40/);
+  assert.match(sizeJs, /MAX_H\s*=\s*160/);
+  assert.ok(macPkg.build.files.includes('sidebar-size.js'));
+});
+
+test('侧边栏收起状态机：收起中收到 force-collapse、已收起自愈、收起中划过又移开都能正确发出 collapse', async () => {
+  await import('../app/public/sidebar-state.js');
+  const { createSidebarState } = globalThis.zkSidebarState;
+
+  function makeClock() {
+    let now = 0;
+    let nextId = 1;
+    const timers = new Map();
+    return {
+      setTimer(fn, ms) {
+        const id = nextId++;
+        timers.set(id, { at: now + ms, fn });
+        return id;
+      },
+      clearTimer(id) {
+        timers.delete(id);
+      },
+      advance(ms) {
+        const target = now + ms;
+        for (;;) {
+          let pick = null;
+          for (const [id, t] of timers) {
+            if (t.at <= target && (!pick || t.at < pick.at || (t.at === pick.at && id < pick.id))) {
+              pick = { id, ...t };
+            }
+          }
+          if (!pick) break;
+          timers.delete(pick.id);
+          now = pick.at;
+          pick.fn();
+        }
+        now = target;
+      },
+    };
+  }
+
+  // 1. 收起中收到 force-collapse，最后仍然发出一次 collapse
+  {
+    const clk = makeClock();
+    let collapses = 0;
+    const sm = createSidebarState({
+      peekDelayMs: 120,
+      leaveDelayMs: 180,
+      collapseAnimMs: 260,
+      onCollapseEnd: () => collapses++,
+      setTimer: clk.setTimer,
+      clearTimer: clk.clearTimer,
+    });
+    sm.expand();
+    sm.collapseNow();
+    assert.equal(sm.isExpanded(), false);
+    assert.equal(sm.isCollapsing(), true);
+    clk.advance(250);
+    sm.forceCollapse(); // 主进程 250ms 轮询在收起动画结束前到达，不能清掉原定时器
+    assert.equal(collapses, 0);
+    assert.equal(sm.isCollapsing(), true);
+    clk.advance(10);
+    assert.equal(collapses, 1);
+    assert.equal(sm.isCollapsing(), false);
+    clk.advance(500);
+    assert.equal(collapses, 1);
+  }
+
+  // 2. 已收起时收到 force-collapse，会再发一次 collapse 自愈
+  {
+    const clk = makeClock();
+    let collapses = 0;
+    const sm = createSidebarState({
+      onCollapseEnd: () => collapses++,
+      setTimer: clk.setTimer,
+      clearTimer: clk.clearTimer,
+    });
+    assert.equal(sm.isExpanded(), false);
+    assert.equal(sm.isCollapsing(), false);
+    sm.forceCollapse();
+    assert.equal(collapses, 1);
+  }
+
+  // 3. 收起中鼠标划过触发区又在 120ms 内移开，最后仍然发出 collapse
+  {
+    const clk = makeClock();
+    let collapses = 0;
+    const sm = createSidebarState({
+      peekDelayMs: 120,
+      collapseAnimMs: 260,
+      onCollapseEnd: () => collapses++,
+      setTimer: clk.setTimer,
+      clearTimer: clk.clearTimer,
+    });
+    sm.expand();
+    sm.collapseNow();
+    clk.advance(50);
+    sm.rootEnter(); // 仅挂探出，不清 collapseTimer
+    assert.equal(sm.isPeeking(), true);
+    assert.equal(sm.isCollapsing(), true);
+    clk.advance(50);
+    sm.rootLeave(); // 120ms 内移开，取消探出但保留收起定时器
+    assert.equal(sm.isPeeking(), false);
+    assert.equal(sm.isCollapsing(), true);
+    clk.advance(160);
+    assert.equal(collapses, 1);
+    assert.equal(sm.isExpanded(), false);
+    assert.equal(sm.isCollapsing(), false);
+  }
+
+  // 4. 收起中鼠标移入并停留满 120ms，真正展开并取消之前的收起定时器
+  {
+    const clk = makeClock();
+    let expands = 0;
+    let collapses = 0;
+    const sm = createSidebarState({
+      peekDelayMs: 120,
+      collapseAnimMs: 260,
+      onExpand: () => expands++,
+      onCollapseEnd: () => collapses++,
+      setTimer: clk.setTimer,
+      clearTimer: clk.clearTimer,
+    });
+    sm.expand();
+    assert.equal(expands, 1);
+    sm.collapseNow();
+    clk.advance(50);
+    sm.rootEnter();
+    clk.advance(120);
+    assert.equal(expands, 2);
+    assert.equal(sm.isExpanded(), true);
+    assert.equal(sm.isCollapsing(), false);
+    clk.advance(300);
+    assert.equal(collapses, 0);
+    assert.equal(sm.isExpanded(), true);
+  }
+
+  // 5. 正在回复框打字时收到 force-collapse 保持展开不收起
+  {
+    const clk = makeClock();
+    let collapses = 0;
+    const sm = createSidebarState({
+      isTyping: () => true,
+      onCollapseEnd: () => collapses++,
+      setTimer: clk.setTimer,
+      clearTimer: clk.clearTimer,
+    });
+    sm.expand();
+    sm.forceCollapse();
+    clk.advance(500);
+    assert.equal(sm.isExpanded(), true);
+    assert.equal(collapses, 0);
+  }
+});
+
+test('mac/sidebar-size.js 的 collapsedSize：正常值、超上限、低于下限、非数字', () => {
+  const require = createRequire(import.meta.url);
+  const { collapsedSize, DEFAULT_COLLAPSED_SIZE } = require('../mac/sidebar-size.js');
+
+  assert.deepEqual(DEFAULT_COLLAPSED_SIZE, { width: 44, height: 96 });
+
+  // 正常值：宽 = 胶囊宽 + 4 + 14，高 = 胶囊高 + 14 * 2
+  assert.deepEqual(collapsedSize({ width: 26, height: 64 }), { width: 44, height: 92 });
+  assert.deepEqual(collapsedSize({ width: 33, height: 79 }), { width: 51, height: 107 });
+  assert.deepEqual(collapsedSize({ width: 26.2, height: 42.1 }), { width: 45, height: 71 });
+
+  // 超上限：限制在宽 60、高 160
+  assert.deepEqual(collapsedSize({ width: 100, height: 300 }), { width: 60, height: 160 });
+  assert.deepEqual(collapsedSize({ width: 43, height: 133 }), { width: 60, height: 160 });
+
+  // 低于下限：限制在宽 24、高 40
+  assert.deepEqual(collapsedSize({ width: 2, height: 5 }), { width: 24, height: 40 });
+  assert.deepEqual(collapsedSize({ width: 0, height: 0 }), { width: 24, height: 40 });
+  assert.deepEqual(collapsedSize({ width: -10, height: -20 }), { width: 24, height: 40 });
+
+  // 非数字一律忽略（返回 null）
+  for (const bad of [
+    null,
+    undefined,
+    '26x64',
+    {},
+    { width: '26', height: 64 },
+    { width: 26, height: '64' },
+    { width: NaN, height: 64 },
+    { width: 26, height: Infinity },
+    { width: -Infinity, height: 64 },
+    { width: null, height: 64 },
+    { width: 26, height: undefined },
+  ]) {
+    assert.equal(collapsedSize(bad), null, `应忽略非法输入：${String(bad)}`);
+  }
 });
