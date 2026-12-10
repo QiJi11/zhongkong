@@ -10,7 +10,7 @@
           "file": { "type": "string" },
           "line": { "type": "string" },
           "problem": { "type": "string" },
-          "why": { "type": "string" },
+          "why": { "type": "string", "description": "在这个项目现在的用法下怎么发生、对用户的实际影响" },
           "fix": { "type": "string" }
         },
         "required": ["file", "line", "problem", "why", "fix"],
@@ -25,7 +25,7 @@
           "file": { "type": "string" },
           "line": { "type": "string" },
           "problem": { "type": "string" },
-          "why": { "type": "string" },
+          "why": { "type": "string", "description": "在这个项目现在的用法下怎么发生、对用户的实际影响" },
           "fix": { "type": "string" }
         },
         "required": ["file", "line", "problem", "why", "fix"],
