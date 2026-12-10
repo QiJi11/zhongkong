@@ -379,7 +379,9 @@ test('别的组合也能派：Codex 出方案（只读沙箱）、Claude 审查�
   assert.deepEqual([review.kind, review.mode, review.model, review.status, review.mustFix, review.suggestions], ['claude', 'review', 'claude-review', 'done', 1, 0]);
   const [cl] = calls('claude');
   assert.ok(cl.args.includes('--add-dir') && !cl.args.includes('acceptEdits'));
+  // 审查不上网
   assert.equal(argOf(cl, '--tools'), 'Read,Glob,Grep');
+  assert.ok(!cl.args.includes('WebSearch') && !cl.args.includes('WebFetch'));
   assert.ok(promptOf(cl).includes('# 本次：审查\n') && promptOf(cl).includes('只交回一个 json 代码块'));
   assert.ok(!promptOf(cl).includes('接替'));
 });
