@@ -274,7 +274,9 @@ test('顶班期间派给这个职位的活交给顶班的那家，带顶班说�
   const id = out.match(/工单号：((?:cc|cx)-[\w-]+)/)[1];
   const text = await prompt(id);
   assert.ok(text.includes(`# 顶班说明\n「调研员」这个位子本来由 Codex 坐，它的5 小时额度已用 90%，约 ${R.clock(until)} 之前由你顶班。`));
-  assert.ok(text.includes(C.roleDoc('research').text));
+  // 「交回后主控怎么处理」是写给主控的，发给模型前去掉
+  assert.ok(text.includes(C.dropRoleDocSection(C.roleDoc('research').text, '交回后主控怎么处理')));
+  assert.ok(!text.includes('## 交回后主控怎么处理'));
   assert.ok(!text.includes('## 额度提醒'), '顶班的那家额度够，不用留交接提醒');
   const job = C.getJob(id);
   assert.deepEqual([job.kind, job.coveringFor], ['claude', 'codex']);
