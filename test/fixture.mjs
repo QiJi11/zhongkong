@@ -10,6 +10,10 @@ export const lines = (...rows) => rows.map((r) => typeof r === 'string' ? r : JS
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 
+// 在外派任务里跑测试（比如后端大师在副本里跑全套）时，带进来的 ZK_JOB 会让测试里的派活命令被拦下；
+// 有的测试不传 env、直接继承这个进程的环境，所以在测试进程里就去掉
+delete process.env.ZK_JOB;
+
 export async function fixture(t) {
   const root = fs.mkdtempSync(path.join(repo, '.history-test-'));
   // 后台跑的工单进程可能还在往里写最后几行（ENOTEMPTY）：删的时候多试几次
@@ -32,7 +36,7 @@ export async function fixture(t) {
   config({});
   // 外面（比如在 Claude 对话里跑测试）带进来的这几个变量会让钩子认错项目、写到真实对话的环境文件里
   const env = { ...process.env, HOME: root };
-  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND', 'CODEX_HOME']) delete env[k];
+  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND', 'ZK_JOB', 'CODEX_HOME']) delete env[k];
   const zk = (args, input, extraEnv) => execFileSync(process.execPath, [cli,...args], { cwd:project, env: { ...env, ...extraEnv }, input, encoding:'utf8' });
   return { root, home, C, H, project, config, zk, env };
 }

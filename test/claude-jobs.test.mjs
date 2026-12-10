@@ -72,7 +72,9 @@ test('Claude 顾问用职位模型和只读工具，任务图、结果、事件�
     [['dispatch', 'claude', 'consult'], ['return', 'claude', 'consult']]);
   assert.equal(C.readText(C.jobResult(id)), '最终建议\n');
   const printed = zk(['wait', id]);
-  assert.ok(printed.includes('追加：zk claude resume ' + id) && printed.endsWith('----- 回复 -----\n最终建议\n'));
+  // 回复后面是「接下来」那一行，结果文件里没有它
+  assert.ok(printed.includes('追加：zk claude resume ' + id) && printed.includes('----- 回复 -----\n最终建议\n\n接下来：'));
+  assert.ok(printed.endsWith('向用户汇报时，说清哪些出自大贤者、哪些你核实过。\n'));
   assert.ok(zk(['status']).includes(id + '  Claude 顾问'));
   const request = await api(f);
   assert.equal((await request('/api/jobs/' + id)).body.result, '最终建议\n');
@@ -203,7 +205,7 @@ test('Claude 外派任务开会暂停、散会原会话恢复，进度监控自�
   assert.deepEqual([job.session, retry.session], ['main-sage', 'main-sage']);
   assert.match(retry.id, /^cc-/);
   assert.deepEqual([retry.parent, retry.autoRetry, retry.resumeSession, retry.status], [silent, true, init.session_id, 'done']);
-  assert.ok(out.includes(retry.id) && out.endsWith('----- 回复 -----\n最终建议\n'));
+  assert.ok(out.includes(retry.id) && out.includes('----- 回复 -----\n最终建议\n\n接下来：') && out.endsWith('出自大贤者、哪些你核实过。\n'));
 });
 
 test('智能拆解通过主控职位的只读顾问预览，假 Claude 回复经校验才可确认', async (t) => {
