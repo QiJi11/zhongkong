@@ -8,3 +8,6 @@ mac/zk-home.json
 skills/
 /roles/
 /roles.json
+# 测试在仓库根目录建的临时目录（测试被中途杀掉时可能留下）
+.history-test-*/
+.link-test-*/
