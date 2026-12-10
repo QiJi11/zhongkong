@@ -254,3 +254,95 @@ test('General 里 _ 开头的文件夹（比如中控自己的 _zhongkong）可�
   assert.equal(C.readSessionState('tool').project, 'tool');
   assert.equal(C.defaultProjectName('/a/b/_zhongkong/'), 'zhongkong');
 });
+
+// 错过开场的对话用的环境：General 外面一个用已有文件夹建的项目「旧项目」，General 里有团队总规则
+async function missedStartSetup(t) {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(f.root, 'CLAUDE.md'), '团队总规则：主控先分工再派活');
+  const ext = outsideFolder(t);
+  assert.equal(f.C.linkProject(ext, { idea: '以前做的记账软件\n接着做' }).name, '旧项目');
+  // entry 是 zk.mjs（项目钩子，跑 zk hook <事件>）或 global-hook.mjs（全局钩子，跑 global-hook.mjs <事件>）
+  const run = (entry, event, session, { input = {}, env = {}, cwd = ext } = {}) => {
+    const args = entry === 'global' ? [path.join(f.home, 'lib/global-hook.mjs'), event] : [path.join(f.home, 'lib/zk.mjs'), 'hook', event];
+    return execFileSync(process.execPath, args,
+      { cwd, env: { ...f.env, ...env }, input: JSON.stringify({ session_id: session, cwd, ...input }), encoding: 'utf8' });
+  };
+  const context = (out) => (out ? JSON.parse(out).hookSpecificOutput?.additionalContext || '' : '');
+  const hook = (event, session, opts) => context(run('zk', event, session, opts));
+  const mark = (session) => path.join(f.C.STATE, 'start-brief', `${session}.txt`);
+  return { ...f, ext, run, context, hook, mark, zkPath: path.join(f.home, 'bin', 'zk') };
+}
+
+test('错过开场的对话（文件夹接进中控之前就开着）：在 General 外面的，下一条消息补带一次总规则、命令完整路径和对话号；正常开场的和 General 里的不多带', async (t) => {
+  const { C, root, home, hook, mark, zkPath, project } = await missedStartSetup(t);
+  // 技能库里有技能：补带的说明要排在技能清单前面
+  fs.mkdirSync(path.join(C.SKILLS, 'a'), { recursive: true });
+  fs.writeFileSync(path.join(C.SKILLS, 'a', 'SKILL.md'), '---\nname: 技能甲\n---\n');
+
+  // 1. 对话没 start 直接说话：补带说明、总规则、加进来时写的想法、zk 的完整路径和对话号；prompt 钩子里有 CLAUDE_ENV_FILE 时也写上 PATH 和 ZK_SESSION
+  const envFile = path.join(root, 'missed-env');
+  const missed = hook('prompt', 'missed-1', { env: { CLAUDE_ENV_FILE: envFile } });
+  assert.ok(missed.startsWith('（中控的开场说明这个对话没收到或可能没收到，现在补上，照它做）'), missed);
+  assert.match(missed, /团队总规则：主控先分工再派活/);
+  assert.match(missed, /以前做的记账软件\n接着做/);
+  assert.ok(missed.includes(zkPath), missed);
+  assert.ok(missed.includes(path.join(home, 'bin', 'codex-worker')) && missed.includes(path.join(home, 'bin', 'agy-ask')));
+  assert.match(missed, /对话号是 missed-1/);
+  assert.match(missed, /在这个对话里跑 zk、codex-worker、agy-ask，一律用完整路径，并在前面加 ZK_SESSION=missed-1/);
+  assert.ok(missed.includes(`ZK_SESSION=missed-1 '${zkPath}' task list`));
+  assert.ok(missed.indexOf('开场说明这个对话没收到') < missed.indexOf('团队总规则：'), '说明在总规则前面');
+  assert.ok(missed.includes('技能甲') && missed.indexOf('开场说明这个对话没收到') < missed.indexOf('技能甲'), '说明在技能清单前面');
+  assert.ok(fs.existsSync(mark('missed-1')));
+  const envText = fs.readFileSync(envFile, 'utf8');
+  assert.ok(envText.split('\n').includes('export ZK_SESSION=missed-1'));
+  assert.ok(envText.includes(path.join(home, 'bin')));
+  // 同一个对话再说话：不再带，环境文件也不再写
+  const again = hook('prompt', 'missed-1', { env: { CLAUDE_ENV_FILE: envFile } });
+  assert.doesNotMatch(again, /团队总规则|开场说明这个对话没收到|以前做的记账软件/);
+  assert.equal(fs.readFileSync(envFile, 'utf8'), envText);
+  assert.equal(C.readSessionState('missed-1').project, '旧项目');
+
+  // 2. 正常开场的对话：start 带总规则（不带补上的说明），之后说话不带，也不在 prompt 时写环境文件
+  const started = hook('start', 'normal-1');
+  assert.match(started, /团队总规则：主控先分工再派活/);
+  assert.match(started, /以前做的记账软件\n接着做/);
+  assert.doesNotMatch(started, /开场说明这个对话没收到/);
+  assert.ok(fs.existsSync(mark('normal-1')));
+  const normalEnv = path.join(root, 'normal-env');
+  assert.doesNotMatch(hook('prompt', 'normal-1', { env: { CLAUDE_ENV_FILE: normalEnv } }), /团队总规则|开场说明这个对话没收到/);
+  assert.equal(fs.existsSync(normalEnv), false);
+
+  // 3. 压缩、恢复、清空后的 SessionStart 也记标记：之后说话不补
+  for (const source of ['compact', 'resume', 'clear']) {
+    const s = `${source}-1`;
+    hook('start', s, { input: { source } });
+    assert.ok(fs.existsSync(mark(s)), source);
+    assert.doesNotMatch(hook('prompt', s), /团队总规则|开场说明这个对话没收到/, source);
+  }
+
+  // 4. General 里面的项目（甲）：没 start 直接说话也不补（Claude 自己会读 General/CLAUDE.md），只写上标记
+  const inside = hook('prompt', 'inside-1', { cwd: project });
+  assert.doesNotMatch(inside, /团队总规则|开场说明这个对话没收到/);
+  assert.equal(C.readSessionState('inside-1').project, '甲');
+  assert.ok(fs.existsSync(mark('inside-1')));
+});
+
+test('错过开场的对话由全局钩子接着管（autolinked）：全局钩子补带一次，项目钩子见到它直接退出，不补两遍、不记两遍', async (t) => {
+  const { C, ext, run, context, mark } = await missedStartSetup(t);
+  // 全局钩子接上过的对话，没有 start-brief 标记
+  fs.mkdirSync(C.AUTOLINKED, { recursive: true });
+  fs.writeFileSync(path.join(C.AUTOLINKED, 'gmissed1'), String(Date.now()));
+  const env = { CLAUDE_PROJECT_DIR: ext };
+
+  const out = context(run('global', 'prompt', 'gmissed1', { env }));
+  assert.equal(out.split('开场说明这个对话没收到').length - 1, 1, out);
+  assert.equal(out.split('团队总规则：主控先分工再派活').length - 1, 1, out);
+  assert.match(out, /对话号是 gmissed1/);
+  assert.ok(fs.existsSync(mark('gmissed1')));
+
+  // 项目钩子跑同一个对话：什么都不输出，事件只有全局钩子记的那一条
+  assert.equal(run('zk', 'prompt', 'gmissed1', { env }), '');
+  assert.deepEqual(C.recentEvents().filter((e) => e.session === 'gmissed1').map((e) => e.event), ['prompt']);
+  // 全局钩子再收到这个对话的消息：不再补
+  assert.doesNotMatch(context(run('global', 'prompt', 'gmissed1', { env })), /开场说明这个对话没收到|团队总规则/);
+});
