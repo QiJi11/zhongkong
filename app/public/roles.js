@@ -42,7 +42,11 @@
   function dispatchNoteFor(engine, mode) {
     const who = `派给它时，中控在后台用 ${S.engines?.[engine]?.label || ENGINE_NAME[engine] || engine} 跑${engine === 'claude' ? '这里选的模型' : ''}`;
     if (mode === 'write') return `${who}，在独立的副本里改文件，采纳了才合并。${engine === 'codex' ? '' : '它跑不了命令，测试由主控验收时跑。'}`;
-    return `${who}，只读：只看文件，不改文件。${engine === 'gemini' ? '万一改了会在「待处理」里提醒你。' : ''}`;
+    if (engine === 'claude' && ['read', 'consult', 'plan', 'copy', 'ask'].includes(mode)) {
+      return `${who}，只读：看文件、能上网搜索，白名单里的网站能打开读全文，不改文件。`;
+    }
+    if (engine === 'gemini') return `${who}，只读：看文件、能上网搜索，不能打开网页读全文，不改文件。万一改了会在「待处理」里提醒你。`;
+    return `${who}，只读：只看文件，不改文件。`;
   }
   function roleImpactNoteFor(engine, mode, roleId, isMain) {
     if (mode !== 'self') return dispatchNoteFor(engine, mode);

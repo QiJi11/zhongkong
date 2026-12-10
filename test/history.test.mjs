@@ -55,6 +55,10 @@ test('Gemini 合并步骤，只加本单 DONE 助手用量，保留 ERROR 和 re
   assert.deepEqual(parsed.steps.map((s) => [s.ok,s.error]), [[true,null],[false,'原始错误'],[false,'步骤状态 ERROR']]);
   assert.equal(skillUses(parsed.steps, scope)[0].status, 'used-asked');
   assert.equal(parseGemini(lines({ event: 'result', result: { usage } })).usage, null);
+  for (const tool_name of ['read_url_content', 'open_browser_url', 'search_web']) {
+    const web = parseGemini(lines(step(1, 'DONE', 'tool', { tool_name })));
+    assert.equal(web.steps[0].text, '查网页', tool_name);
+  }
 });
 
 test('技能区分点名、分配、未读、未授权、读取报错、内置和旧记录', () => {

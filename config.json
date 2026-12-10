@@ -10,7 +10,7 @@
     "model": "gemini-4-neon-high",
     "planModel": "gemini-4-neon-xhigh",
     "writeSettings": { "permissions": { "allow": ["read_file(*)"], "deny": ["command(*)"] } },
-    "readSettings": { "permissions": { "allow": ["read_file(*)"], "deny": ["command(*)"] } }
+    "readSettings": { "permissions": { "allow": ["read_file(*)"], "deny": ["command(*)", "read_url(*)", "execute_url(*)"] } }
   },
   "sessions": { "staleHours": 4 },
   "projects": { "ignore": ["zhongkong222"] },

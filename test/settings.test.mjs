@@ -66,6 +66,8 @@ test('GET /api/config 按 默认 ← detected ← config.json ← state/settings
   assert.deepEqual(config.failover.writeOrder, ['gemini', 'codex', 'claude']);
   assert.equal(config.pause.threshold, 90);
   assert.deepEqual(config.projects.ignore, ['zhongkong222']);
+  assert.ok(config.research.webFetchDomains.includes('github.com'));
+  assert.deepEqual(config.research.webFetchDomains, defaults.research.webFetchDomains);
   assert.deepEqual(config.watchdog, { mainSilentMin: 45, jobSilentMin: 25, permissionRemindMin: 10 });
   assert.equal(config.watchdog.freezeIdleMin, undefined, '页面不暴露冻结提醒间隔');
 
@@ -112,12 +114,14 @@ test('POST /api/config 写入 state/settings.json 且 config.json 字节一字�
     'notify.quiet.enabled': true,
     'notify.quiet.from': '23:00',
     'projects.ignore': ['zhongkong222', '乙'],
+    'research.webFetchDomains': [' DOCS.Example.com ', 'docs.example.com'],
   });
   assert.equal(r1.code, 200);
   assert.equal(r1.body.ok, true);
   assert.equal(r1.body.config.failover.warnAt, 60);
   assert.deepEqual(r1.body.config.notify.quiet, { enabled: true, from: '23:00', to: '08:00' });
   assert.deepEqual(r1.body.config.projects.ignore, ['zhongkong222', '乙']);
+  assert.deepEqual(r1.body.config.research.webFetchDomains, ['docs.example.com']);
 
   assert.deepEqual(fs.readFileSync(cfgPath), cfgBytesBefore, '保存后 config.json 字节必须完全不变');
 
@@ -133,6 +137,7 @@ test('POST /api/config 写入 state/settings.json 且 config.json 字节一字�
     failover: { warnAt: 60 },
     notify: { quiet: { enabled: true, from: '23:00' } },
     projects: { ignore: ['zhongkong222', '乙'] },
+    research: { webFetchDomains: ['docs.example.com'] },
   });
 
   // 立即生效：/api/state 反映新的 warnAt，且「乙」已从项目列表隐藏
@@ -178,6 +183,7 @@ test('POST /api/config 写入 state/settings.json 且 config.json 字节一字�
     'notify.quiet.enabled': false,
     'notify.quiet.from': '22:00',
     'projects.ignore': [],
+    'research.webFetchDomains': r1.body.defaults.research.webFetchDomains,
     'watchdog.mainSilentMin': 30,
     'watchdog.permissionRemindMin': 10,
   });
@@ -261,6 +267,10 @@ test('POST /api/config 校验不合法的值和换人顺序回 400 并写清原�
     [{ 'projects.ignore': ['   '] }, 'projects.ignore', /不能为空/],
     [{ 'projects.ignore': ['a\nb'] }, 'projects.ignore', /换行/],
     [{ 'projects.ignore': [123] }, 'projects.ignore', /文字/],
+    [{ 'research.webFetchDomains': 'a.com' }, 'research.webFetchDomains', /域名列表/],
+    [{ 'research.webFetchDomains': [null] }, 'research.webFetchDomains', /第 1 项必须是文字/],
+    [{ 'research.webFetchDomains': [''] }, 'research.webFetchDomains', /第 1 项不能为空/],
+    [{ 'research.webFetchDomains': ['a.com:8080'] }, 'research.webFetchDomains', /第 1 项.*端口/],
     // 不允许改的键与重复冲突
     [{ port: 9999 }, 'port', /不支持/],
     [{ 'claude.model': 'claude-other' }, 'claude.model', /不支持/],
@@ -504,6 +514,8 @@ test('设置页面接线、用词统一、安全规范、Mac 侧边栏读 settin
   assert.doesNotMatch(settingsJs, /项目经理/, '设置窗口统一叫「主控」，不再混写「项目经理」');
   assert.match(settingsJs, /\/api\/config/);
   assert.match(settingsJs, /\/api\/pick-folder/);
+  assert.match(settingsJs, /buildListSection\('research\.webFetchDomains'/);
+  assert.match(settingsJs, /调研能打开的网站/);
   assert.match(settingsJs, /恢复默认/);
   assert.match(settingsJs, /默认模型（只读）/);
   assert.match(settingsCss, /prefers-reduced-motion:\s*reduce/);
