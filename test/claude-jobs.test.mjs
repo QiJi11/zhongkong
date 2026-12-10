@@ -59,7 +59,7 @@ test('Claude 顾问用职位模型和只读工具，任务图、结果、事件�
   // --settings 关掉项目和用户配置里的钩子：JSON 是单独一个参数；顾问能上网查资料
   assert.deepEqual(args.slice(2), ['--output-format', 'stream-json', '--verbose', '--model', sage.model, '--strict-mcp-config',
     '--settings', '{"disableAllHooks":true}', '--add-dir', C.ROOT, '--tools', 'Read,Glob,Grep,WebSearch,WebFetch',
-    '--allowedTools', 'Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch',
+    '--allowedTools', 'Read', 'Glob', 'Grep', 'WebSearch', ...C.loadConfig().research.webFetchDomains.map((domain) => `WebFetch(domain:${domain})`),
     '--disallowedTools', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', '--effort', 'high']);
   assert.ok(args[1].startsWith(C.readText(path.join(C.RULES, 'CLAUDE-BG.md')) + '\n\n---\n# 你在团队里的职位：大贤者'));
   assert.ok(args[1].endsWith('# 本次：顾问（只读）\n当前目录：' + project + '\n\n问题'));
@@ -241,7 +241,7 @@ test('智能拆解通过主控职位的只读顾问预览，假 Claude 回复经
   assert.equal(background, '1');
   // 拆任务交回的是数据：只看文件，不上网
   assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep');
-  assert.ok(!args.includes('WebSearch') && !args.includes('WebFetch'));
+  assert.ok(!args.slice(2).some((arg) => /WebSearch|WebFetch/.test(arg)));
   assert.ok(args.includes('--strict-mcp-config'));
   for (const s of [userText, '原定验收标准', '"after":[]', '"status":"todo"', '"who":"sage"', '"id":"backend"',
     '"engine":"codex"', path.join(project, 'CLAUDE.md'), '目标、范围、怎样算做完']) assert.ok(args[1].includes(s), s);

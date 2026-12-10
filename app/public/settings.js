@@ -1,5 +1,5 @@
 'use strict';
-// 设置弹窗：通知、免打扰、额度、换人顺序、忽略的项目文件夹、提醒间隔与只读默认模型。
+// 设置弹窗：通知、免打扰、额度、换人顺序、忽略的项目文件夹、调研网站、提醒间隔与只读默认模型。
 // 所有来自后台和用户的文字一律用 textContent（h() 的 text），不拼 innerHTML。
 (() => {
   const FIELDS = [
@@ -17,6 +17,7 @@
     'failover.writeOrder',
     'pause.threshold',
     'projects.ignore',
+    'research.webFetchDomains',
     'watchdog.mainSilentMin',
     'watchdog.jobSilentMin',
     'watchdog.permissionRemindMin',
@@ -289,12 +290,14 @@
     );
   }
 
-  function buildIgnoreSection() {
-    const listEl = h('ul', { class: 'st-ignore-list', 'data-field': 'projects.ignore' });
+  function buildListSection(field, { title, description, placeholder, empty }) {
+    const folders = field === 'projects.ignore';
+    const listEl = h('ul', { class: 'st-ignore-list', 'data-field': field });
     const input = h('input', {
       type: 'text',
       class: 'st-ignore-input',
-      placeholder: '输入文件夹名（或完整路径），回车添加',
+      placeholder,
+      'aria-label': title,
       autocomplete: 'off',
       spellcheck: 'false',
       onkeydown: (e) => {
@@ -305,10 +308,10 @@
       },
     });
 
-    function drawIgnore() {
-      const items = getPath(draft, 'projects.ignore') || [];
+    function drawList() {
+      const items = getPath(draft, field) || [];
       if (!items.length) {
-        fill(listEl, h('li', { class: 'st-ignore-empty', text: '当前没有忽略任何文件夹' }));
+        fill(listEl, h('li', { class: 'st-ignore-empty', text: empty }));
         return;
       }
       fill(
@@ -322,13 +325,13 @@
               type: 'button',
               class: 'btn small danger',
               text: '移除',
-              'aria-label': `移除忽略项 ${item}`,
+              'aria-label': `移除 ${item}`,
               onclick: () => {
                 const next = items.filter((_, i) => i !== idx);
-                setPath(draft, 'projects.ignore', next);
+                setPath(draft, field, next);
                 setError('');
                 updateDirtyBadge();
-                drawIgnore();
+                drawList();
               },
             }),
           ),
@@ -339,20 +342,20 @@
     function addEntry(raw) {
       const s = String(raw || '').trim();
       if (!s) return;
-      const cur = getPath(draft, 'projects.ignore') || [];
-      if (cur.includes(s)) {
-        toast('这个文件夹已经在忽略名单里了');
+      const cur = getPath(draft, field) || [];
+      if (folders ? cur.includes(s) : cur.some((host) => host.toLowerCase() === s.toLowerCase())) {
+        toast(folders ? '这个文件夹已经在忽略名单里了' : '这个域名已经在名单里了');
         input.value = '';
         return;
       }
-      setPath(draft, 'projects.ignore', [...cur, s]);
+      setPath(draft, field, [...cur, s]);
       input.value = '';
       setError('');
       updateDirtyBadge();
-      drawIgnore();
+      drawList();
     }
 
-    const pickBtn = h('button', {
+    const pickBtn = folders ? h('button', {
       type: 'button',
       class: 'btn',
       text: '选择文件夹…',
@@ -363,26 +366,26 @@
         try {
           const r = await api('/api/pick-folder', { method: 'POST', body: { purpose: 'ignore' } });
           if (r.cancelled) return;
-          if (r.error) return setError(r.error, 'projects.ignore');
+          if (r.error) return setError(r.error, field);
           if (r.path) addEntry(r.path);
         } catch (err) {
-          setError(err.message, 'projects.ignore');
+          setError(err.message, field);
         } finally {
           pickBtn.disabled = false;
           pickBtn.textContent = '选择文件夹…';
         }
       },
-    });
+    }) : null;
 
-    drawIgnore();
+    drawList();
     return h(
       'section',
       { class: 'st-sec' },
       h(
         'div',
         { class: 'st-sec-head' },
-        h('h4', { text: '项目文件夹' }),
-        h('p', { class: 'st-sec-desc', text: '不希望自动接入中控的文件夹名单。可以直接输入文件夹名，也可以从电脑里选择。' }),
+        h('h4', { text: title }),
+        h('p', { class: 'st-sec-desc', text: description }),
       ),
       h(
         'div',
@@ -582,7 +585,14 @@
             orderCard('failover.writeOrder', '写代码的活', '在同一个隔离副本里接着改'),
           ),
         ),
-        buildIgnoreSection(),
+        buildListSection('projects.ignore', {
+          title: '项目文件夹', description: '不希望自动接入中控的文件夹名单。可以直接输入文件夹名，也可以从电脑里选择。',
+          placeholder: '输入文件夹名（或完整路径），回车添加', empty: '当前没有忽略任何文件夹',
+        }),
+        buildListSection('research.webFetchDomains', {
+          title: '调研能打开的网站', description: '调研员这些只读的职位能打开这些网站读全文；其他网站只能搜索、看摘要。别加谁都能建站的域名（比如 github.io）。',
+          placeholder: '输入域名（如 docs.github.com），回车添加', empty: '名单为空，只能搜索、看摘要',
+        }),
         h(
           'section',
           { class: 'st-sec' },
