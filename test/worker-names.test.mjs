@@ -95,3 +95,28 @@ test('动态、任务进程和外派记录保留网络重试时间，接替时�
   assert.ok(run("processSteps({ id: 't20' }).map(s => s.what)").some(s => s.includes('替班') && s.includes(note)));
   assert.equal(run("dispatchCards(jobs).running[0].j.id"), 'b');
 });
+
+test('工单详情按整条链的轮数确认返工，断网续做直接发送 keepRound', async () => {
+  for (const networkError of [true, false]) {
+    const run = page([{ ...original, sessionId: '外派会话', followRound: 1, networkError }]);
+    await run(`
+      let sendResume, submitted, confirmations = 0;
+      globalThis.clearTimeout = avatar = fill = refresh = () => {};
+      h = (tag, attrs = {}) => {
+        if (tag === 'button' && attrs.text === '发送') sendResume = attrs.onclick;
+        return { value: '继续' };
+      };
+      confirmDlg = async () => { confirmations++; return true; };
+      api = async (url, opts) => {
+        if (url.endsWith('/resume')) submitted = opts.body;
+        else if (url.includes('/log?')) return { text: '', next: 0 };
+        else return { job: jobs[0], maxFollowRound: 2 };
+      };
+      openJobId = jobs[0].id;
+      renderJobDetail()
+    `);
+    await run('sendResume()');
+    assert.equal(run('confirmations'), networkError ? 0 : 1);
+    assert.deepEqual({ ...run('submitted') }, networkError ? { text: '继续', keepRound: true } : { text: '继续', force: true });
+  }
+});

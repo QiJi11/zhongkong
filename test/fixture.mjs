@@ -1,5 +1,6 @@
 // 测试共用：把中控的代码复制进一个临时目录（ROOT = 临时目录，ZK_HOME = 临时目录/_zk），不碰真实的 state 和项目
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { once, EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
@@ -15,7 +16,7 @@ const repo = fileURLToPath(new URL('..', import.meta.url));
 delete process.env.ZK_JOB;
 
 export async function fixture(t) {
-  const root = fs.mkdtempSync(path.join(repo, '.history-test-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), '.history-test-'));
   // 后台跑的工单进程可能还在往里写最后几行（ENOTEMPTY）：删的时候多试几次
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const home = path.join(root, '_zk');
