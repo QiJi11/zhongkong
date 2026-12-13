@@ -846,7 +846,7 @@
       const effMode = effectiveMode();
       const list = H.engineModels(st.engine);
       if (!st.model && list[0]?.id) st.model = list[0].id;
-      const modelOpts = list.map((m) => h('option', { value: m.id, text: m.label || prettyModel(m.id) || m.id }));
+      const modelOpts = list.map((m) => h('option', { value: m.id, text: m.label && m.label !== m.id ? m.label : prettyModel(m.id) }));
       if (st.model && !list.some((m) => m.id === st.model)) {
         modelOpts.unshift(h('option', { value: st.model, text: prettyModel(st.model) || st.model }));
       }

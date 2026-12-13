@@ -3,7 +3,7 @@
   "_说明": "改完保存即可，下次派活生效。各项含义见 README.md",
   "claude": { "model": "claude-opus-5-5", "contextWindow": null },
   "codex": {
-    "write": { "model": "gpt-6.2-astra", "effort": "xhigh" },
+    "write": { "model": "gpt-6.3-astra", "effort": "xhigh" },
     "review": { "model": "gpt-6.2-sol", "effort": "xhigh" }
   },
   "gemini": {

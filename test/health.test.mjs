@@ -117,6 +117,37 @@ test('职位模型检查：不在可用列表里标严重并给页面修法（�
   assert.deepEqual(codexOff.map((p) => p.id), ['model:sage', 'model:frontend']);
 });
 
+test('Codex 模型不支持时，职位和外派失败提示先升级，终端给出升级命令，报错显示模型友好名', async (t) => {
+  const f = await fixture(t);
+  const { H } = await load(f);
+  const backend = f.C.loadRoles().find((r) => r.id === 'backend');
+  const model = 'gpt-6.3-astra';
+  const now = at(2026, 12, 7, 9);
+  const job = {
+    id: 'cx-old-cli',
+    kind: 'codex',
+    role: { id: backend.id, name: backend.name },
+    model,
+    status: 'failed',
+    ended: iso(now - HOUR),
+    firstError: `The '${model}' model is not supported when using Codex with a ChatGPT account.`,
+  };
+  const problems = H.runHealthCheck(baseOpts({
+    now,
+    roles: [backend],
+    cachedModels: { codex: [{ id: model, label: model }, ...GOOD_CATALOG.codex] },
+    jobs: [job],
+  }));
+  assert.deepEqual(problems.map((p) => p.id), ['model:backend', 'job:cx-old-cli']);
+  for (const p of problems) {
+    assert.match(p.detail, /'GPT-6\.3 Astra' model is not supported/);
+    assert.match(p.fix, /Codex 命令行可能太旧，先升级到最新版/);
+    assert.doesNotMatch(`${p.title}\n${p.detail}\n${p.fix}`, /gpt-6\.3-astra|codex update/);
+    assert.match(H.formatHealthReport([p]), /命令：codex update\n  命令：zk /);
+  }
+  assert.match(problems[0].title, /GPT-6\.3 Astra/);
+});
+
 test('职位模型检查：最近 3 天模型报错仅查 firstError 与日志致命行；not supported 须同行含 model；summary/warnings 不误报；超 3 天、换模型、跑通、停用不报', async (t) => {
   const f = await fixture(t);
   const { H } = await load(f);
@@ -634,7 +665,11 @@ test('zk health 命令行与 /api/state 的 health 字段：终端带命令、�
   const repFile = FD.reportFile('daily', yesterday);
   fs.mkdirSync(path.dirname(repFile), { recursive: true });
   C.writeJSON(repFile, { id: yesterday, kind: 'daily', status: 'closed' });
-  C.writeJSON(path.join(C.STATE, 'models.json'), { at: Date.now(), ...GOOD_CATALOG });
+  C.writeJSON(path.join(C.STATE, 'models.json'), {
+    at: Date.now(),
+    ...GOOD_CATALOG,
+    codex: [{ id: 'gpt-6.3-astra', label: 'gpt-6.3-astra' }, ...GOOD_CATALOG.codex],
+  });
 
   // 初始健康：zk health 打印「中控自查：一切正常」，/api/state.health 为空
   assert.equal(zk(['health']).trim(), '中控自查：一切正常');
@@ -648,20 +683,20 @@ test('zk health 命令行与 /api/state 的 health 字段：终端带命令、�
   const badOut = zk(['health']);
   assert.match(badOut, /中控自查：发现 1 个问题/);
   assert.match(badOut, /后端大师的模型「gpt-9\.9-ghost」不能用/);
-  assert.match(badOut, /在职位页把「后端大师」换成 GPT-6\.2 Astra/);
-  assert.match(badOut, /命令：zk role set 后端大师 codex --model gpt-6\.2-astra/);
+  assert.match(badOut, /在职位页把「后端大师」换成 GPT-6\.3 Astra/);
+  assert.match(badOut, /命令：zk role set 后端大师 codex --model gpt-6\.3-astra/);
   const badInbox = C.listInbox().find((i) => i.key === 'health:model:backend');
   assert.ok(badInbox);
-  assert.match(badInbox.detail, /在职位页把「后端大师」换成 GPT-6\.2 Astra/);
-  assert.doesNotMatch(badInbox.detail, /zk role set|gpt-6\.2-astra/);
+  assert.match(badInbox.detail, /在职位页把「后端大师」换成 GPT-6\.3 Astra/);
+  assert.doesNotMatch(badInbox.detail, /zk role set|gpt-6\.3-astra/);
 
   // /api/state 包含该健康异常（供职位页标红），文案不含命令和推荐模型 id
   const stBad = (await request('/api/state')).body;
   assert.equal(stBad.health.length, 1);
   assert.equal(stBad.health[0].id, 'model:backend');
   assert.equal(stBad.health[0].role, 'backend');
-  assert.match(stBad.health[0].fix, /在职位页把「后端大师」换成 GPT-6\.2 Astra/);
-  assert.doesNotMatch(`${stBad.health[0].detail}\n${stBad.health[0].fix}`, /zk role set|gpt-6\.2-astra/);
+  assert.match(stBad.health[0].fix, /在职位页把「后端大师」换成 GPT-6\.3 Astra/);
+  assert.doesNotMatch(`${stBad.health[0].detail}\n${stBad.health[0].fix}`, /zk role set|gpt-6\.3-astra/);
 
   // 60 秒缓存验证：职位表和停用状态未变时，刚落盘的新失败单 60 秒内走缓存不重算
   C.saveJob({
@@ -679,7 +714,7 @@ test('zk health 命令行与 /api/state 的 health 字段：终端带命令、�
   fs.rmSync(C.jobFile('cx-cache-probe'), { force: true });
 
   // 用 zk role set 换回可用模型：对应待处理立刻自动关掉，/api/state 缓存因职位表版本变化立即失效
-  zk(['role', 'set', '后端大师', 'codex', '--model', 'gpt-6.2-astra']);
+  zk(['role', 'set', '后端大师', 'codex', '--model', 'gpt-6.3-astra']);
   assert.equal(C.listInbox().find((i) => i.key === 'health:model:backend'), undefined, '改回可用模型后应自动关掉待处理');
   assert.equal(zk(['health']).trim(), '中控自查：一切正常');
   assert.deepEqual((await request('/api/state')).body.health, []);

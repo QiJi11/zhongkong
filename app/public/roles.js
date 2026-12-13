@@ -562,7 +562,7 @@
     const syncModels = () => {
       const list = engineModels(r.engine);
       const listed = list.some((m) => m.id === curModel);
-      const opts = list.map((m) => h('option', { value: m.id, text: m.label || m.id }));
+      const opts = list.map((m) => h('option', { value: m.id, text: m.label && m.label !== m.id ? m.label : prettyModel(m.id) }));
       if (curModel && !listed) opts.unshift(h('option', { value: curModel, text: `${prettyModel(curModel)}（不在列表里）` }));
       opts.push(h('option', { value: OWN, text: '自己填…' }));
       fill(modelSel, opts);

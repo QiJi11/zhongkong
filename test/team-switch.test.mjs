@@ -90,7 +90,7 @@ test('停用 Codex：按干活方式换到别家，主控处理的不动；停�
   assert.deepEqual(T.replacementFor(role(C, 'ideas'), ['gemini']), { engine: 'claude', mode: 'plan', model: OPUS, effort: 'high' });
   assert.deepEqual(T.replacementFor(role(C, 'backend'), ['codex', 'claude']), { engine: 'gemini', mode: 'write', model: 'gemini-4-neon-xhigh' });
   assert.deepEqual(T.replacementFor(role(C, 'frontend'), ['gemini']), { engine: 'claude', mode: 'write', model: OPUS, effort: 'xhigh' });
-  assert.deepEqual(T.replacementFor(role(C, 'frontend'), ['gemini', 'claude']), { engine: 'codex', mode: 'write', model: 'gpt-6.2-astra', effort: 'xhigh' },
+  assert.deepEqual(T.replacementFor(role(C, 'frontend'), ['gemini', 'claude']), { engine: 'codex', mode: 'write', model: 'gpt-6.3-astra', effort: 'xhigh' },
     'Codex 写代码用 config.codex.write');
   assert.deepEqual(T.replacementFor(role(C, 'sage'), ['claude']), { engine: 'gemini', mode: 'consult', model: 'gemini-4-neon-xhigh' });
   assert.deepEqual(T.replacementFor(role(C, 'sage'), ['claude', 'gemini']), { engine: 'codex', mode: 'consult', model: 'gpt-6.2-sol', effort: 'xhigh' },
@@ -134,11 +134,11 @@ test('停用 Codex：按干活方式换到别家，主控处理的不动；停�
   const rec = C.enginesOff().codex;
   assert.ok(rec.at > 0);
   assert.deepEqual(rec.changed.map((c) => c.id).sort(), Object.keys(expect).sort());
-  assert.deepEqual(rec.changed.find((c) => c.id === 'backend').from, { engine: 'codex', mode: 'write', model: 'gpt-6.2-astra', effort: 'xhigh' });
+  assert.deepEqual(rec.changed.find((c) => c.id === 'backend').from, { engine: 'codex', mode: 'write', model: 'gpt-6.3-astra', effort: 'xhigh' });
   const plans = T.listPlans();
   assert.equal(plans.length, 1);
   assert.deepEqual([plans[0].id, plans[0].name, plans[0].auto], [rec.plan, '停用 Codex 之前', 'engine-off']);
-  assert.deepEqual(plans[0].assign.backend, { engine: 'codex', mode: 'write', model: 'gpt-6.2-astra', effort: 'xhigh' });
+  assert.deepEqual(plans[0].assign.backend, { engine: 'codex', mode: 'write', model: 'gpt-6.3-astra', effort: 'xhigh' });
   assert.equal(Object.keys(plans[0].assign).length, before.length);
 
   // 事件和小决定
@@ -649,7 +649,7 @@ test('网页接口：/api/state 带 enginesOff 和 teamPlans；停用 dry-run �
   assert.deepEqual(Object.keys(dry.body).sort(), ['changed', 'engine', 'ok']);
   const backend = dry.body.changed.find((c) => c.id === 'backend');
   assert.deepEqual(backend, { id: 'backend', name: '后端大师',
-    from: { engine: 'codex', mode: 'write', model: 'gpt-6.2-astra', effort: 'xhigh' }, to: { engine: 'claude', mode: 'write', model: OPUS, effort: 'xhigh' } });
+    from: { engine: 'codex', mode: 'write', model: 'gpt-6.3-astra', effort: 'xhigh' }, to: { engine: 'claude', mode: 'write', model: OPUS, effort: 'xhigh' } });
   assert.equal(C.rolesVersion(), v0);
   assert.deepEqual(C.enginesOff(), {});
 

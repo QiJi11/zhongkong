@@ -121,8 +121,6 @@ test('08:00 出报，经真实职位入口派两次（模型拿不到原话、�
   const server = await import(path.join(f.home, 'app/server.mjs'));
   C.writeJSON(path.join(f.project, C.PROJECT_META), { code: f.home });
   assert.equal(C.projectOf(f.financeDir), '甲', '代码目录本来会被归到项目，报表派活要显式留空');
-  // 默认职位表里已经有首席财务官：换成测试用的这一份
-  C.saveRoles([...C.loadRoles().filter((r) => r.id !== 'cfo' && r.name !== '首席财务官'), { id: 'cfo', name: '首席财务官', engine: 'codex', mode: 'read', model: 'gpt-6.2-astra' }]);
   // 提醒指向一项失败的外派任务：模型只拿到它的编号，页面按编号在本地报表里找回原文跳到历史
   const cfoTip = { ...cfo, tips: [{ fact: '一项外派任务失败。', action: '先看失败原因。', ref_id: 'cx-secret' }] };
   const copyTip = { ...copy, tips: [{ text: '有一项失败了，先看原因。', ref_id: 'cx-secret' }] };
@@ -206,7 +204,7 @@ console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSO
     assert.equal(j.role.id, key === 'cfo' ? 'cfo' : 'copywriter');
   }
   const args = C.readJSON(path.join(f.financeDir, 'cfo-args-daily.json'));
-  assert.equal(args[args.indexOf('-m') + 1], 'gpt-6.2-astra');
+  assert.equal(args[args.indexOf('-m') + 1], 'gpt-6.3-astra');
   assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only');
   assert.deepEqual(C.readJSON(args[args.indexOf('--output-schema') + 1]), f.cfoSchema);
   const payload = (s) => JSON.parse(s.split('\n本期数据\n')[1]);
