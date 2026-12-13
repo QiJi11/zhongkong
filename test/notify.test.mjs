@@ -126,7 +126,9 @@ test('退回 osascript 时带上小标题（没有小标题就不写）', (t) =>
   assert.deepEqual(second.args.slice(-2), ['标题', '正文']);
 });
 
-test('命令行：前两个不带名字的是标题和正文，--sender、--subtitle、--link 各跟一个值', () => {
+test('命令行：前两个不带名字的是标题和正文，--sender、--engine、--subtitle、--link 各跟一个值', () => {
+  assert.deepEqual(parseSend(['标题', '正文', '--sender', 'temp', '--engine', 'gemini']),
+    { title: '标题', body: '正文', sender: 'temp', engine: 'gemini' });
   assert.deepEqual(parseSend(['标题', '正文', '--sender', 'copywriter', '--link', 'project=中控&view=now']),
     { title: '标题', body: '正文', sender: 'copywriter', link: 'project=中控&view=now' });
   assert.deepEqual(parseSend(['--subtitle', '小', '标题']), { title: '标题', body: undefined, subtitle: '小' });
@@ -156,7 +158,7 @@ function avatarHome(t, roles) {
 test('职位头像小图用哪张图、怎么裁：选了库里的用库里的 face，上传的按 cover 加上下位置，没选的用那家工具的默认头像', (t) => {
   const { home, dir } = avatarHome(t, [
     { id: 'a', engine: 'gemini', color: '#8a4fd1' },
-    { id: 'b', engine: 'claude', image: 'ai-gemini.webp', color: 'red' },
+    { id: 'b', engine: 'claude', image: 'ai-gemini.webp', imagePicked: true, color: 'red' },
     { id: 'c', engine: 'claude', image: 'role-r1-1.png', focus: 35, color: '#123456' },
     { id: 'd', engine: 'codex', image: 'ai-missing.webp' },
     { id: 'e', engine: 'claude', image: 'role-r1-1.png' },

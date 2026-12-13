@@ -112,7 +112,7 @@
     const cov = S.covers?.[r.id];
     if (cov) {
       const tip = cov.until ? `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` : `现在由${standIn(cov.engine)}顶班`;
-      tags.push(h('span', { class: 'tag cover', text: `${tempName()}顶班`, title: tip }));
+      tags.push(h('span', { class: 'tag cover', text: `${standIn(cov.engine)}顶班`, title: tip }));
     }
     const model = prettyModel(r.model);
     const baseTip = [model, r.modeLabel].filter(Boolean).join(' · ');
@@ -385,7 +385,7 @@
     const r = role
       ? { ...(cur || clean(role)) }
       : { id: 'r' + Math.random().toString(16).slice(2, 8), name: '', engine: initEngine, mode: 'read', model: initModel, ...(initEffort ? { effort: initEffort } : {}), color: COLORS[(S.roles.length + 3) % COLORS.length], desc: '' };
-    const av = { library: null, dataUrl: null, reset: false, focus: role?.focus ?? 20, url: role?.avatarUrl || null, crop: role?.crop || null };
+    const av = { library: null, dataUrl: null, reset: false, focus: role?.focus ?? 20 };
     const lib = S.avatarLibrary || [];
     const form = $('roleForm');
 
@@ -395,16 +395,13 @@
       portrait.parentElement?.style.setProperty('--tint', r.color);
       portrait.style.setProperty('--tint', r.color);
       fig.style.backgroundImage = '';
-      if (av.dataUrl) setBg(fig, av.dataUrl, ['cover', 50, av.focus]);
-      else if (av.library) {
-        const l = lib.find((x) => x.file === av.library);
-        if (l) setBg(fig, l.url, l.crop.card);
-      } else if (av.reset || !av.url) {
-        const l = lib.find((x) => x.engine === r.engine) || lib[0];
-        if (l) setBg(fig, l.url, l.crop.card);
-      } else setBg(fig, av.url, role?.customAvatar && !lib.some((x) => av.url.endsWith(encodeURIComponent(x.file))) ? ['cover', 50, av.focus] : av.crop?.card);
-      focusRow.hidden = !(av.dataUrl || (role?.customAvatar && role?.image && !lib.some((x) => x.file === role.image) && !av.library && !av.reset));
-      libBox.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.file === (av.library || (!av.reset && !av.dataUrl ? role?.image : null))));
+      const preview = roleOnEngine(av.reset || !role ? { id: r.id } : role, r.engine);
+      const selected = lib.find((x) => av.library ? x.file === av.library : x.url === preview.avatarUrl);
+      const uploaded = !av.library && !av.reset && role?.customAvatar && !selected;
+      focusRow.hidden = !(av.dataUrl || uploaded);
+      if (av.dataUrl || uploaded) setBg(fig, av.dataUrl || preview.avatarUrl, ['cover', 50, av.focus]);
+      else setBg(fig, selected?.url || preview.avatarUrl, selected?.crop.card || preview.crop?.card);
+      libBox.querySelectorAll('button').forEach((b) => b.classList.toggle('on', !av.dataUrl && b.dataset.file === selected?.file));
     };
 
     const libBox = h(

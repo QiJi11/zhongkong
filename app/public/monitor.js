@@ -33,7 +33,6 @@ async function loadFeed(force) {
 const evTime = (e) => (typeof e.t === 'number' ? e.t : new Date(e.t).getTime());
 const roleRef = (ref) => (ref?.id ? roleById(ref.id) || ref : null);
 const jobById = (id) => (id ? S.jobs.find((j) => j.id === id) : null) || null;
-const evRole = (e) => roleRef(e.role) || roleForJob(jobById(e.job) || { kind: e.kind, mode: e.mode });
 const TASK_ST = { todo: '待开始', doing: '进行中', review: '待验收', done: '已完成', blocked: '已卡住' };
 const KIND_TEXT = { 'claude:consult': '出建议', 'codex:write': '写代码', 'codex:review': '审查', 'codex:read': '调研', 'gemini:plan': '出方案', 'gemini:copy': '看文案', 'gemini:ask': '咨询' };
 // 按位子的干活方式说（接替的外派任务是别家坐上来，干的还是这个位子的活）
@@ -44,11 +43,16 @@ const tempName = () => roleById('temp')?.name || '小时工';
 // 「小时工」或「小时工（Gemini）」：接手的是 Claude 只写名字，别家在括号里带上是哪一家
 const standIn = (engine) => (engine && engine !== 'claude' ? `${tempName()}（${engineText(engine)}）` : tempName());
 const isCover = (j) => !!j?.coveringFor;
-const tempRole = () => roleById('temp') || { id: 'temp', name: tempName() };
+// 归属、统计看 seatRole。jobWorker 只用于显示这次干活的人。
 const seatRole = (j) => roleRef(j.role) || roleForJob({ kind: j.coveringFor || j.kind, mode: j.mode });
 const seatName = (j, engine) => seatRole(j)?.name || j.role?.name || engineText(engine);
-const jobWorker = (j) => (isCover(j) ? tempRole() : roleForJob(j));
-const jobWorkerName = (j) => (isCover(j) ? standIn(j.kind) : jobWorker(j)?.name || seatName(j, j.kind));
+function jobWorker(j) {
+  if (!isCover(j)) return roleOnEngine(seatRole(j), j.kind);
+  const { avatarUrl, faceUrl, crop, color } = roleOnEngine(roleById('temp') || { id: 'temp' }, j.kind);
+  return { id: `stand-in:${j.kind}`, name: standIn(j.kind), engine: j.kind, color, avatarUrl, faceUrl, crop };
+}
+const jobWorkerName = (j) => jobWorker(j)?.name || seatName(j, j.kind);
+const coverLabel = (j) => isCover(j) ? `${standIn(j.kind)}顶班` : '';
 const coverText = (j) => (isCover(j) ? `接替${seatName(j, j.coveringFor)}` : '');
 const coverSuffix = (j) => (isCover(j) ? `（${coverText(j)}）` : '');
 function handText(j) {
@@ -57,10 +61,8 @@ function handText(j) {
   const prev = jobById(j.substituteFor);
   return prev?.quota?.reason ? `${hand}（${engineText(prev.kind)} ${prev.quota.reason}，换${standIn(j.kind)}接着做）` : hand;
 }
-const evWorker = (e) => {
-  const j = jobById(e.job);
-  return isCover(j) ? { ...jobWorker(j), name: jobWorkerName(j) } : evRole(e);
-};
+const eventJob = (e) => jobById(e.job) || e;
+const evWorker = (e) => jobWorker(eventJob(e));
 const jobKindBase = (j) => j.mode === 'review' && j.round ? `第 ${j.round} 轮审查` : KIND_TEXT[`${j.kind}:${j.mode}`] || MODE_TEXT[j.mode] || '处理任务';
 const jobKindText = (j) => jobKindBase(j) + coverSuffix(j);
 // 排队的原因：工具停用 / 额度暂停（历史调用记录只带 statusNote、不带 queueReason，排队中时顺带认出来）
@@ -102,7 +104,7 @@ function eventLine(e, mainRecent = false) {
     case 'notification':
       return e.waitKind === 'permission' ? { who: main, text: `等你批准${e.message ? '：' + firstLine(e.message, 60) : ''}`, cls: 'ask' } : null;
     case 'dispatch': {
-      const j = jobById(e.job);
+      const j = eventJob(e);
       const to = evWorker(e);
       const text = j?.title || e.text || '';
       const task = e.round ? `第 ${e.round} 轮审查` : mainRecent ? text : firstLine(text, 70);
@@ -132,15 +134,18 @@ function eventLine(e, mainRecent = false) {
       // 有人倒下了：同一个位子换一家接着做（没人能接就先停下，进待处理）
     {
       // 主语是职位，额度是哪一家的放在后面当补充；接手的人写小时工
-      const r = evRole(e);
-      const down = `${r?.name || engineText(e.from)}的 ${engineText(e.from)} ${e.reason || '额度用完了'}`;
+      // 头像用实际倒下的那一家；文字的主语用原职位（倒下的那一单本身是顶班单时，也写被顶的职位）
+      const r = evWorker(e);
+      const j = eventJob(e);
+      const seat = seatName(j, j.coveringFor || e.from);
+      const down = `${seat || engineText(e.from)}的 ${engineText(e.from)} ${e.reason || '额度用完了'}`;
       return e.to
         ? { who: r, text: `${down}，换${standIn(e.to)}接着做${tid}`, cls: 'ask' }
         : { who: r, text: `${down}，别家也接不了，先停下${tid}`, cls: 'bad' };
     }
     case 'adopt':
     case 'discard': {
-      const name = (evWorker(e)?.name || '') + coverSuffix(jobById(e.job));
+      const name = (evWorker(e)?.name || '') + coverSuffix(eventJob(e));
       return e.event === 'adopt'
         ? { who: main, text: `采纳了${name}的改动${tid}`, cls: 'good' }
         : { who: main, text: `放弃了${name}的改动${tid}` };
@@ -185,7 +190,7 @@ function eventLine(e, mainRecent = false) {
       return null;
     case 'watchdog': {
       // 进度监控（代码里叫 watchdog）：外派任务的事件带着那一项的职位；主控对话、进程退出的没有，算在「进度监控」名下
-      const who = (jobById(e.job) ? evWorker(e) : roleRef(e.role)) || { name: '进度监控' };
+      const who = (e.job ? evWorker(e) : roleRef(e.role)) || { name: '进度监控' };
       const why = e.reason ? firstLine(e.reason, 90) : '';
       if (e.action === 'retry') return { who, text: `超时后自动重试了一次${why ? `（${why}）` : ''}`, cls: 'bad' };
       if (e.action === 'report') return { who, text: `检测到异常并已报告给你${why ? '：' + why : ''}`, cls: 'bad' };

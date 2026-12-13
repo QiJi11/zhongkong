@@ -109,7 +109,6 @@
   const ctxColor = (p) => (p >= 90 ? 'var(--q-hot)' : p >= 80 ? 'var(--q-warn)' : 'var(--q-ok)');
   const ctxWord = (p) => (p >= 90 ? '快满了' : p >= 80 ? '偏高' : '');
   const skillName = (id) => (S.skills || []).find((s) => s.id === id)?.name || id;
-  const roleOf = (ref) => roleById(typeof ref === 'string' ? ref : ref?.id);
   // 文字里的主目录写成 ~（读过项目信息才知道主目录，不知道就原样）
   function homeShort(text) {
     const home = infoCache.get('__home');
@@ -157,10 +156,10 @@
   }
 
   // ---------- 一条调用 ----------
-  // 调用记录换成外派任务的样子，接替的（有 coveringFor）按小时工算（monitor.js 的 jobWorker 那一套）
-  const callJob = (c) => ({ role: c.role, kind: c.engine, mode: c.mode, coveringFor: c.coveringFor });
+  // 筛选与统计仍用原职位。单条调用、技能使用和上下文显示实际干活的人。
+  const callJob = (c) => ({ role: typeof c.role === 'string' ? { id: c.role } : c.role, kind: c.engine, mode: c.mode, coveringFor: c.coveringFor });
   const callRole = (c) => (c.kind === 'turn' ? mainRole() : jobWorker(callJob(c)));
-  const callName = (c) => (c.kind === 'turn' ? `主控 · 第 ${c.turn} 轮` : isCover(c) ? jobWorkerName(callJob(c)) + coverSuffix(callJob(c)) : callRole(c)?.name || c.role?.name || ENGINE_NAME[c.engine] || '');
+  const callName = (c) => (c.kind === 'turn' ? `主控 · 第 ${c.turn} 轮` : jobWorkerName(callJob(c)) + coverSuffix(callJob(c)));
   const kindText = (c) => KIND_TEXT[`${c.engine}:${c.mode}`] || MODE_TEXT[c.mode] || c.mode || '';
   function callStatus(c) {
     if (c.kind === 'turn') return c.ended ? { cls: 'done', text: '已完成' } : { cls: 'running', text: '进行中' };
@@ -314,7 +313,7 @@
 
   // ---------- 技能记录 ----------
   const skillKey = (s) => s.id || `builtin:${s.name}`;
-  const useRole = (u) => (String(u.callId || '').startsWith('cl-') ? mainRole() : roleOf(u.role));
+  const useRole = (u) => (String(u.callId || '').startsWith('cl-') ? mainRole() : callRole(u));
   const isBadUse = (u) => ['warn', 'bad'].includes(SKILL_ST[u.status]?.[1]);
   // 职位、工具、仅看异常由后台筛好；这里只按点中的技能卡和搜索再筛
   function filteredUses() {
@@ -324,7 +323,7 @@
     return (d?.uses || []).filter((u) => {
       const r = useRole(u);
       if (f.skill && skillKey(u) !== f.skill) return false;
-      if (q && ![u.name, u.evidence, u.callId, u.project, r?.name].some((x) => String(x || '').toLowerCase().includes(q))) return false;
+      if (q && ![u.name, u.evidence, u.callId, u.project, r?.name, roleById(u.role)?.name].some((x) => String(x || '').toLowerCase().includes(q))) return false;
       return true;
     });
   }
@@ -369,7 +368,7 @@
           'div',
           { class: 'su-who' },
           avatar(r),
-          h('span', { text: isTurn ? '主控' : r?.name || '' }),
+          h('span', { text: isTurn ? '主控' : callName(u) }),
           h('span', { class: 'hc-meta', text: u.project || '未归属项目' }),
           u.callId ? h('button', { class: 'link mono', type: 'button', text: u.callId, title: '在调用记录里打开这条记录', onclick: () => gotoCall(u.callId) }) : null,
         ),
@@ -470,9 +469,7 @@
   // ---------- 上下文 ----------
   function ctxRow(x) {
     const p = pctOf(x) ?? x.pct;
-    // 进行中的外派任务是接替的（页面上的外派任务里有 coveringFor）：按小时工显示
-    const j = x.kind === 'job' ? jobById(x.id) : null;
-    const r = x.kind === 'job' ? (isCover(j) ? jobWorker(j) : roleOf(x.role)) : mainRole();
+    const r = x.kind === 'job' ? callRole(x) : mainRole();
     const word = ctxWord(p);
     const li = h(
       'li',
@@ -484,7 +481,7 @@
         h(
           'div',
           {},
-          h('b', { text: x.kind === 'session' ? '主控对话' : `${isCover(j) ? jobWorkerName(j) + coverSuffix(j) : r?.name || ''}的外派任务` }),
+          h('b', { text: x.kind === 'session' ? '主控对话' : `${callName(x)}的外派任务` }),
           h('small', { text: [x.project || '未归属项目', x.kind === 'job' ? x.id : null, x.t ? `${ago(x.t)}的数据` : null].filter(Boolean).join(' · ') }),
         ),
       ),

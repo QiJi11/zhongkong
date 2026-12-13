@@ -609,13 +609,19 @@ test('首席财务官换成 Claude 只读也能出报表：单号 cc- 开头，�
   assert.match(failOut(() => f.zk(['role', '文案高手', fin, '写文字'], undefined, { ZK_FINANCE_JOB: 'cc-1207-100002-abcd' })), /报表职位或外派任务参数不正确/);
 
   // 停用前就开着的会：下一次起席位前当场换人，清掉会话号，不再起 Codex
+  const dir = path.join(f.home, 'avatars');
+  fs.mkdirSync(dir);
+  for (const file of ['ai-chatgpt-backend.webp', 'ai-claude-backend.webp', 'ai-claude.webp']) fs.writeFileSync(path.join(dir, file), file);
+  C.writeJSON(path.join(dir, 'library.json'), { 'ai-claude.webp': { engine: 'claude' } });
   const M = await import(pathToFileURL(path.join(f.home, 'lib/meeting.mjs')));
   const early = M.getMeeting(M.startMeeting({ project: null, topic: '早开的会', brief: '前情' }).id);
   const earlyBackend = early.meta.seats.find((x) => x.seat === 'backend');
   assert.equal(earlyBackend.engine, 'codex');
+  assert.equal(earlyBackend.image, 'ai-chatgpt-backend.webp');
   Object.assign(earlyBackend, { sessionId: 'codex-meeting-session', lastSeenSeq: 3 });
   T.engineOff('codex');
   assert.equal(early.swapIfOff(earlyBackend, C.loadConfig()), true);
+  assert.equal(earlyBackend.image, 'ai-claude-backend.webp');
   assert.deepEqual([earlyBackend.engine, earlyBackend.model, earlyBackend.effort, earlyBackend.sessionId, earlyBackend.lastSeenSeq, earlyBackend.swappedFrom, earlyBackend.swapNote],
     ['claude', OPUS, null, null, 0, 'codex', 'Codex 停用中，这次换 Claude 来坐']);
   assert.equal(M.commandFor(earlyBackend, { text: '发言', images: [] }, C.loadConfig()).cmd, fake.claude, '起的是 Claude');
@@ -628,6 +634,8 @@ test('首席财务官换成 Claude 只读也能出报表：单号 cc- 开头，�
   for (const s of ['backend', 'gate']) {
     assert.deepEqual([seat(s).engine, seat(s).model, seat(s).swappedFrom, seat(s).swapNote], ['claude', OPUS, 'codex', 'Codex 停用中，这次换 Claude 来坐'], s);
   }
+  assert.equal(seat('backend').image, 'ai-claude-backend.webp');
+  assert.equal(seat('gate').image, 'ai-claude.webp');
   assert.equal(seat('ideas').engine, 'gemini');
   assert.equal(seat('ideas').swappedFrom, undefined);
   assert.equal(seat('pm').engine, 'claude');

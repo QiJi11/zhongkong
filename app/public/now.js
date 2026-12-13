@@ -313,7 +313,7 @@ function dispatchCards(jobs) {
             ? ['bad', '需要人工干预']
             : networkNote(j) ? ['wait', j.statusNote]
             : j.substitutedBy
-            ? ['wait', `已换${tempName()}接着做`]
+            ? ['wait', `已换${standIn(jobById(j.substitutedBy)?.kind)}接着做`]
             : j.status === 'queued'
             ? ['wait', queueText(j)]
             : j.status === 'failed'
@@ -473,8 +473,8 @@ function dispatchCards(jobs) {
     if (!visible) return;
     await loadFeed();
     const p = currentProject();
-    const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, j.queueReason, j.statusNote, recentJob(j)]);
-    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, S.inbox.map((i) => [i.id, i.relayedAt]), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roles.map((r) => [r.id, r.name, r.avatarUrl, r.faceUrl, r.crop?.face])]);
+    const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.kind, j.coveringFor, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, j.queueReason, j.statusNote, recentJob(j)]);
+    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, S.inbox.map((i) => [i.id, i.relayedAt]), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face])]);
     if (s !== sig || force) {
       sig = s;
       render();

@@ -82,40 +82,9 @@
     }, ms);
   }
 
-  // 补齐展示字段（以防后台返回未带头像/标签的原始职位对象），立刻重画不闪烁
-  function enrichRole(r, prev) {
-    if (!r || typeof r !== 'object') return r;
-    const out = { ...r };
-    if (out.readOnly === undefined) out.readOnly = out.mode !== 'write' && out.mode !== 'self';
-    if (!out.engineLabel) out.engineLabel = S.engines?.[out.engine]?.label || ENGINE_NAME[out.engine] || out.engine;
-    if (!out.modeLabel) out.modeLabel = SHORT_MODE_LABEL[out.mode] || out.mode;
-    if (out.avatarUrl === undefined) {
-      const lib = S.avatarLibrary || [];
-      let av = null;
-      if (out.image) {
-        const hit = lib.find((x) => x.file === out.image);
-        if (hit) av = { avatarUrl: hit.url, faceUrl: hit.faceUrl, crop: hit.crop, customAvatar: true };
-        else if (prev?.image === out.image && prev.avatarUrl) {
-          av = { avatarUrl: prev.avatarUrl, faceUrl: prev.faceUrl, crop: prev.crop, customAvatar: prev.customAvatar };
-        }
-      }
-      if (!av) {
-        const d = lib.find((x) => x.engine === out.engine) || lib[0];
-        av = d
-          ? { avatarUrl: d.url, faceUrl: d.faceUrl, crop: d.crop, customAvatar: false }
-          : { avatarUrl: null, faceUrl: null, crop: null, customAvatar: false };
-      }
-      Object.assign(out, av);
-    }
-    return out;
-  }
-
   function applyState(res) {
     if (!res || typeof res !== 'object') return;
-    if (Array.isArray(res.roles)) {
-      const prevById = new Map((S.roles || []).map((r) => [r.id, r]));
-      S.roles = res.roles.map((r) => enrichRole(r, prevById.get(r.id)));
-    }
+    if (Array.isArray(res.roles)) S.roles = res.roles;
     if (res.version != null) S.rolesVersion = res.version;
     if (res.enginesOff !== undefined) {
       S.enginesOff = res.enginesOff || {};
@@ -251,11 +220,11 @@
   $('rolesView')?.querySelector('.roles-scroll')?.addEventListener('scroll', position, { passive: true });
 
   // ---------- 通用小块 ----------
-  function popHead(title) {
+  function popHead(title, role) {
     return h(
       'header',
       { class: 'ts-pop-head' },
-      h('h3', { text: title }),
+      role ? h('h3', { class: 'ts-eng-main' }, avatar(role), title) : h('h3', { text: title }),
       h('button', { class: 'icon-btn ts-close', type: 'button', 'aria-label': '关闭', title: '关闭', text: '×', onclick: close }),
     );
   }
@@ -953,7 +922,7 @@
 
       fill(
         pop,
-        popHead(role.name),
+        popHead(role.name, roleOnEngine(role, st.engine)),
         h('div', { class: 'ts-field' }, h('span', { class: 'ts-lbl', text: '工具' }), engSeg),
         h('label', { class: 'ts-field' }, h('span', { class: 'ts-lbl', text: '模型' }), modelSel),
         effortRow,
