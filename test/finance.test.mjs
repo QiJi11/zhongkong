@@ -728,3 +728,17 @@ test('额度重置时间统一换算毫秒、按 5 分钟去重并筛到本期�
   assert.deepEqual(r7.quota.codex.shortResets, [at(2, 5)]);
   assert.deepEqual(r7.quota.codex.longResets, [at(6, 8)]);
 });
+
+test('顶班与原单合计到同一职位，三家用量和总数仍按实际调用对账', async (t) => {
+  const f = await setup(t);
+  const rows = [['codex', 6], ['gemini', 4], ['claude', 3]];
+  for (const [engine, input] of rows) {
+    job(f, 'job-' + engine, engine, '甲', 'backend', at(2, 1), at(2, 2),
+      { mode: 'write', usage: { input, output: 1 }, ...(engine === 'codex' ? {} : { coveringFor: 'codex' }) });
+  }
+  const r = f.computeReport('daily', at(2));
+  assert.deepEqual(r.byRole, [{ id: 'backend', name: 'backend', engine: null, total: 16 }]);
+  assert.equal(r.numbers.total, 16);
+  // 只有整单用量、没有逐步日志时，计入开始所在的小时。
+  assert.deepEqual(r.series[1], { t: at(2, 1), codex: 7, gemini: 5, claude: 4 });
+});

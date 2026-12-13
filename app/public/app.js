@@ -123,6 +123,15 @@ const MEETING_NO_JOIN = new Set(['temp', 'secretary']);
 const ENGINE_COLOR = { claude: 'var(--claude)', codex: 'var(--codex)', gemini: 'var(--gemini)' };
 const roleById = (id) => S.roles.find((r) => r.id === id) || null;
 const mainRole = () => S.roles.find((r) => r.main) || S.roles[0] || null;
+// 自动头像由后台 roleImage 按职位和工具算好。新建中的职位还没进表，先预览底图。
+function roleOnEngine(role, engine) {
+  if (!role || !engine || (role.engine === engine && role.avatarUrl !== undefined)) return role;
+  if (role.customAvatar) return { ...role, engine };
+  const av = S.roleAvatars?.[role.id]?.[engine];
+  if (av) return { ...role, engine, ...av };
+  const base = S.avatarLibrary.find((x) => x.engine === engine);
+  return { ...role, engine, avatarUrl: base?.url, faceUrl: base?.faceUrl, crop: base?.crop };
+}
 function roleForJob(j) {
   if (j.role?.id) {
     const r = roleById(j.role.id);
@@ -1118,18 +1127,14 @@ function memberStatus(r, p) {
   const isOff = (pause?.window === 'off' || !!S.enginesOff?.[r.engine]) && !r.main;
   if (!p) return isOff ? { cls: '', text: `${ENGINE_NAME[r.engine]} 停用中` } : { cls: '', text: '空闲' };
   const running = S.jobs.filter((j) => j.project === p.name && j.status === 'running');
-  const jobs = running.filter((j) => jobWorker(j)?.id === r.id);
+  const jobs = running.filter((j) => seatRole(j)?.id === r.id);
   if (jobs.length) {
-    const j = jobs[0];
-    // 同时接替几个不同的位子：写「接替 2 个位子」，不只写第一个
-    const seats = new Set(jobs.filter(isCover).map(coverText));
-    const text = [jobs.length > 1 ? `${jobs.length} 项外派任务` : '', seats.size > 1 ? `接替 ${seats.size} 个位子` : coverText(j), firstLine(j.title || j.task, 40), dur(j.started)].filter(Boolean).join(' · ');
+    const j = jobs.find(isCover) || jobs[0];
+    const text = [jobs.length > 1 ? `${jobs.length} 项外派任务` : '', coverLabel(j), firstLine(j.title || j.task, 40), dur(j.started)].filter(Boolean).join(' · ');
     return { cls: 'busy', text, job: j };
   }
-  const handed = running.find((j) => isCover(j) && seatRole(j)?.id === r.id);
-  if (handed) return { cls: 'handed', text: `活外派给${jobWorkerName(handed)} · ${firstLine(handed.title || handed.task, 40)}`, job: handed };
-  const queued = S.jobs.find((j) => j.project === p.name && j.status === 'queued' && jobWorker(j)?.id === r.id);
-  if (queued) return { cls: 'needs', text: `${queueText(queued)} · ${firstLine(queued.title || queued.task, 40)}`, job: queued };
+  const queued = S.jobs.find((j) => j.project === p.name && j.status === 'queued' && seatRole(j)?.id === r.id);
+  if (queued) return { cls: 'needs', text: [queueText(queued), coverLabel(queued), firstLine(queued.title || queued.task, 40)].filter(Boolean).join(' · '), job: queued };
   if (isOff) return { cls: '', text: `${ENGINE_NAME[r.engine]} 停用中` };
   // 这一家额度用完、在冷却：派给这个职位的活会自动换小时工接替
   const cool = S.cooldowns?.[r.engine];
@@ -1297,12 +1302,17 @@ function renderTeam(force) {
     if (st.cls === 'busy') busy.push(r);
     const state = st.cls || 'idle';
     if (li.dataset.state !== state) {
-      li.classList.remove('busy', 'needs', 'handed');
+      li.classList.remove('busy', 'needs');
       if (st.cls) li.classList.add(st.cls);
       li.dataset.state = state;
+    }
+    const sub = isCover(st.job) ? jobWorker(st.job) : null;
+    const badge = sub ? JSON.stringify([sub.name, sub.faceUrl, sub.crop?.face, sub.color]) : '';
+    if (badge !== (li.dataset.badge || '')) {
       const face = li.querySelector('.member-face');
       face.querySelector('.handed-badge')?.remove();
-      if (state === 'handed') face.append(avatar(roleById('temp') || { name: tempName() }, 'handed-badge'));
+      if (sub) face.append(avatar(sub, 'handed-badge'));
+      li.dataset.badge = badge;
     }
     li.querySelector('.ms').textContent = st.text;
     li.title = team.edit ? '拖动调整位置' : [st.title, '点开看进度'].filter(Boolean).join('\n');
@@ -1521,7 +1531,7 @@ function memberEl(roleId) {
 }
 function plane(j, back) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const target = jobWorker(j);
+  const target = seatRole(j);
   const main = mainRole();
   if (!target || !main || target.id === main.id) return;
   const a = memberEl(main.id);

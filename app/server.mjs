@@ -30,40 +30,31 @@ const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
 const ZK = path.join(C.ZK_HOME, 'lib', 'zk.mjs');
 const AVATARS = path.join(C.ZK_HOME, 'avatars');
-// 头像：avatars/library.json 是头像库（去掉背景的透明图）；职位没选头像时按背后的工具配默认的
-// 圆头像一律用 faceUrl + crop.face：配了近照（head）的是近照和它的裁切，没配的就是这张图本身和 face
-function avatarLibrary() {
-  const lib = C.readJSON(path.join(AVATARS, 'library.json'), {}) || {};
-  const out = [];
-  for (const [file, v] of Object.entries(lib)) {
-    if (file.startsWith('_') || !v || !fs.existsSync(path.join(AVATARS, file))) continue;
-    const url = `/avatars/${encodeURIComponent(file)}`;
-    const head = v.head?.file && fs.existsSync(path.join(AVATARS, path.basename(v.head.file))) ? v.head : null;
-    out.push({
-      file,
-      name: v.name || file,
-      engine: v.engine || null,
-      url,
-      faceUrl: head ? `/avatars/${encodeURIComponent(path.basename(head.file))}` : url,
-      crop: { face: head ? head.crop || ['cover', 50, 50] : v.face || ['cover', 50, 20], card: v.card || ['cover', 50, 0] },
-      ...avatarEntryMeta(AVATARS, file, v, head, url),
-    });
-  }
-  return out;
+const avatarUrl = (file) => `/avatars/${encodeURIComponent(file)}`;
+function pageLibrary(lib) {
+  return lib.map((v) => ({
+    file: v.file, name: v.name || v.file, engine: v.engine || null,
+    url: avatarUrl(v.file), faceUrl: avatarUrl(v.faceFile), crop: v.crop,
+    ...avatarEntryMeta(AVATARS, v.file, v, v.head, avatarUrl(v.file)),
+  }));
 }
-// 职位用哪张头像、怎么裁：和 lib/notify.mjs 的 roleFace（通知里的头像小图）是同一套规则，改一处要两处一起改
-function roleAvatar(r, lib) {
-  if (r.image) {
-    const hit = lib.find((x) => x.file === r.image);
-    if (hit) return { url: hit.url, faceUrl: hit.faceUrl, crop: hit.crop, custom: true };
-    if (fs.existsSync(path.join(AVATARS, path.basename(r.image)))) {
-      const f = r.focus ?? 20;
-      const url = `/avatars/${encodeURIComponent(path.basename(r.image))}`;
-      return { url, faceUrl: url, crop: { face: ['cover', 50, f], card: ['cover', 50, f] }, custom: true };
-    }
-  }
-  const d = lib.find((x) => x.engine === r.engine) || lib[0];
-  return d ? { url: d.url, faceUrl: d.faceUrl, crop: d.crop, custom: false } : { url: null, faceUrl: null, crop: null, custom: false };
+
+function roleAvatar(role, lib, engine) {
+  const av = C.roleImage(role, lib, { engine });
+  return {
+    avatarUrl: av ? avatarUrl(av.file) : null,
+    faceUrl: av ? avatarUrl(av.faceFile) : null,
+    crop: av?.crop || null,
+    customAvatar: !!av?.custom,
+  };
+}
+
+// 换人预览、恢复默认、临时换家和顶班都从同一套默认头像里取，不把显示字段写进职位表。
+function roleAvatars(roles, lib) {
+  const ids = new Set([...roles.map((r) => r.id), 'temp']);
+  return Object.fromEntries([...ids].map((id) => [id, Object.fromEntries(
+    Object.keys(C.ENGINES).map((engine) => [engine, roleAvatar({ id, engine }, lib)]),
+  )]));
 }
 
 let cfg = C.loadConfig();
@@ -137,7 +128,7 @@ function snapshotState() {
   const jobs = C.listJobs(200);
   const inbox = C.listInbox();
   const contexts = claudeContexts();
-  const lib = avatarLibrary();
+  const lib = C.avatarLibrary();
   const rolesSnap = C.rolesSnapshot();
   const nowMs = Date.now();
   const projects = C.listProjects().map((p) => {
@@ -168,7 +159,8 @@ function snapshotState() {
     archived: C.listArchived(),
     rolesVersion: rolesSnap.version,
     roles: pageRoles(rolesSnap.roles, lib),
-    avatarLibrary: lib,
+    avatarLibrary: pageLibrary(lib),
+    roleAvatars: roleAvatars(rolesSnap.roles, lib),
     ...skillsState(),
     engines: C.ENGINES,
     cooldowns: cooldowns(),
@@ -248,20 +240,14 @@ function snapshotOverview() {
 
 // 页面用的职位表：职位本身的字段加上页面显示用的（只读、工具名、干活方式名、头像）。
 // GET /api/state 和换人、停用、套用方案的接口返回同一个形状
-function pageRoles(roles, lib = avatarLibrary()) {
-  return roles.map((r) => {
-    const av = roleAvatar(r, lib);
-    return {
-      ...r,
-      readOnly: C.roleReadOnly(r),
-      engineLabel: C.ENGINES[r.engine].label,
-      modeLabel: C.MODE_LABEL[r.mode],
-      avatarUrl: av.url,
-      faceUrl: av.faceUrl,
-      crop: av.crop,
-      customAvatar: av.custom,
-    };
-  });
+function pageRoles(roles, lib = C.avatarLibrary()) {
+  return roles.map((r) => ({
+    ...r,
+    readOnly: C.roleReadOnly(r),
+    engineLabel: C.ENGINES[r.engine].label,
+    modeLabel: C.MODE_LABEL[r.mode],
+    ...roleAvatar(r, lib),
+  }));
 }
 
 // 换人、停用、方案接口出错：版本对不上 409（照 /api/roles），缺干活方式 400 带 code 和能选的方式，其余按错误上的 status，
@@ -527,15 +513,15 @@ async function handleApi(req, res, url) {
     const data = buildSidebar({ record: true });
     const roles = C.loadRoles();
     const roleById = new Map(roles.map((r) => [r.id, r]));
-    const lib = avatarLibrary();
-    const faceOf = (role) => {
+    const lib = C.avatarLibrary();
+    const faceOf = (role, engine) => {
       if (!role) return null;
-      const av = roleAvatar(role, lib);
+      const av = roleAvatar(role, lib, engine);
       return av.faceUrl ? { url: av.faceUrl, crop: av.crop?.face || ['cover', 50, 20] } : null;
     };
     const working = (data.working || []).map((w) => ({
       ...w,
-      face: faceOf(roleById.get(w.roleId)),
+      face: faceOf(w.covering ? roleById.get('temp') || { id: 'temp' } : roleById.get(w.roleId), w.engine),
     }));
     const main = roles.find((r) => r.main) || roles[0] || null;
     const mainAv = main ? roleAvatar(main, lib) : null;
@@ -666,10 +652,12 @@ async function handleApi(req, res, url) {
     if (!r) return send(res, 404, { error: '没有这个职位' });
     if (body.reset) {
       delete r.image;
+      delete r.imagePicked;
       delete r.focus;
     } else if (body.library) {
-      if (!avatarLibrary().some((x) => x.file === body.library)) return send(res, 400, { error: '头像库里没有这张' });
+      if (!C.avatarLibrary().some((x) => x.file === body.library)) return send(res, 400, { error: '头像库里没有这张' });
       r.image = body.library;
+      r.imagePicked = true;
       delete r.focus;
     } else if (body.dataUrl) {
       const m = String(body.dataUrl).match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,(.+)$/);
@@ -680,15 +668,14 @@ async function handleApi(req, res, url) {
       const file = `role-${r.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${Date.now()}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
       fs.writeFileSync(path.join(AVATARS, file), buf);
       r.image = file;
+      r.imagePicked = true;
     }
     if (body.focus != null) r.focus = Math.max(0, Math.min(100, Number(body.focus) || 0));
-    // 只把头像这两项写回最新的职位表，别的字段以锁里读到的为准。
+    // 只把头像相关字段写回最新的职位表，别的字段以锁里读到的为准。
     // 页面的职位弹窗会带上它那份快照的版本：对不上（别处改过）就拒绝；没带版本的照旧按最新的表改
-    const pick = { image: r.image, focus: r.focus };
     const saved = C.updateRoles((list) => list.map((x) => {
       if (x.id !== r.id) return x;
-      const { image, focus, ...rest } = x;
-      return { ...rest, ...(pick.image != null ? { image: pick.image } : {}), ...(pick.focus != null ? { focus: pick.focus } : {}) };
+      return { ...x, image: r.image, imagePicked: r.imagePicked, focus: r.focus };
     }), { ...(typeof body.version === 'string' ? { version: body.version } : {}), withVersion: true });
     return send(res, 200, saved);
   }
@@ -729,7 +716,7 @@ async function handleApi(req, res, url) {
     if (method === 'GET' && action === 'feed') {
       const events = projectFeed(C.recentEvents(2 * 1024 * 1024), p.name, url.searchParams.get('limit'));
       // 顺带这个项目的团队共享上下文（「当前进展」里列最近几件）
-      return send(res, 200, { events, context: readContext(p.name, 12) });
+      return send(res, 200, { events: history.eventsWithWorkers(events), context: readContext(p.name, 12) });
     }
     if (method === 'POST' && (action === 'archive' || action === 'delete')) {
       // 移动成功以后才清「等你批准」（这个项目里每个对话的）：移动失败时项目和对话都还在

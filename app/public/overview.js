@@ -215,7 +215,8 @@
         const j = x.j;
         return ['j', j.id, j.project, j.kind, j.coveringFor, j.role?.id, j.taskId, j.title, ago(j.ended || j.started)];
       }),
-      (S.roles || []).map((r) => [r.id, r.name, r.faceUrl, r.crop?.face, r.color]),
+      S.roleAvatars,
+      (S.roles || []).map((r) => [r.id, r.name, r.customAvatar, r.faceUrl, r.crop?.face, r.color]),
     ]);
   }
 

@@ -152,11 +152,13 @@
     );
   }
 
+  const workerKey = (w) => w.covering ? `stand-in:${w.engine}` : `${w.roleId || w.id}:${w.engine}`;
+
   function uniqueWorking(list, max) {
     const seen = new Set();
     const out = [];
     for (const it of list || []) {
-      const key = it.roleId || it.id;
+      const key = workerKey(it);
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(it);
@@ -300,13 +302,13 @@
     dots.hidden = false;
 
     if (busy) {
-      const key = 'busy:' + capWorkers.map((w) => `${w.roleId || w.id}=${avatarKey(w.face, w.who, w.color)}`).join(';');
+      const key = 'busy:' + capWorkers.map((w) => `${workerKey(w)}=${avatarKey(w.face, w.who, w.color)}`).join(';');
       if (key !== lastCapFacesKey) {
         let popIdx = 0;
         fill(
           capFaces,
           capWorkers.map((w, idx) => {
-            const rid = w.roleId || w.id;
+            const rid = workerKey(w);
             const isNew = !prevCapRoles.has(rid);
             return makeAvatar({
               face: w.face,
@@ -318,7 +320,7 @@
             });
           }),
         );
-        prevCapRoles = new Set(capWorkers.map((w) => w.roleId || w.id));
+        prevCapRoles = new Set(capWorkers.map(workerKey));
         lastCapFacesKey = key;
       } else {
         capWorkers.forEach((w, idx) => {
@@ -349,7 +351,7 @@
 
   function renderHeadFaces(headWorkers, mainFace) {
     if (headWorkers.length) {
-      const key = 'busy:' + headWorkers.map((w) => `${w.roleId || w.id}=${avatarKey(w.face, w.who, w.color)}`).join(';');
+      const key = 'busy:' + headWorkers.map((w) => `${workerKey(w)}=${avatarKey(w.face, w.who, w.color)}`).join(';');
       if (key !== lastHeadFacesKey) {
         fill(
           headFaces,

@@ -1,5 +1,5 @@
 {
-  "_说明": "头像库。图片都是去掉背景的透明图。engine 表示这张是哪家工具上职位的默认头像。face 是圆形头像的 [缩放%, 横向%, 纵向%]，card 是职位卡竖图的同样三项。原图在「原图」文件夹里。",
+  "_说明": "头像库。图片都是去掉背景的透明图。engine 表示这张是哪家工具上职位的默认头像。face 是圆形头像的 [缩放%, 横向%, 纵向%]，card 是职位卡竖图的同样三项。原图在「原图」文件夹里。职位专属图命名为 ai-<哪家>-<职位 id>.webp，哪家填 claude、chatgpt（Codex）或 gemini。",
   "ai-claude.webp": { "name": "Claude", "engine": "claude", "face": [292, 45, 3], "card": [150, 50, 3] },
   "ai-chatgpt.webp": { "name": "ChatGPT", "engine": "codex", "face": [310, 50, 5], "card": [150, 50, 4] },
   "ai-gemini.webp": { "name": "Gemini", "engine": "gemini", "face": [310, 48, 8], "card": [150, 50, 7] },

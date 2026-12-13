@@ -111,9 +111,8 @@
     // 行：你、主控，再加这段时间里干过活的职位（按职位表顺序）
     const rows = [{ key: 'user', label: '你', sub: '拍板、回复', av: avatar('user') }, { key: 'main', label: '主控', sub: main?.name || '', av: avatar(main) }];
     const helpers = helperSpans(events, now).filter((s) => s.to >= from);
-    const roles = jobs.some(isCover) && !roleById('temp') ? [...S.roles, tempRole()] : S.roles;
-    for (const r of roles) {
-      const engines = new Set(jobs.filter((j) => jobWorker(j)?.id === r.id).map((j) => j.kind));
+    for (const r of S.roles) {
+      const engines = new Set(jobs.filter((j) => seatRole(j)?.id === r.id).map((j) => j.kind));
       if (helpers.some((s) => roleForWho(s.who)?.id === r.id)) engines.add(r.engine);
       if (engines.size) rows.push({ key: r.id, label: r.name, sub: [...engines].map(engineText).join('、'), av: avatar(r) });
     }
@@ -128,7 +127,7 @@
     for (const s of askSpans(events, now)) bars.push({ row: 'user', from: s.from, to: s.to, cls: 'waitbar' + (s.open ? ' open' : ''), label: `${s.open ? '待处理：' : ''}${firstLine(s.title || '', 30)}`, tint: 'var(--st-review)' });
     for (const e of events) if (e.event === 'prompt' && evTime(e) >= from) marks.push({ row: 'user', at: evTime(e), title: `${hhmm(evTime(e))} 你发了消息` });
     for (const j of jobs) {
-      const r = jobWorker(j);
+      const r = seatRole(j);
       const waiting = j.status === 'queued' || (j.netRetryAt && j.retrying);
       const end = j.status === 'running' || waiting ? now : new Date(j.ended || j.started).getTime();
       const bits = [];
@@ -139,7 +138,7 @@
         from: new Date(j.started).getTime(),
         to: end,
         cls: waiting ? 'waitbar open' : j.status === 'running' ? 'running' : j.needsHuman || j.status === 'failed' || j.status === 'lost' ? 'bad' : '',
-        label: `${j.taskId ? j.taskId + ' ' : ''}${networkNote(j) || (waiting ? queueText(j) : jobKindText(j))}${bits.length ? ' · ' + bits.join('，') : ''}`,
+        label: `${j.taskId ? j.taskId + ' ' : ''}${[coverLabel(j), networkNote(j) || (waiting ? queueText(j) : jobKindBase(j))].filter(Boolean).join(' · ')}${bits.length ? ' · ' + bits.join('，') : ''}`,
         tint: waiting ? 'var(--st-review)' : ENGINE_COLOR[j.kind] || 'var(--ink3)',
         task: j.taskId,
         job: j,
@@ -189,7 +188,7 @@
     const links = [];
     const mi = rowIdx.get('main');
     for (const j of jobs) {
-      const ri = rowIdx.get(jobWorker(j)?.id);
+      const ri = rowIdx.get(seatRole(j)?.id);
       if (ri == null) continue;
       const hot = sel && j.taskId === sel;
       const top = (a, b) => Math.min(a, b) * ROW_H + ROW_H / 2;
@@ -237,9 +236,9 @@
     const jobs = taskJobs(t);
     const byRole = new Map();
     for (const j of jobs) {
-      const key = JSON.stringify([jobWorker(j)?.id, j.kind]);
+      const key = JSON.stringify([seatRole(j)?.id, j.kind]);
       const ms = (j.status === 'running' || j.status === 'queued' ? Date.now() : new Date(j.ended || j.started).getTime()) - new Date(j.started).getTime();
-      byRole.set(key, { name: jobWorkerName(j), tint: ENGINE_COLOR[j.kind] || 'var(--ink3)', ms: (byRole.get(key)?.ms || 0) + ms });
+      byRole.set(key, { name: seatName(j, j.coveringFor || j.kind), tint: ENGINE_COLOR[j.kind] || 'var(--ink3)', ms: (byRole.get(key)?.ms || 0) + ms });
     }
     const total = [...byRole.values()].reduce((a, b) => a + b.ms, 0);
     const first = jobs[0] ? new Date(jobs[0].started).getTime() : null;

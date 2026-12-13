@@ -9,11 +9,8 @@
   let selected = null;
   const rowOf = (id) => document.querySelector(`#team .member.clickable[data-role="${CSS.escape(id)}"]`);
 
-  // 外派任务是谁在干：接替的算小时工（monitor.js 的 jobWorker）
-  const workerOf = jobWorker;
-
   function statusText(st, r) {
-    if (st.cls === 'handed') return `外派给${st.job ? jobWorkerName(st.job) : tempName()}`;
+    if (st.cls === 'busy') return '工作中';
     if (st.cls === 'needs') {
       if (st.text.startsWith('排队中')) return queueText(st.job);
       if (S.cooldowns?.[r.engine] && !r.main) return '额度用完';
@@ -22,7 +19,7 @@
     }
     if (st.text.endsWith('停用中')) return st.text;
     if (S.covers?.[r.id] && !S.pauses?.[S.covers[r.id].engine]?.paused) return '顶班中';
-    return st.cls === 'busy' ? '工作中' : '空闲';
+    return '空闲';
   }
 
   function sessionCards(p, tasks) {
@@ -51,7 +48,17 @@
     return e ? evTime(e) : t.updated;
   }
 
-  function coverNotes(r, running, queued = []) {
+  // /api/state 只给最近一批外派，不能据此断言覆盖了整周。
+  function coverStats(jobs) {
+    const covers = jobs.filter(isCover);
+    if (!covers.length) return '';
+    const counts = new Map();
+    for (const j of covers) counts.set(j.kind, (counts.get(j.kind) || 0) + 1);
+    const parts = [...counts].map(([engine, count]) => `${engineText(engine)} ${count}`);
+    return `本项目最近 ${jobs.length} 单里顶班 ${covers.length} 次（${parts.join('、')}）`;
+  }
+
+  function coverNotes(r, jobs) {
     const notes = [];
     const cov = S.covers?.[r.id];
     const cool = S.cooldowns?.[r.engine];
@@ -76,16 +83,13 @@
       }
       if (low && r.mode !== 'self' && !cov && !(cool && !r.main) && !(pause?.paused && !r.main)) notes.push({ text: `额度快用完：已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` });
     }
-    for (const j of queued) {
-      if (workerOf(j)?.id === r.id) notes.push({ job: j.id, text: `${j.taskId || firstLine(j.title || j.task, 60)} ${queueText(j)}` });
+    for (const j of jobs) {
+      if (j.status !== 'queued' || seatRole(j)?.id !== r.id) continue;
+      notes.push({ job: j.id, text: [j.taskId || firstLine(j.title || j.task, 60), coverLabel(j), queueText(j)].filter(Boolean).join(' · ') });
     }
-    for (const j of running) {
-      if (!j.coveringFor) continue;
-      if (r.id === 'temp') {
-        notes.push({ job: j.id, text: `正在接替${seatName(j, j.coveringFor)}${j.taskId ? `（${j.taskId}）` : ''}` });
-      } else if (seatRole(j)?.id === r.id) {
-        notes.push({ job: j.id, since: j.started, text: `${j.taskId || firstLine(j.title || j.task, 60)} 的活外派给${jobWorkerName(j)}` });
-      }
+    if (r.id === 'temp') {
+      const text = coverStats(jobs);
+      if (text) notes.push({ text });
     }
     return notes;
   }
@@ -96,7 +100,7 @@
     if (j.outcome === 'discarded') return ['', '已放弃'];
     if (j.needsHuman) return ['bad', '需要人工干预'];
     if (networkNote(j)) return ['wait', j.statusNote];
-    if (j.substitutedBy) return ['wait', `已换${tempName()}接着做`];
+    if (j.substitutedBy) return ['wait', `已换${standIn(jobById(j.substitutedBy)?.kind)}接着做`];
     if (['failed', 'lost', 'stopped'].includes(j.status)) return [j.status === 'stopped' ? '' : 'bad', JOB_ST[j.status]];
     return j.mode === 'write' ? ['wait', '等主控验收'] : ['done', '已提交'];
   }
@@ -105,8 +109,7 @@
     const rows = [];
     for (const j of jobs) {
       if (j.status === 'running' || j.status === 'queued') continue;
-      const covered = j.coveringFor && seatRole(j)?.id === r.id;
-      if (!covered && workerOf(j)?.id !== r.id) continue;
+      if (seatRole(j)?.id !== r.id) continue;
       const bits = [];
       if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 项必改` : '没有必改项');
       if (j.suggestions) bits.push(`${j.suggestions} 条建议`);
@@ -114,7 +117,7 @@
       const title = tasks.find((t) => t.id === j.taskId)?.title || firstLine(j.title || j.task, 60) || '外派任务';
       rows.push({
         job: j.id, time: j.ended || j.started, title: [j.taskId, title].filter(Boolean).join(' '),
-        cover: j.coveringFor ? `${jobWorkerName(j)}接替` : '', result: bits.join('，') || firstLine(j.summary, 90), tag: resultTag(j),
+        cover: coverLabel(j), result: bits.join('，') || firstLine(j.summary, 90), tag: resultTag(j),
       });
     }
     for (const t of tasks) {
@@ -203,7 +206,6 @@
     const tasks = p && T.project === p.name ? T.tasks : [];
     const jobs = p ? S.jobs.filter((j) => j.project === p.name) : [];
     const running = jobs.filter((j) => j.status === 'running');
-    const queued = jobs.filter((j) => j.status === 'queued');
     const st = memberStatus(r, p);
     const status = statusText(st, r);
     const model = [ENGINE_NAME[r.engine], prettyModel(r.model), r.modeLabel].filter(Boolean).join(' · ');
@@ -222,8 +224,8 @@
     const self = !r.main && (r.mode === 'self' || r.id === 'temp');
     const actions = self ? liveActions(tasks) : null;
     const newWork = updatePart(work, {
-      jobs: running.filter((j) => workerOf(j)?.id === r.id).map((j) => ({
-        id: j.id, task: j.taskId, since: j.started, kind: jobKindText(j),
+      jobs: running.filter((j) => seatRole(j)?.id === r.id).map((j) => ({
+        id: j.id, task: j.taskId, since: j.started, kind: [jobKindBase(j), coverLabel(j)].filter(Boolean).join(' · '),
         title: tasks.find((t) => t.id === j.taskId)?.title || firstLine(j.title || j.task, 60),
       })),
       sessions: r.main ? sessionCards(p, tasks) : [],
@@ -231,7 +233,7 @@
         id: t.id, title: t.title, since: taskStart(t), action: actions.get(t.id),
       })) : [],
     }, drawWork);
-    const notes = coverNotes(r, running, queued);
+    const notes = coverNotes(r, jobs);
     cover.hidden = !notes.length;
     updatePart(cover, notes, drawNotes);
     updatePart(recent, submissions(r, jobs, tasks), drawRecent);

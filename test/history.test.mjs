@@ -550,3 +550,23 @@ test('projectSessionList：只列这个项目在线的对话，干活中的在�
   assert.deepEqual(projectSessionList(records, { project: '丙', tasks, nowMs: now }), []);
   assert.deepEqual(projectSessionList(null, { project: '甲', nowMs: now }), []);
 });
+
+test('顶班的调用、事件和技能仍按原职位筛，显示实际工具，早期动态不依赖最近的单子', async (t) => {
+  const { C, H, project } = await fixture(t);
+  const job = { id: 'gm-cover', kind: 'gemini', mode: 'write', coveringFor: 'codex', role: { id: 'backend', name: '后端大师' },
+    project: '甲', cwd: project, task: '改接口', started: 100, ended: 200, status: 'done', askedSkills: ['a'] };
+  C.saveJob(job);
+  const event = { event: 'return', job: job.id, project: '甲', t: 200, role: job.role, kind: job.kind };
+  C.appendEvent(event);
+  const query = new URLSearchParams('role=backend&engine=gemini');
+  const call = H.callsPage(query).items[0];
+  assert.deepEqual([call.role.id, call.engine, call.coveringFor], ['backend', 'gemini', 'codex']);
+  assert.equal(H.callsPage(new URLSearchParams('role=temp')).items.length, 0);
+  const use = H.skillsPage(query).uses[0];
+  assert.deepEqual([use.role, use.engine, use.coveringFor], ['backend', 'gemini', 'codex']);
+  assert.equal(H.eventPage(query).events[0].coveringFor, 'codex');
+  assert.equal(H.eventPage(new URLSearchParams('engine=codex')).events.length, 0);
+  assert.equal(H.eventsWithWorkers([event])[0].coveringFor, 'codex');
+  const ctx = H.historyContexts([], [{ ...job, status: 'running' }]).items[0];
+  assert.deepEqual([ctx.role, ctx.engine, ctx.coveringFor], ['backend', 'gemini', 'codex']);
+});

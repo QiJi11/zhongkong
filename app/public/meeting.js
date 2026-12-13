@@ -85,7 +85,11 @@
   // ---------- 会议室里的席位和消息 ----------
   const seatOf = (id) => R?.meta?.seats?.find((s) => s.seat === id) || null;
   const seatName = (id) => (id === 'user' ? '你' : seatOf(id)?.name || SEATS.find((s) => s.seat === id)?.name || id);
-  const seatAvatar = (id, cls = '') => (id === 'user' ? avatar('user', cls) : avatar(roleById(seatOf(id)?.roleId), cls, seatName(id)));
+  function seatAvatar(id, cls = '') {
+    if (id === 'user') return avatar('user', cls);
+    const seat = seatOf(id);
+    return avatar(roleOnEngine(roleById(seat?.roleId), seat?.engine), cls, seatName(id));
+  }
   const atCandidates = () => {
     const seats = R?.meta?.seats || [];
     return [...seats.filter((s) => s.front), ...seats.filter((s) => s.seat === 'pm')];
@@ -1087,7 +1091,7 @@
   };
   const jobLabel = (id) => {
     const j = jobById(id);
-    return `${(j && roleForJob(j)?.name) || '外派任务'} · ${jobName(id)}`;
+    return `${(j && jobWorkerName(j) + coverSuffix(j)) || '外派任务'} · ${jobName(id)}`;
   };
   function drawPaused() {
     const m = R?.meta;
@@ -1418,7 +1422,7 @@
     const gateErr = retryable().has('gate');
     const gateWait = gateErr && isBusy();
     const gateBusy = gateWait || (gateErr && R.retrying.has('gate'));
-    const sig = JSON.stringify([ph, st, notes.map((n) => [n.seq, n.verification, ago(n.t), R.fresh.has(n.seq)]), verdictSig(), hl, gateErr, gateWait, gateBusy, R.meta.round, countPublic(), S.roles.map((r) => [r.avatarUrl, r.faceUrl, r.crop?.face])]);
+    const sig = JSON.stringify([ph, st, notes.map((n) => [n.seq, n.verification, ago(n.t), R.fresh.has(n.seq)]), verdictSig(), hl, gateErr, gateWait, gateBusy, R.meta.round, countPublic(), S.roleAvatars, S.roles.map((r) => [r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face])]);
     patch(ui.side, sig, () => {
       const row = (s) => {
         const x = seatStatus(s);
