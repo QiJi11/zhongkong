@@ -20,6 +20,7 @@ async function load(f) {
   const imp = (file) => import(pathToFileURL(path.join(f.home, file)));
   return {
     H: await imp('lib/health.mjs'),
+    M: await imp('lib/models.mjs'),
     FD: await imp('lib/finance-data.mjs'),
   };
 }
@@ -33,6 +34,8 @@ function gitInit(project) {
 }
 
 const GOOD_CATALOG = {
+  at: Date.now(),
+  versions: { codex: '0.177.4', gemini: '1.5.21' },
   codex: [
     { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' },
     { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
@@ -42,6 +45,23 @@ const GOOD_CATALOG = {
     { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon（高）' },
   ],
 };
+
+// 自查会读命令行版本；在临时中控里模拟升级后的 Codex 和 agy，不碰本机账号。
+function fakeModelCommands(f) {
+  const command = (name, version, args, output) => {
+    const file = path.join(f.root, name);
+    fs.writeFileSync(file, `#!/bin/sh
+if [ "$*" = "--version" ]; then echo '${version}'; exit 0; fi
+[ "$*" = "${args}" ] && echo '${output}'
+`, { mode: 0o755 });
+    return file;
+  };
+  const models = [{ slug: 'gpt-6.3-astra' }, ...GOOD_CATALOG.codex.map((m) => ({ slug: m.id, display_name: m.label }))];
+  f.config({
+    codex: { command: command('codex', 'codex-cli 0.177.4', 'debug models', JSON.stringify({ models })) },
+    gemini: { command: command('agy', '1.5.21', 'models', GOOD_CATALOG.gemini.map((m) => m.id + '\t' + m.label).join('\n')) },
+  });
+}
 
 // 造一组隔离依赖，避免各用例之间相互干扰（固定上午 9 点，不触发日报缺报）
 function baseOpts(overrides = {}) {
@@ -66,7 +86,9 @@ function baseOpts(overrides = {}) {
 
 test('职位模型检查：不在可用列表里标严重并给页面修法（不写命令和模型 id）；命令仅在 cmd 与 zk health 输出；读不到列表按未知不误报；主控处理与停用工具跳过', async (t) => {
   const f = await fixture(t);
-  const { H } = await load(f);
+  fakeModelCommands(f);
+  const { H, M } = await load(f);
+  await M.cliVersions();
 
   // 全部在列表里（pm 的 mode=self 不查）：无问题
   assert.deepEqual(H.runHealthCheck(baseOpts()), []);
@@ -97,7 +119,7 @@ test('职位模型检查：不在可用列表里标严重并给页面修法（�
   // 已知模型号（如 gpt-6.2-sol）从可用列表消失时，页面标题/说明仍显示友好名「GPT-6.2 Sol」，不露模型 id
   const retiredSol = H.runHealthCheck(baseOpts({
     roles: [{ id: 'reviewer', name: '审查官', engine: 'codex', mode: 'review', model: 'gpt-6.2-sol' }],
-    cachedModels: { codex: [{ id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' }], gemini: GOOD_CATALOG.gemini },
+    cachedModels: { ...GOOD_CATALOG, codex: [{ id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' }] },
   }));
   assert.equal(retiredSol.length, 1);
   assert.match(retiredSol[0].title, /GPT-6\.2 Sol/);
@@ -117,9 +139,33 @@ test('职位模型检查：不在可用列表里标严重并给页面修法（�
   assert.deepEqual(codexOff.map((p) => p.id), ['model:sage', 'model:frontend']);
 });
 
+test('同步自查：版本未核实、不一致或目录过期时只提醒，不建议把新型号换回旧型号', async (t) => {
+  const f = await fixture(t);
+  fakeModelCommands(f);
+  const { H, M } = await load(f);
+  const roles = [f.C.loadRoles().find((r) => r.id === 'backend')];
+  const check = (cachedModels) => H.runHealthCheck(baseOpts({ roles, cachedModels }))[0];
+  const warn = (cat) => {
+    const problem = check(cat);
+    assert.equal(problem.level, 'warn');
+    assert.match(problem.detail, /模型列表可能过时，正在重新查/);
+    assert.doesNotMatch(H.formatHealthReport([problem]), /严重|不能用|换成|zk role set/);
+  };
+  warn(GOOD_CATALOG); // 进程刚启动，还没有查过版本
+  await M.cliVersions();
+  warn({ ...GOOD_CATALOG, versions: { ...GOOD_CATALOG.versions, codex: '0.173.0' } });
+  warn({ ...GOOD_CATALOG, versions: {} });
+  warn({ ...GOOD_CATALOG, at: Date.now() - 12 * HOUR });
+  assert.equal(check(GOOD_CATALOG).level, 'bad');
+  fs.writeFileSync(path.join(f.root, 'codex'), '#!/bin/sh\nexit 1\n');
+  await M.cliVersions(f.C.loadConfig(), { force: true });
+  warn({ ...GOOD_CATALOG, versions: { ...GOOD_CATALOG.versions, codex: null } });
+});
+
 test('Codex 模型不支持时，职位和外派失败提示先升级，终端给出升级命令，报错显示模型友好名', async (t) => {
   const f = await fixture(t);
-  const { H } = await load(f);
+  fakeModelCommands(f);
+  const { H, M } = await load(f);
   const backend = f.C.loadRoles().find((r) => r.id === 'backend');
   const model = 'gpt-6.3-astra';
   const now = at(2026, 12, 7, 9);
@@ -132,12 +178,11 @@ test('Codex 模型不支持时，职位和外派失败提示先升级，终端�
     ended: iso(now - HOUR),
     firstError: `The '${model}' model is not supported when using Codex with a ChatGPT account.`,
   };
-  const problems = H.runHealthCheck(baseOpts({
-    now,
-    roles: [backend],
-    cachedModels: { codex: [{ id: model, label: model }, ...GOOD_CATALOG.codex] },
-    jobs: [job],
-  }));
+  const opts = baseOpts({ now, roles: [backend], jobs: [job] });
+  const pending = H.runHealthCheck(opts);
+  assert.deepEqual(pending.map((p) => [p.id, p.level]), [['model:backend', 'warn'], ['job:cx-old-cli', 'bad']]);
+  assert.match(pending[0].detail, /模型列表可能过时，正在重新查.*not supported/);
+  const problems = H.runHealthCheck({ ...opts, cachedModels: await M.ensureFreshModels() });
   assert.deepEqual(problems.map((p) => p.id), ['model:backend', 'job:cx-old-cli']);
   for (const p of problems) {
     assert.match(p.detail, /'GPT-6\.3 Astra' model is not supported/);
@@ -657,23 +702,29 @@ test('首次启用自查记下开始时间：之前的失败单仍可在自查�
 
 test('zk health 命令行与 /api/state 的 health 字段：终端带命令、页面无命令和模型 id、60 秒缓存及变更失效、启用前失败单不入箱', async (t) => {
   const f = await fixture(t);
+  fakeModelCommands(f);
   const { C, zk } = f;
-  const { FD } = await load(f);
+  const { FD, M } = await load(f);
 
-  // 写入昨天的休市日报和正常的模型缓存，保证无论几点跑测试都只测我们人为制造的问题
+  // 写入昨天的休市日报，保证无论几点跑测试都只测我们人为制造的问题
   const yesterday = FD.dateId(FD.midnight(Date.now(), -1));
   const repFile = FD.reportFile('daily', yesterday);
   fs.mkdirSync(path.dirname(repFile), { recursive: true });
   C.writeJSON(repFile, { id: yesterday, kind: 'daily', status: 'closed' });
-  C.writeJSON(path.join(C.STATE, 'models.json'), {
-    at: Date.now(),
+  // 旧版刚写过目录，只有升级后的命令才列出后端大师用的新型号。
+  const file = path.join(C.STATE, 'models.json');
+  C.writeJSON(file, {
     ...GOOD_CATALOG,
-    codex: [{ id: 'gpt-6.3-astra', label: 'gpt-6.3-astra' }, ...GOOD_CATALOG.codex],
+    versions: { ...GOOD_CATALOG.versions, codex: '0.173.0' },
   });
 
-  // 初始健康：zk health 打印「中控自查：一切正常」，/api/state.health 为空
+  // 没有访问任何页面，zk health 先刷新再判断，不误报也不入箱
   assert.equal(zk(['health']).trim(), '中控自查：一切正常');
+  assert.equal(C.readJSON(file).versions.codex, '0.177.4');
+  assert.ok(C.readJSON(file).codex.some((m) => m.id === 'gpt-6.3-astra'));
+  assert.ok(!C.listInbox(true).some((i) => i.key === 'health:model:backend'));
   const request = await api(f);
+  await M.ensureFreshModels(); // api(f) 不监听端口，手动模拟正式后台启动时的检查
   assert.deepEqual((await request('/api/state')).body.health, []);
 
   // 把后端大师改成不存在的模型
