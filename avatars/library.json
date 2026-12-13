@@ -21,5 +21,9 @@
   "ai-chatgpt-checker.webp": { "name": "ChatGPT · 核查员", "face": [255, 46.5, 7.6], "card": [129, 40.5, 5.7], "head": { "file": "ai-chatgpt-checker-head.webp", "crop": [106, 50, 50] } },
   "ai-chatgpt-cfo.webp": { "name": "ChatGPT · 首席财务官", "face": [255, 48.8, 7.8], "card": [127, 46.5, 5.7], "head": { "file": "ai-chatgpt-cfo-head.webp", "crop": [106, 50, 50] } },
   "ai-gemini-ideas.webp": { "name": "Gemini · 点子王", "face": [302, 49.8, 9.2], "card": [135, 49.6, 5.7], "head": { "file": "ai-gemini-ideas-head.webp", "crop": [106, 50, 50] } },
-  "ai-gemini-copywriter.webp": { "name": "Gemini · 文案高手", "face": [296, 52.6, 9.4], "card": [130, 57.4, 5.7], "head": { "file": "ai-gemini-copywriter-head.webp", "crop": [106, 50, 50] } }
+  "ai-gemini-copywriter.webp": { "name": "Gemini · 文案高手", "face": [296, 52.6, 9.4], "card": [130, 57.4, 5.7], "head": { "file": "ai-gemini-copywriter-head.webp", "crop": [106, 50, 50] } },
+  "ai-claude-reviewer.webp": { "name": "Claude · 审查官", "face": [259, 54, 11.7], "card": [91, 25.3, 5.7], "head": { "file": "ai-claude-reviewer-head.webp", "crop": [106, 50, 50] } },
+  "ai-claude-research.webp": { "name": "Claude · 调研员", "face": [303, 51.6, 12.4], "card": [99, -57.3, 5.7], "head": { "file": "ai-claude-research-head.webp", "crop": [106, 50, 50] } },
+  "ai-claude-frontend.webp": { "name": "Claude · 前端大师", "face": [304, 49.7, 12.4], "card": [99, 72.5, 5.7], "head": { "file": "ai-claude-frontend-head.webp", "crop": [106, 50, 50] } },
+  "ai-gemini-partner.webp": { "name": "Gemini · 后端搭档", "face": [277, 50.4, 9.6], "card": [120, 51.5, 5.7], "head": { "file": "ai-gemini-partner-head.webp", "crop": [106, 50, 50] } }
 }
