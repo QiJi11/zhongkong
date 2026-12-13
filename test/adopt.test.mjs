@@ -103,7 +103,7 @@ test('两单改了同一行：后采纳的冲突，自动退回，说明冲突�
   const r = run(['adopt', second, '乙']);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /合并有冲突（README\.md），已经退回，主目录没动。/);
-  assert.ok(r.stderr.includes(`codex-worker resume ${second} "先把 main 合进来，解决和 README.md 的冲突，再跑测试"`), r.stderr);
+  assert.ok(r.stderr.includes(`codex-worker resume ${second} "先把 main 合进来，解决和 README.md 的冲突，再跑测试" --keep-round`), r.stderr);
   assert.ok(r.stderr.includes(`git merge zk/${second}`));
   assert.equal(status(), '');
   assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: project }).status, 1);
@@ -125,7 +125,7 @@ test('冲突时写这一单的不能跑命令（Gemini 写的）：提示分三�
   const job = C.getJob(second);
   for (const s of ['合并有冲突（README.md），已经退回，主目录没动。写这一单的不能跑命令，分三步：',
     `1. 你在副本里合进最新的 main（会停在冲突上）：git -C ${C.shQuote(job.worktree)} merge 'main'`,
-    `2. 让原来的人解决冲突：agy-ask resume ${second} "副本里正在合 main，解决 README.md 里的冲突、去掉冲突标记，别的不动"`,
+    `2. 让原来的人解决冲突：agy-ask resume ${second} "副本里正在合 main，解决 README.md 里的冲突、去掉冲突标记，别的不动" --keep-round`,
     `3. 你在副本里跑测试，过了再 zk adopt ${second}（会把副本里这次合并提交完再合进来）。`,
     `或者自己合：git merge 'zk/${second}'。`]) assert.ok(r.stderr.includes(s), r.stderr);
   assert.doesNotMatch(r.stderr, /codex-worker|再跑测试"/);

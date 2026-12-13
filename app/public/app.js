@@ -1710,24 +1710,25 @@ async function renderJobDetail() {
 
   // 同一个会话或隔离副本上已经有一项在进行（接着补充的、或者自动重来的那一项）：不能再补充，指向正在进行的那一项。
   // 和后台续接前的检查（core.mjs 的 busyJob）一样；后台仍然拒绝时（409）也落到这里
-  const session = j.sessionId || j.resumeSession;
+  const sessions = [j.sessionId, j.resumeSession].filter(Boolean);
   const busyJob = (busyId) =>
-    S.jobs.find((x) => (x.status === 'running' || x.status === 'queued' || (x.retrying && x.netRetryAt)) && x.id !== j.id && (x.id === busyId || x.id === j.retriedBy || (session && (x.sessionId === session || x.resumeSession === session)) || (j.worktree && x.worktree === j.worktree)));
+    S.jobs.find((x) => (x.status === 'running' || x.status === 'queued' || (x.retrying && x.netRetryAt)) && x.id !== j.id && (x.id === busyId || x.id === j.retriedBy || sessions.some((s) => x.sessionId === s || x.resumeSession === s) || (j.worktree && x.worktree === j.worktree)));
   const busyNote = (b, id) =>
     h('div', { class: 'warn' }, `另一项外派任务（${b?.id || id}）还在进行中，等它结束后再补充要求。`, h('button', { class: 'link', type: 'button', text: '查看正在进行的那一项', onclick: () => openJob(b?.id || id) }));
   let resumeBox = null;
   // 被还开着的紧急会议暂停的：开会期间不能手动接着做（后台也会拒绝），散会后自动接着做
   const meetingHold = !active && !!j.pausedByMeeting && (views.meeting?.openList() || []).some((x) => x.id === j.pausedByMeeting);
   const busy = !active && busyJob();
+  const resumeTitle = j.networkError ? '网络恢复后继续' : '继续补充要求';
   if (meetingHold) resumeBox = h('div', { class: 'warn', text: '这项外派任务因紧急会议暂停，散会后会自动接着做。' });
-  else if (!active && (j.sessionId || j.networkError) && !j.outcome && busy) resumeBox = h('div', {}, h('div', { class: 'block-title', text: '继续补充要求' }), busyNote(busy));
+  else if (!active && (j.sessionId || j.networkError) && !j.outcome && busy) resumeBox = h('div', {}, h('div', { class: 'block-title', text: resumeTitle }), busyNote(busy));
   else if (!active && (j.sessionId || j.networkError) && !j.outcome) {
-    const ta = h('textarea', { placeholder: `告诉${name || '它'}还需要补充或修改什么` });
+    const ta = h('textarea', { placeholder: j.networkError ? '说明从哪里接着做' : `告诉${name || '它'}还需要补充或修改什么` });
     const note = h('div', {});
     resumeBox = h(
       'div',
       {},
-      h('div', { class: 'block-title', text: '继续补充要求' }),
+      h('div', { class: 'block-title', text: resumeTitle }),
       ta,
       note,
       h(
@@ -1741,7 +1742,9 @@ async function renderJobDetail() {
             const text = ta.value.trim();
             if (!text) return;
             try {
-              await api(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: { text } });
+              const force = !j.networkError && data.maxFollowRound >= 2;
+              if (force && !(await confirmDlg('已经返工两轮了，还要继续吗？', '请先核对还没解决的分歧和选项。确认后会再续接一次，并记录这次决定。', '继续返工'))) return;
+              await api(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: j.networkError ? { text, keepRound: true } : { text, force } });
               await refresh();
               const child = S.jobs.find((x) => x.parent === id && x.status === 'running') || S.jobs.find((x) => x.parent === id);
               if (child) openJob(child.id);

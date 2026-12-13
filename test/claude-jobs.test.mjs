@@ -118,7 +118,15 @@ test('Claude 首单和追加要求都带技能，续接沿用会话号、指回�
   const supplement = await request('/api/jobs/' + child + '/resume', 'POST', { text: '从页面补充' });
   assert.equal(supplement.code, 200);
   const next = await finished(supplement.body.out.match(/工单号：(cc-[\w-]+)/)[1]);
-  assert.deepEqual([next.parent, next.resumeSession, next.status], [child, 'session-result', 'done']);
+  assert.deepEqual([next.parent, next.resumeSession, next.status, next.followRound], [child, 'session-result', 'done', 2]);
+  const url = '/api/jobs/' + next.id + '/resume';
+  const refused = await request(url, 'POST', { text: '还要补充' });
+  assert.equal(refused.code, 400);
+  assert.match(refused.body.error, /返工两轮.*--force/);
+  const forced = await request(url, 'POST', { text: '用户决定继续', force: true });
+  assert.equal(forced.code, 200);
+  const third = await finished(forced.body.out.match(/工单号：(cc-[\w-]+)/)[1]);
+  assert.deepEqual([third.followRound, third.forcedRound], [3, true]);
   const brief = zk(['hook', 'start'], '{"session_id":"main"}');
   assert.match(brief, /项目经理/);
   // 技能那一节只列主控兼任的职位；后面的共享上下文会写到大贤者做过的事，那是该有的
@@ -189,10 +197,12 @@ test('Claude 外派任务开会暂停、散会原会话恢复，进度监控自�
   assert.equal(stopJob(id, 'mt-test'), true);
   assert.equal((await finished(id)).status, 'stopped');
   respond([init, answer]);
+  C.updateJob(id, { followRound: 2 });
   const resumed = await resumeMeetingJob(id, 'mt-test');
   assert.equal(resumed.how, 'resumed');
   const job = await finished(resumed.job.id);
   assert.match(job.id, /^cc-/);
+  assert.equal(job.followRound, 2);
   assert.deepEqual([job.parent, job.resumeSession, job.status], [id, init.session_id, 'done']);
   respond([init, answer], true);
   const stopped = dispatch('手动停掉');
@@ -205,6 +215,7 @@ test('Claude 外派任务开会暂停、散会原会话恢复，进度监控自�
   const retry = C.getJob(C.getJob(silent).retriedBy);
   assert.deepEqual([job.session, retry.session], ['main-sage', 'main-sage']);
   assert.match(retry.id, /^cc-/);
+  assert.equal(retry.followRound, 0);
   assert.deepEqual([retry.parent, retry.autoRetry, retry.resumeSession, retry.status], [silent, true, init.session_id, 'done']);
   assert.ok(out.includes(retry.id) && out.includes('----- 回复 -----\n最终建议\n\n接下来：') && out.endsWith('出自大贤者、哪些你核实过。\n'));
 });

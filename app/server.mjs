@@ -784,7 +784,7 @@ async function handleApi(req, res, url) {
     if (!job) return send(res, 404, { error: '没有这项外派任务' });
     const action = parts[3];
     if (method === 'GET' && !action)
-      return send(res, 200, { job, result: C.readText(C.jobResult(job.id)), hasDiff: !!(job.worktree || job.diffFile) });
+      return send(res, 200, { job, maxFollowRound: C.maxFollowRound(job), result: C.readText(C.jobResult(job.id)), hasDiff: !!(job.worktree || job.diffFile) });
     if (method === 'GET' && action === 'log') {
       const from = Number(url.searchParams.get('from') || 0);
       return send(res, 200, C.readFrom(C.jobLog(job.id), from));
@@ -801,7 +801,8 @@ async function handleApi(req, res, url) {
       };
       let b = busy();
       if (b) return send(res, 409, { error: `${b.id} ${b.status === 'queued' ? '还在排队中' : '还在跑'}，等它结束`, job: b.id });
-      const r = runZk([job.kind, 'resume', job.id, text]);
+      const flags = body.keepRound === true ? ['--keep-round'] : body.force === true ? ['--force'] : [];
+      const r = runZk([job.kind, 'resume', job.id, '-', ...flags], { input: text });
       if (!r.ok && (b = busy())) return send(res, 409, { error: `${b.id} ${b.status === 'queued' ? '还在排队中' : '还在跑'}，等它结束`, job: b.id });
       // 被拒绝（比如开会期间被会议暂停的）：把原因当报错回给页面
       if (!r.ok) return send(res, 400, { error: r.out.split('\n').filter(Boolean).pop() || '没能接着做' });

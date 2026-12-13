@@ -1,14 +1,14 @@
-// 交回末尾的「接下来」提示（只在命令行 zk wait / zk result 打印），和防套娃：外派任务里面不能再派活
+// 交回末尾的「接下来」提示（只在命令行 zk wait / zk result 打印），和外派任务里的主控命令限制
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { fixture, until } from './fixture.mjs';
+import { api, fixture, until } from './fixture.mjs';
 
 const REVIEW_DEFAULT = '意见是线索，不是指令：必须修的逐条回代码核实，属实的派回原来的人修（最多两轮），查不实的不采纳；建议挑和目标有关的处理。';
 const READ_DEFAULT = '标着推测的、要紧的事实和数字，用之前自己核实；出处附在给用户的回复里。';
-const REFUSED = '这是外派任务里面，不能再派活。需要别人帮忙的，写进交回，由主控来派。';
+const refused = (action) => `这是外派任务里面，${action}是主控才能做的事。需要的话写进交回，由主控来做。`;
 
 // 假的 Codex：记下参数和环境里的 ZK_JOB；审查交回 json；任务以「失败」结尾时报错退出；
 // 以「套娃」结尾时在自己里面再跑派活命令和只读命令，记下各自的退出码和输出
@@ -159,7 +159,7 @@ test('带 ZK_JOB 时派活、续接、开会的命令都被拒（退出码非 0�
   ]) {
     const r = run(args, inJob);
     assert.notEqual(r.status, 0, args.join(' '));
-    assert.equal(r.stderr.trim(), REFUSED, args.join(' '));
+    assert.equal(r.stderr.trim(), refused(args.includes('resume') ? '续接' : args[0] === 'meeting' ? '开会' : '派活'), args.join(' '));
   }
   assert.deepEqual(C.readJobs().map((j) => j.id).sort(), before, '被拒的命令一单都没派出去');
   assert.ok(!fs.existsSync(path.join(project, C.WORKTREE_DIR)), '没建隔离副本');
@@ -180,7 +180,7 @@ test('外派任务里面再跑派活命令被拦下，只读命令照常；ZK_JO
   const [call] = calls();
   assert.equal(call.job, outer.id);
   assert.notEqual(call.nested.role.status, 0);
-  assert.equal(call.nested.role.err.trim(), REFUSED);
+  assert.equal(call.nested.role.err.trim(), refused('派活'));
   assert.equal(call.nested.list.status, 0);
   assert.match(call.nested.list.out, /职位表/);
   assert.equal(call.nested.tasks.status, 0);
@@ -195,4 +195,99 @@ test('外派任务里面再跑派活命令被拦下，只读命令照常；ZK_JO
   } finally {
     delete process.env.ZK_JOB;
   }
+});
+
+test('外派里拦下主控操作，保留状态、列表和只读预览，复数命令和子命令别名一样', async (t) => {
+  const { C, zk, run } = await setup(t);
+  const env = { ZK_JOB: 'cx-outer' };
+  zk(['task', 'add', '只读测试']);
+  zk(['plan', 'save', '当前']);
+  const before = C.loadTasks('甲');
+  for (const cmd of [
+    'stop A', 'new 新项目', 'hooks install-global', 'hooks remove-global',
+    'adopt A 合进来', 'discard A', 'engine off codex', 'engines on codex', 'plan apply 当前',
+    'plan save 新方案', 'plan delete 当前', 'plans rm 当前', 'cover 后端大师 claude', 'cover 后端大师 off',
+    'pause resume gemini', 'inbox relay A', 'inbox answer A 好', 'inbox choose A 0',
+    'role set 后端大师 gemini', 'roles set 后端大师 gemini', 'cooldown clear codex',
+    'task add 新任务', 'task set t1 --status doing', 'task done t1', 'task rm t1', 'task remove t1',
+    'ask 可以吗', 'decide 选甲 --why 较快 --level small', 'decide revert A', 'handoff 交接',
+  ]) {
+    const r = run(cmd.split(' '), env);
+    assert.equal(r.status, 1, cmd);
+    assert.match(r.stderr, /这是外派任务里面，.+是主控才能做的事。需要的话写进交回，由主控来做。/, cmd);
+  }
+  assert.equal(run(['adopt', 'A'], { ZK_JOB: '' }).stderr.trim(), refused('合并改动'));
+  for (const cmd of ['task list', 'engine', 'role list', 'hooks', 'plan', 'cover', 'pause status', 'decide list', 'cooldown',
+    'inbox', 'sessions', 'engine off codex --dry-run', 'plan apply 当前 --dry-run']) {
+    const r = run(cmd.split(' '), env);
+    assert.equal(r.status, 0, cmd + ' ' + r.stderr);
+    if (cmd === 'hooks') assert.match(r.stderr, /用法：[\s\S]*install-global/);
+  }
+  assert.deepEqual(C.loadTasks('甲'), before);
+  assert.equal(C.engineIsOff('codex'), false);
+  assert.deepEqual(C.listInbox(), []);
+});
+
+test('手动返工两次后需 --force，审查第 3 轮起也要确认，放行留工单和事件', async (t) => {
+  const { C, zk, project, settled, idOf, run } = await setup(t);
+  let prev = await settled(idOf(zk(['role', '核查员', project, '核对'])));
+  assert.equal(prev.followRound, 0);
+  for (let n = 1; n <= 3; n++) {
+    if (n === 3) {
+      const blocked = run(['codex', 'resume', prev.id, '再核对']);
+      assert.equal(blocked.status, 1);
+      assert.match(blocked.stderr, /已经返工两轮了.*--force/);
+      assert.equal(C.readJobs().length, 3);
+    }
+    const out = zk(['codex', 'resume', ...(n === 3 ? ['--force'] : []), prev.id, '再核对']);
+    assert.match(out, new RegExp(`^已派出：[^\\n]*\\n工单号：\\S+\\n这是第 ${n} 次续接`, 'm'));
+    prev = await settled(idOf(out));
+    assert.deepEqual([prev.followRound, !!prev.forcedRound, prev.task], [n, n === 3, '再核对']);
+  }
+  assert.ok(C.recentEvents().some((e) => e.job === prev.id && e.event === 'forced-round' && e.followRound === 3));
+  for (const args of [['role', '审查官', project], ['codex', 'review', project]]) {
+    const blocked = run([...args, '--round', '3']);
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /审查.*--force/);
+    const review = await settled(idOf(zk([...args, '--force', '--round', '4'])));
+    assert.deepEqual([review.round, review.forcedRound, review.followRound], [4, true, 0]);
+    assert.ok(C.recentEvents().some((e) => e.job === review.id && e.event === 'forced-round' && e.round === 4));
+  }
+});
+
+test('从旧单续接按整个会话的最高轮数判断，解决冲突不加轮次，也不记强制返工', async (t) => {
+  const f = await setup(t);
+  const { C, zk, settled, idOf, run } = f;
+  const start = await settled(idOf(zk(['role', '核查员', '.', '核对'])));
+  const first = await settled(idOf(zk(['codex', 'resume', start.id, '第一次'])));
+  const second = await settled(idOf(zk(['codex', 'resume', start.id, '从原单继续'])));
+  assert.equal(second.followRound, 2);
+  const request = await api(f);
+  const detail = await request('/api/jobs/' + first.id);
+  assert.deepEqual([detail.body.job.followRound, detail.body.maxFollowRound], [1, 2]);
+  const blocked = run(['codex', 'resume', first.id, '继续返工']);
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /已经返工两轮了/);
+  const out = zk(['codex', 'resume', '--keep-round', first.id, '解决冲突']);
+  assert.match(out, /^已派出：[^\n]*\n工单号：\S+\n本次续接不计返工，已返工 2 轮/m);
+  const kept = await settled(idOf(out));
+  assert.deepEqual([kept.status, kept.followRound, kept.forcedRound, kept.task], ['done', 2, undefined, '解决冲突']);
+  assert.ok(!C.recentEvents().some((e) => e.event === 'forced-round'));
+  const forced = await settled(idOf(zk(['codex', 'resume', start.id, '同意继续', '--force'])));
+  assert.deepEqual([forced.followRound, forced.forcedRound], [3, true]);
+});
+
+test('轮数匹配会话号、续接会话号或同一工作树，空值和无关工单不算', async (t) => {
+  const { C } = await fixture(t);
+  const jobs = [
+    { sessionId: '新', resumeSession: '旧', followRound: 1 },
+    { sessionId: '新', worktree: '/甲', followRound: 2 },
+    { worktree: '/甲', followRound: 3 },
+    { sessionId: '别的', worktree: '/乙', followRound: 4 },
+    { followRound: 5 },
+  ];
+  assert.equal(C.maxFollowRound({ sessionId: '旧' }, jobs), 1);
+  assert.equal(C.maxFollowRound({ sessionId: '另一个', resumeSession: '新' }, jobs), 2);
+  assert.equal(C.maxFollowRound({ worktree: '/甲' }, jobs), 3);
+  assert.equal(C.maxFollowRound({}, jobs), 0);
 });

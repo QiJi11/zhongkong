@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fixture, lines, until } from './fixture.mjs';
+import { api, fixture, lines, until } from './fixture.mjs';
 import { FATAL_PREFIX, isNetworkError, networkPlan } from '../lib/net-retry.mjs';
 
 const message = 'There was a network issue connecting to the server, please try again.';
@@ -135,11 +135,12 @@ test('旧会话不存在，在同一副本重派完整派活单，不额外计�
   assert.match(out, /中途网络断了 1 次，自动重试后做完/);
 });
 
-test('没有会话号也会在原副本重派，三次仍断网只进一条待处理，里面的命令可续做', async (t) => {
-  const { C, zk, id, brief } = await dispatch(t, `
+test('没有会话号也会在原副本重派，三次仍断网只进一条待处理，页面续做不占返工轮次', async (t) => {
+  const f = await dispatch(t, `
     if (!fs.existsSync('网络已恢复')) fail();
     else done();
   `, [0.001, 0.002, 0.003]);
+  const { C, zk, id, brief } = f;
   const out = zk(['wait', id]);
   let prev = C.getJob(id);
   const tree = prev.worktree;
@@ -153,10 +154,18 @@ test('没有会话号也会在原副本重派，三次仍断网只进一条待�
   const inbox = C.listInbox();
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].title, prev.role.name + '的外派任务网络断了，重试 3 次都没连上');
-  assert.match(inbox[0].detail, new RegExp('agy-ask resume ' + prev.id));
+  assert.match(inbox[0].detail, new RegExp(`agy-ask resume ${prev.id} .* --keep-round$`));
+  assert.ok(out.includes(`agy-ask resume ${prev.id} "追加内容" --keep-round`));
   assert.doesNotMatch(out, /自动重试后做完/);
   fs.writeFileSync(path.join(tree, '网络已恢复'), '');
-  const manual = zk(['gemini', 'resume', prev.id, '接着把没做完的做完，按原来的格式交回。']).match(/工单号：(\S+)/)[1];
+  C.updateJob(id, { followRound: 2 });
+  const request = await api(f);
+  const detail = await request('/api/jobs/' + prev.id);
+  assert.deepEqual([!!detail.body.job.networkError, detail.body.maxFollowRound], [true, 2]);
+  const resumed = await request('/api/jobs/' + prev.id + '/resume', 'POST', { text: '接着把没做完的做完，按原来的格式交回。', keepRound: true });
+  assert.equal(resumed.code, 200);
+  const manual = resumed.body.out.match(/工单号：(\S+)/)[1];
+  assert.deepEqual([C.getJob(manual).followRound, C.getJob(manual).forcedRound], [2, undefined]);
   assert.match(zk(['wait', manual]), /----- 回复 -----\n续做完成/);
   assert.ok(C.getJob(manual).task.includes(brief));
 });
@@ -190,6 +199,7 @@ test('重连后遇到额度错误走小时工接替，等待结果保留断网�
   const sub = C.getJob(quota.substitutedBy);
   assert.deepEqual([quota.quota.reason, quota.retriedBy, quota.retrying], ['被限流了', undefined, undefined]);
   assert.deepEqual([sub.netRetryCount, sub.task, sub.worktree, sub.status], [1, brief, first.worktree, 'done']);
+  assert.deepEqual([first.followRound, quota.followRound, sub.followRound], [0, 0, 0]);
   assert.match(out, /中途网络断了 1 次，自动重试后做完/);
   assert.match(out, /中途换过人/);
   assert.match(out, /----- 回复 -----\n接替后完成/);
@@ -243,7 +253,7 @@ test('等完以后工单锁一直拿不到：旧单不再停在等重试，任�
   const inbox = C.listInbox();
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].key, `net-retry:${id}`);
-  assert.match(inbox[0].detail, new RegExp(`codex-worker resume ${id}`));
+  assert.match(inbox[0].detail, new RegExp(`codex-worker resume ${id} .* --keep-round$`));
 });
 
 test('紧急会议暂停等待中的网络重试，散会后接回原任务', async (t) => {
@@ -258,4 +268,25 @@ test('紧急会议暂停等待中的网络重试，散会后接回原任务', as
   assert.equal(job.task, brief);
   assert.match(zk(['wait', job.id]), /----- 回复 -----\n续做完成/);
   assert.deepEqual(C.readJobs().map(j => j.id).sort(), [id, job.id].sort());
+});
+
+test('手动续接后断网再换人，两次自动接力都沿用手动轮次', async (t) => {
+  const { C, zk, id } = await dispatch(t, `
+    if (!args.includes('--conversation')) { sid(); done(); }
+    else if (!fs.existsSync('断过网')) { fs.writeFileSync('断过网', ''); fail(); }
+    else { console.error('error: 429 Too Many Requests'); process.exitCode = 3; }
+  `, [0, 0, 0], (f) => {
+    const fake = path.join(f.home, 'fake-claude');
+    fs.writeFileSync(fake, '#!/usr/bin/env node\nconsole.log(JSON.stringify({type:"result",result:"接替后完成"}));\n', { mode: 0o755 });
+    return { failover: { enabled: true, writeOrder: ['claude'] }, claude: { command: fake } };
+  });
+  assert.ok(await until(() => C.getJob(id).status === 'done', 10000));
+  const manual = zk(['gemini', 'resume', id, '继续']).match(/工单号：(\S+)/)[1];
+  assert.ok(await until(() => C.getJob(manual).retriedBy, 10000));
+  const retry = C.getJob(manual).retriedBy;
+  const sub = await until(() => C.getJob(retry).substitutedBy, 10000);
+  assert.ok(sub);
+  assert.ok(await until(() => C.getJob(sub).status === 'done', 10000));
+  for (const j of [manual, retry, sub]) assert.equal(C.getJob(j).followRound, 1);
+  assert.match(zk(['wait', manual]), /接替后完成/);
 });
