@@ -8,16 +8,17 @@
 | --- | --- | --- |
 | 项目经理（主控） | Opus 5.5 · Claude Code | 你只跟它说话、拍板；它拆活、派活、验收 |
 | 主编、前端设计师 | Opus 5.5 · Claude Code | 由主控兼任，@ 到时换成这个身份做 |
-| 后端大师 | GPT-6.2 Astra · Codex | 写接口定死的成块代码 |
+| 后端大师 | GPT-6.3 Astra · Codex | 写接口定死的成块代码 |
 | 前端大师 | Gemini 4 Neon · Antigravity | 写页面代码：界面、交互逻辑、样式（照前端设计师定的样子写） |
 | 后端搭档 | Gemini 4 Neon · Antigravity | 和后端大师分担写代码：后台、数据处理、查错修错 |
 | 审查官 | GPT-6.2 Sol · Codex | 只读审查，只拦会出大事的 |
-| 调研员、核查员 | GPT-6.2 Sol / Astra · Codex | 只读：查资料、核对事实 |
+| 调研员 | GPT-6.2 Sol · Codex | 只读：查资料 |
+| 核查员 | GPT-6.3 Astra · Codex | 只读：核对事实 |
 | 点子王、文案高手 | Gemini 4 Neon · Antigravity | 只读：独立出方案、写和审文案、查流程有没有漏的 |
 | 小时工、秘书 | Opus 5.5 · Claude Code | 主控忙不过来时拉来并行干活；秘书帮主控审查小时工做完的东西 |
 | 总秘书 | Opus 5.5 · Claude Code | 你的总对接人：你只跟它说话，它把活转给对应的项目对话，定期汇总待处理并送回你的回复 |
 | 大贤者 | Fable 5.2 · Claude Code | 只读：管架构方向，定骨架和取舍，只出建议不动手；只在大事上请它 |
-| 首席财务官 | GPT-6.2 Astra · Codex | 只读：统计三家的用量、额度和浪费，出日报和「最近 7 天」报告 |
+| 首席财务官 | GPT-6.3 Astra · Codex | 只读：统计三家的用量、额度和浪费，出日报和「最近 7 天」报告 |
 
 职位可以在中控的「职位」页里改名、改模型、改职责、换头像、分配技能，也能新建。
 
@@ -32,6 +33,7 @@
 1. 打开「终端」（启动台里搜“终端”），粘贴下面这行回车：
    `bash ~/Documents/General/_zhongkong/安装.command`
    它会检查并安装缺的东西（Homebrew、Node.js、Claude Code、Codex、Antigravity 命令行），每装一样都会先问你。
+   要用 GPT-6.3 Astra，Codex 命令行得是 0.177 或更新的版本，旧版用 `codex update` 升级。
 2. 登录三家，各做一次：
    - `claude`：按提示用 Claude 订阅账号登录，进去后输入 `/exit`。
    - `codex login`：选用 ChatGPT 账号登录。
@@ -177,7 +179,7 @@
 每个职位的模型在「职位」页点开职位从下拉框里选（见上面）。下面这些高级项或默认模型需要时可编辑 `_zhongkong/config.json`：
 - 主控的模型在 Claude 桌面软件里选。
 - Claude 后台顾问用职位上填的模型，留空时用 `claude.model`。
-- `codex.write`：写代码的模型和思考档位（默认 `gpt-6.2-astra`，档位 `xhigh`）
+- `codex.write`：写代码的模型和思考档位（默认 `gpt-6.3-astra`，档位 `xhigh`）
 - `codex.review`：审查的模型和思考档位（默认 `gpt-6.2-sol`，档位 `xhigh`；敏感改动 Claude 会临时调到 `ultra`）
 - `gemini.model`：顾问模型，用于文案评审和咨询（默认 `gemini-4-neon-high`）
 - `gemini.planModel`：出独立方案时用的模型（默认 `gemini-4-neon-xhigh`，想得更深）

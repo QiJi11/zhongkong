@@ -144,7 +144,7 @@ test('职位表按给的顺序存，分组名去掉首尾空格、最多 12 个�
   const { C } = await fixture(t);
   const roles = C.loadRoles();
   assert.ok(roles.some((r) => r.id === 'sage' && r.engine === 'claude' && r.mode === 'consult' && r.model === 'claude-fable-5-2'));
-  assert.ok(roles.some((r) => r.id === 'cfo' && r.engine === 'codex' && r.mode === 'read' && r.model === 'gpt-6.2-astra'));
+  assert.ok(roles.some((r) => r.id === 'cfo' && r.engine === 'codex' && r.mode === 'read' && r.model === 'gpt-6.3-astra'));
   const moved = [roles[2], { ...roles[0], group: '  主力  ' }, { ...roles[1], group: '这是一个特别特别长的分组名字' }, ...roles.slice(3).map((r) => ({ ...r, group: ' ' }))];
   const saved = C.saveRoles(moved);
   assert.deepEqual(saved.map((r) => r.id), moved.map((r) => r.id));
@@ -167,7 +167,7 @@ test('整理成员只改顺序和分组：挪到某人前后、挪进分组、�
   C.arrangeRoles({ kind: 'dissolve', name: '财务' });
   assert.deepEqual(ids().slice(-2), ['sage', 'cfo']);
   const cfo = C.loadRoles().find((r) => r.id === 'cfo');
-  assert.deepEqual([cfo.model, cfo.skills, cfo.desc.length > 0], ['gpt-6.2-astra', ['某技能'], true]);
+  assert.deepEqual([cfo.model, cfo.skills, cfo.desc.length > 0], ['gpt-6.3-astra', ['某技能'], true]);
   assert.throws(() => C.arrangeRoles({ kind: 'move', id: '没有', group: '' }), /没有这个职位/);
 });
 

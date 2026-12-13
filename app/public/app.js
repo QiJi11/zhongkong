@@ -97,6 +97,7 @@ function prettyModel(m) {
     'claude-opus-5-5': 'Opus 5.5',
     'claude-sonnet-5-5': 'Sonnet 5.5',
     'claude-fable-5-2': 'Fable 5.2',
+    'gpt-6.3-astra': 'GPT-6.3 Astra',
     'gpt-6.2-astra': 'GPT-6.2 Astra',
     'gpt-6.2-sol': 'GPT-6.2 Sol',
     'gemini-4-neon-medium': 'Gemini 4 Neon',
