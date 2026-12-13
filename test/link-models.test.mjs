@@ -181,42 +181,95 @@ test('模型列表：Codex、Gemini 问它们自己，Claude 用固定的；查�
   assert.deepEqual([again.detected, again.error, again.models.map((m) => m.id)], [false, 'Not logged in', ['w-model', 'r-model']]);
 });
 
-test('模型列表跟着命令行版本走：版本号记下来给页面看；升级了（版本变了）不等 12 小时马上重查', async (t) => {
+// 假命令从文件读版本和目录，逐次记录调用，方便区分查版本和查模型。
+async function modelFixture(t) {
   const f = await fixture(t);
   const M = await import(pathToFileURL(path.join(f.home, 'lib/models.mjs')));
+  const file = path.join(f.C.STATE, 'models.json');
+  const command = (name, version, args, models) => {
+    const cmd = path.join(f.root, name);
+    fs.writeFileSync(cmd, `#!/bin/sh
+echo "$*" >> "$0.calls"
+case "$*" in
+  --version) cat "$0.version" ;;
+  "${args}") cat "$0.models" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+    fs.writeFileSync(cmd + '.version', version);
+    fs.writeFileSync(cmd + '.models', models);
+    return cmd;
+  };
+  const codex = command('codex', 'codex-cli 0.177.4', 'debug models', JSON.stringify({
+    models: [{ slug: 'gpt-6.3-astra', display_name: 'GPT-6.3 Astra' }, { slug: 'gpt-6.2-sol' }],
+  }));
+  const agy = command('agy', '1.5.21', 'models', 'gemini-4-neon-high\tGemini 4 Neon (High)\n');
+  f.config({ codex: { command: codex }, gemini: { command: agy } });
+  const calls = (cmd) => fs.readFileSync(cmd + '.calls', 'utf8').trim().split('\n');
+  return { f, M, file, codex, agy, calls };
+}
+
+test('模型列表：Codex 从 0.173.0 升到 0.177.4，刷新未满 12 小时的旧目录，页面和自查共用版本检查', async (t) => {
+  const { f, M, file, codex, agy, calls } = await modelFixture(t);
   assert.equal(M.parseVersion('codex-cli 0.173.0\n'), '0.173.0');
   assert.equal(M.parseVersion('1.5.21\n'), '1.5.21');
   assert.equal(M.parseVersion(''), null);
-
-  // 假的 codex：版本号和模型目录都从文件读，模拟升级前后
-  const bin = path.join(f.root, '_bin');
-  fs.mkdirSync(bin);
-  const ver = path.join(bin, 'codex.ver');
-  const json = path.join(bin, 'codex.json');
-  const catalog = (...slugs) => JSON.stringify({ models: slugs.map((slug, i) => ({ slug, display_name: slug, visibility: 'list', priority: i })) });
-  fs.writeFileSync(ver, 'codex-cli 0.144.1\n');
-  fs.writeFileSync(json, catalog('gpt-5.6-sol'));
-  const codex = path.join(bin, 'codex');
-  fs.writeFileSync(codex, `#!/bin/sh\n[ "$1" = "--version" ] && cat "${ver}"\n[ "$1 $2" = "debug models" ] && cat "${json}"\nexit 0\n`, { mode: 0o755 });
-  const agy = path.join(bin, 'agy');
-  fs.writeFileSync(agy, `#!/bin/sh\n[ "$1" = "--version" ] && echo 1.5.21\n[ "$1" = "models" ] && printf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\n'\nexit 0\n`, { mode: 0o755 });
-  f.config({ codex: { command: codex }, gemini: { command: agy } });
+  f.C.writeJSON(file, {
+    at: Date.now(), versions: { codex: '0.173.0', gemini: '1.5.21' },
+    codex: [{ id: 'gpt-6.2-sol' }], gemini: [{ id: 'gemini-4-neon-high' }],
+  });
+  const cat = await M.ensureFreshModels();
+  assert.deepEqual(cat, f.C.readJSON(file));
+  assert.equal(cat.versions.codex, '0.177.4');
+  assert.deepEqual(cat.codex.map((m) => m.id), ['gpt-6.3-astra', 'gpt-6.2-sol']);
+  assert.equal(M.modelLabels()['gpt-6.3-astra'], 'GPT-6.3 Astra');
   const request = await api(f);
-  const ids = (c) => c.engines.codex.models.map((m) => m.id);
+  const { engines } = (await request('/api/models')).body;
+  assert.deepEqual([engines.codex.cli, engines.codex.version, engines.gemini.cli, engines.gemini.version], ['codex', '0.177.4', 'agy', '1.5.21']);
+  assert.deepEqual(calls(codex), ['--version', 'debug models']);
+  assert.deepEqual(calls(agy), ['--version', 'models']);
+});
 
-  let cat = (await request('/api/models')).body;
-  assert.deepEqual(ids(cat), ['gpt-5.6-sol']);
-  assert.deepEqual([cat.engines.codex.cli, cat.engines.codex.version, cat.engines.gemini.cli, cat.engines.gemini.version], ['codex', '0.144.1', 'agy', '1.5.21']);
+test('模型列表：新目录和版本都没变时不重查目录，5 分钟内并发和重复调用只查一次版本，agy 升级或强制刷新会重查', async (t) => {
+  const { f, M, file, codex, agy, calls } = await modelFixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const cat = { at: now, versions: { codex: '0.177.4', gemini: '1.5.21' }, codex: [{ id: 'gpt-6.2-sol' }], gemini: [{ id: 'gemini-old' }] };
+  f.C.writeJSON(file, cat);
+  const request = await api(f);
+  await Promise.all([M.ensureFreshModels(), M.ensureFreshModels()]);
+  now += 5 * 60000 - 1;
+  assert.deepEqual(await M.ensureFreshModels(), cat);
+  assert.deepEqual(calls(codex), ['--version']);
+  assert.deepEqual(calls(agy), ['--version']);
 
-  // 版本没变：12 小时内照旧用缓存
-  fs.writeFileSync(json, catalog('gpt-6.2-sol', 'gpt-5.6-sol'));
-  assert.deepEqual(ids((await request('/api/models')).body), ['gpt-5.6-sol']);
+  fs.writeFileSync(agy + '.version', '1.5.22');
+  now += 1;
+  const { engines } = (await request('/api/models')).body;
+  assert.equal(engines.gemini.version, '1.5.22');
+  assert.equal(engines.gemini.models[0].id, 'gemini-4-neon-high');
+  // 刷新时版本和目录是同时查的，先后顺序不固定：只比每种命令各跑了几次
+  assert.deepEqual(calls(agy).sort(), ['--version', '--version', 'models']);
+  fs.writeFileSync(codex + '.version', 'codex-cli 0.177.5');
+  const forced = (await request('/api/models?refresh=1')).body;
+  assert.equal(forced.engines.codex.version, '0.177.5');
+  assert.deepEqual(calls(codex).sort(), ['--version', '--version', '--version', 'debug models', 'debug models']);
 
-  // 跑过 codex update，版本变了：马上重查，新模型出来
-  fs.writeFileSync(ver, 'codex-cli 0.173.0\n');
-  cat = (await request('/api/models')).body;
-  assert.deepEqual(ids(cat), ['gpt-6.2-sol', 'gpt-5.6-sol']);
-  assert.equal(cat.engines.codex.version, '0.173.0');
+  now += 12 * 3600000;
+  assert.equal((await M.ensureFreshModels()).at, now, '满 12 小时后即使版本没变也重查');
+});
+
+test('模型列表：两家都查不到时不以空目录覆盖可用的旧缓存，也不更新旧版本和时间', async (t) => {
+  const { f, M, file, codex, agy } = await modelFixture(t);
+  const before = await M.ensureFreshModels();
+  assert.ok(before.codex.length && before.gemini.length);
+  fs.writeFileSync(codex + '.version', 'codex-cli 0.177.5');
+  for (const cmd of [codex, agy]) fs.writeFileSync(cmd + '.models', '');
+  const failed = await M.modelCatalog({ refresh: true });
+  assert.equal(failed.engines.codex.detected, false);
+  assert.equal(failed.engines.gemini.detected, false);
+  assert.deepEqual(f.C.readJSON(file), before);
+  assert.equal(M.isModelListCurrent(before, 'codex', f.C.loadConfig()), false);
 });
 
 test('General 里 _ 开头的文件夹（比如中控自己的 _zhongkong）可以当项目加进来；项目文件夹、归档里的不行', async (t) => {

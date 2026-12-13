@@ -102,12 +102,13 @@
     setBg(fig, r.avatarUrl, r.crop?.card);
     const isOff = isEngineOff(r.engine);
     const hp = roleHealth(r.id);
+    const modelBad = hp?.level === 'bad';
     const healthTip = hp ? [hp.detail, hp.fix].filter(Boolean).join('\n') : '';
     const tags = [];
     if (r.main) tags.push(h('span', { class: 'tag main', text: '主控' }));
     if (r.readOnly) tags.push(h('span', { class: 'tag', text: '只读' }));
     if (isOff && !r.main) tags.push(h('span', { class: 'tag off', text: '停用', title: `${ENGINE_NAME[r.engine]} 停用中，派给它的活会换别家做` }));
-    if (hp) tags.push(h('span', { class: 'tag bad', text: '模型异常', title: healthTip }));
+    if (hp) tags.push(h('span', { class: modelBad ? 'tag bad' : 'tag', text: modelBad ? '模型异常' : '核对模型中', title: healthTip }));
     const cov = S.covers?.[r.id];
     if (cov) {
       const tip = cov.until ? `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` : `现在由${standIn(cov.engine)}顶班`;
@@ -146,7 +147,7 @@
         };
     const el = h(
       'div',
-      { class: 'badge' + (hp ? ' health-bad' : '') },
+      { class: 'badge' + (modelBad ? ' health-bad' : '') },
       lanyard(r.color),
       h(
         'div',
@@ -162,7 +163,7 @@
           h('b', { text: model }),
           r.modeLabel ? h('span', { class: 'mode', text: `· ${r.modeLabel}` }) : null,
         ),
-        hp
+        modelBad
           ? h(
               'div',
               { class: 'badge-health', title: healthTip },

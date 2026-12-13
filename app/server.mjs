@@ -14,7 +14,7 @@ import { startTaskPlan, taskPlanResult } from '../lib/task-plan.mjs';
 import { financeDir, getReport, listReports, quotaSampler, reportScheduler } from '../lib/finance.mjs';
 import { askNoticeVars, covers, cooldowns, readContext, releaseCover, startCover, watchQuota } from '../lib/relay.mjs';
 import { span } from '../lib/voices.mjs';
-import { modelCatalog, modelLabels } from '../lib/models.mjs';
+import { ensureFreshModels, modelCatalog, modelLabels } from '../lib/models.mjs';
 import { claudeUsage, codexUsage, engineUsage, lowQuota, refreshClaudeUsage, refreshGeminiUsage } from '../lib/usage.mjs';
 import { allPauseStates, resumePause, watchPause } from '../lib/pause.mjs';
 import { dispatchQueuedJobs } from '../lib/zk.mjs';
@@ -1005,6 +1005,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
   const HEALTH_DELAY_MS = 10 * 60000;
   const HEALTH_INTERVAL_MS = 3600000;
   let healthDueAt = 0;
+  let healthRunning = false;
   let healthTickWall = 0;
   let healthTickMono = 0;
   function scheduleHealthLater(nowMs = Date.now(), nowMono = C.monotonicMs()) {
@@ -1012,7 +1013,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
     healthTickMono = nowMono;
     healthDueAt = Math.max(healthDueAt, nowMs + HEALTH_DELAY_MS);
   }
-  function healthTick(force = false) {
+  async function healthTick(force = false) {
     const nowMs = Date.now();
     const nowMono = C.monotonicMs();
     const wallGap = healthTickWall > 0 ? nowMs - healthTickWall : 0;
@@ -1023,12 +1024,18 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       healthDueAt = Math.max(healthDueAt, nowMs + HEALTH_DELAY_MS);
       return;
     }
-    if (!force && nowMs < healthDueAt) return;
+    if (healthRunning || (!force && nowMs < healthDueAt)) return;
     healthDueAt = nowMs + HEALTH_INTERVAL_MS;
+    healthRunning = true;
     try {
+      await ensureFreshModels();
       syncHealthInbox(runHealthCheck({ now: nowMs }), { now: nowMs });
       invalidateHealthCache();
-    } catch (e) { console.error('中控自查失败', e.message); }
+    } catch (e) {
+      console.error('中控自查失败', e.message);
+    } finally {
+      healthRunning = false;
+    }
   }
   if (primary) setInterval(() => {
     financeTick();
@@ -1062,6 +1069,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       autoConfirmTick();
       quietTick();
       scheduleHealthLater();
+      ensureFreshModels().then(invalidateHealthCache).catch((e) => console.error('刷新模型列表失败', e.message));
       try { ensureHealthSince(healthTickWall); } catch {}
     } else console.log('这是测试用的后台：不跑出报表、读额度、各种提醒这些定时的活。');
     console.log(`中控已启动：http://127.0.0.1:${PORT}`);
