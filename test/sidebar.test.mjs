@@ -1,12 +1,14 @@
-// 侧边栏数据、接口与通知直达链接：额度颜色分级、消耗速度、待处理时间与链接、接替显示小时工、pageLink 带 flash=1
+// 侧边栏数据、接口与通知直达链接：额度颜色分级、消耗速度、待处理时间与链接、接替显示小时工、pageLink 带 flash=1；
+// 额度小字的说法（burn-rate.js）、后台重启后自动重新载入（reload-guard.js），以及在 vm 里跑真的侧边栏页面：403 重载、草稿放回、连不上时的旧数据
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { api, fixture, lines } from './fixture.mjs';
+import { api, fixture, lines, until } from './fixture.mjs';
 import { burnRate, extractQuotaPoints, quotaLevel, waitTimeText } from '../lib/sidebar.mjs';
 import { pageLink } from '../lib/core.mjs';
 
@@ -609,4 +611,568 @@ test('mac/sidebar-size.js 的 collapsedSize：正常值、超上限、低于下�
   ]) {
     assert.equal(collapsedSize(bad), null, `应忽略非法输入：${String(bad)}`);
   }
+});
+
+test('额度小字：照这速度在重置前会用完写「照这速度约 N 分钟用完」，撑得到重置照旧「每小时约 X%」，速度 0 或没有数据不显示', async () => {
+  await import('../app/public/burn-rate.js');
+  const { burnRateText } = globalThis.zkBurnRate;
+  const text = (q) => burnRateText(q, NOW).text;
+
+  // 剩 29%、每小时 231.2%：约 7.5 分钟用完，取整 8，重置还有 2 小时
+  assert.equal(text({ used: 71, burnRate: 231.2, resetsAt: NOW + 2 * HOUR }), '照这速度约 8 分钟用完');
+  // 剩 55%、每小时 10%：要 5.5 小时，1 小时后就重置了，照旧
+  assert.equal(text({ used: 45, burnRate: 10, resetsAt: NOW + HOUR }), '每小时约 10%');
+  // 速度 0 或没有数据：不显示
+  assert.equal(text({ used: 45, burnRate: 0, resetsAt: NOW + HOUR }), '');
+  assert.equal(text({ used: 45, burnRate: null, resetsAt: NOW + HOUR }), '');
+  assert.equal(text({ used: 45, resetsAt: NOW + HOUR }), '');
+  // 原始数字留在悬停提示里
+  assert.equal(burnRateText({ used: 71, burnRate: 231.2, resetsAt: NOW + 2 * HOUR }, NOW).tip, '最近 1 小时每小时约用掉 231.2%');
+  assert.equal(burnRateText({ used: 45, burnRate: 10, resetsAt: NOW + HOUR }, NOW).tip, '最近 1 小时每小时约用掉 10%');
+  assert.deepEqual(burnRateText({ used: 45, burnRate: 0 }, NOW), { text: '', tip: '' });
+
+  // 正好 90 分钟还写分钟；超过 90 分钟写小时，保留到半小时
+  assert.equal(text({ used: 55, burnRate: 30, resetsAt: NOW + 2 * HOUR }), '照这速度约 90 分钟用完');
+  assert.equal(text({ used: 50, burnRate: 30, resetsAt: NOW + 5 * HOUR }), '照这速度约 1.5 小时用完');
+  assert.equal(text({ used: 10, burnRate: 30, resetsAt: NOW + 4 * HOUR }), '照这速度约 3 小时用完');
+  // 没有重置时间：速度到每小时 100% 及以上也写多久用完，低于 100% 照旧
+  assert.equal(text({ used: 20, burnRate: 120 }), '照这速度约 40 分钟用完');
+  assert.equal(text({ used: 20, burnRate: 50 }), '每小时约 50%');
+  // 速度到每小时 100% 及以上、但 5 分钟后就重置（撑得到）：不写「每小时约 231.2%」，原始数字只留在悬停提示里
+  assert.deepEqual(burnRateText({ used: 71, burnRate: 231.2, resetsAt: NOW + 5 * MIN }, NOW), { text: '', tip: '最近 1 小时每小时约用掉 231.2%' });
+  // 不知道用了多少（窗口刚重置、读不到）：不显示
+  assert.equal(text({ used: null, burnRate: 40, resetsAt: NOW + HOUR }), '');
+});
+
+test('通行码过期自动重新载入：403 后 /healthz 活着才重载，30 秒内不重复，几处同时 403 只问一次，有没保存的字先不重载', async () => {
+  await import('../app/public/reload-guard.js');
+  const { createReloadGuard } = globalThis.zkReloadGuard;
+  const storage = memoryStorage();
+  let now = NOW;
+  let alive = true;
+  let pings = 0;
+  let reloads = 0;
+  let saves = 0;
+  const guard = (more = {}) =>
+    createReloadGuard({
+      key: 'zk.test.reloadAt',
+      storage,
+      now: () => now,
+      ping: async () => {
+        pings++;
+        return alive;
+      },
+      reload: () => reloads++,
+      beforeReload: () => saves++,
+      setTimer: () => 0,
+      ...more,
+    });
+
+  // 后台活着：先存草稿，记下时间和连续次数，重新载入
+  const page1 = guard();
+  assert.equal(await page1.onForbidden(), 'reload');
+  assert.deepEqual([pings, reloads, saves], [1, 1, 1]);
+  assert.equal(storage.getItem('zk.test.reloadAt'), String(NOW));
+  assert.equal(storage.getItem('zk.test.reloadAt.count'), '1');
+  // 载入途中别的请求也 403：不再问、不再重载
+  assert.equal(await page1.onForbidden(), 'reload');
+  assert.deepEqual([pings, reloads], [1, 1]);
+
+  // 重新载入后的页面 10 秒后还是 403：30 秒内不再重载，先等一等（页面写「中控刚重启过，正在重新连接…」）
+  now = NOW + 10_000;
+  const page2 = guard();
+  assert.equal(await page2.onForbidden(), 'wait');
+  assert.equal(reloads, 1);
+  // 后台停了：照旧算未连接
+  alive = false;
+  assert.equal(await page2.onForbidden(), 'offline');
+  assert.equal(reloads, 1);
+  // 过了 30 秒、后台又起来了：再试一次
+  alive = true;
+  now = NOW + 31_000;
+  assert.equal(await page2.onForbidden(), 'reload');
+  assert.equal(reloads, 2);
+  // 载入成功（拿到数据）：时间和次数清零，下次后台重启照常马上重载
+  page2.ok();
+  assert.equal(storage.getItem('zk.test.reloadAt'), null);
+  assert.equal(storage.getItem('zk.test.reloadAt.count'), null);
+
+  // 几处请求同时 403：只问一次 /healthz、只重载一次
+  pings = 0;
+  reloads = 0;
+  const page3 = guard();
+  assert.deepEqual(await Promise.all([page3.onForbidden(), page3.onForbidden(), page3.onForbidden()]), ['reload', 'reload', 'reload']);
+  assert.deepEqual([pings, reloads], [1, 1]);
+
+  // 页面上有没保存的字：先不重载，用户自己点了才重载
+  page3.ok();
+  reloads = 0;
+  const page4 = guard({ canReload: () => false });
+  assert.equal(await page4.onForbidden(), 'hold');
+  assert.equal(reloads, 0);
+  assert.equal(await page4.reloadNow(), true);
+  assert.equal(reloads, 1);
+
+  // /healthz 请求本身失败也算连不上
+  const page5 = guard({
+    ping: async () => {
+      throw new Error('连不上');
+    },
+  });
+  assert.equal(await page5.onForbidden(), 'offline');
+});
+
+test('通行码一直过期：连续自动载入 2 次还是 403 就不再自动载入，只留「重试」；拿到数据后清零', async () => {
+  await import('../app/public/reload-guard.js');
+  const { createReloadGuard } = globalThis.zkReloadGuard;
+  const storage = memoryStorage();
+  let now = NOW;
+  let reloads = 0;
+  const guard = () =>
+    createReloadGuard({ key: 'zk.test.stuck', storage, now: () => now, ping: async () => true, reload: () => reloads++, setTimer: () => 0 });
+
+  // 第 1 次自动载入
+  assert.equal(await guard().onForbidden(), 'reload');
+  // 载入后还是 403（第 1 次过期）：30 秒内先等一等
+  now += 5_000;
+  const second = guard();
+  assert.equal(await second.onForbidden(), 'wait');
+  // 过了 30 秒：再自动载入一次（第 2 次）
+  now += 30_000;
+  assert.equal(await second.onForbidden(), 'reload');
+  assert.equal(reloads, 2);
+
+  // 第 2 次载入后还是 403：不再自动载入，过多久都一样
+  now += 5_000;
+  const third = guard();
+  assert.equal(await third.onForbidden(), 'expired');
+  now += 10 * MIN;
+  assert.equal(await third.onForbidden(), 'expired');
+  assert.equal(reloads, 2, '连续第 2 次过期后不再自动重载');
+
+  // 用户自己点「重试」照样能载入
+  assert.equal(await third.reloadNow(), true);
+  assert.equal(reloads, 3);
+  // 载入后拿到数据了：次数清零，下次后台重启照常自动载入
+  const fourth = guard();
+  fourth.ok();
+  assert.equal(await fourth.onForbidden(), 'reload');
+  assert.equal(reloads, 4);
+});
+
+test('用户点「点这里刷新」「重试」：/healthz 不通时不重新载入（免得主窗口载入失败变成一片空白）', async () => {
+  await import('../app/public/reload-guard.js');
+  const { createReloadGuard } = globalThis.zkReloadGuard;
+  let alive = false;
+  let reloads = 0;
+  let saves = 0;
+  const guard = createReloadGuard({
+    key: 'zk.test.manual',
+    storage: memoryStorage(),
+    ping: async () => alive,
+    reload: () => reloads++,
+    beforeReload: () => saves++,
+    setTimer: () => 0,
+  });
+  assert.equal(await guard.reloadNow(), false);
+  assert.deepEqual([reloads, saves], [0, 0], '后台不在：不载入，也不存草稿');
+  // /healthz 请求本身失败也一样
+  const broken = createReloadGuard({ storage: memoryStorage(), ping: async () => { throw new Error('连不上'); }, reload: () => reloads++, setTimer: () => 0 });
+  assert.equal(await broken.reloadNow(), false);
+  assert.equal(reloads, 0);
+  // 后台起来了：存好草稿再载入
+  alive = true;
+  assert.equal(await guard.reloadNow(), true);
+  assert.deepEqual([reloads, saves], [1, 1]);
+});
+
+// ---------- 在 vm 里跑真的侧边栏页面（照 worker-names.test.mjs 的写法）：假的 DOM、fetch、sessionStorage、location、时钟 ----------
+function memoryStorage() {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+    removeItem: (k) => m.delete(k),
+    has: (k) => m.has(k),
+  };
+}
+
+const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+
+const SIDE_DATA = {
+  quotas: [],
+  working: [
+    { id: 'cx-1', kind: 'job', roleId: 'backend', who: '后端大师', engine: 'codex', project: '甲', title: '修侧边栏', since: NOW - 65_000, color: '#2563eb', link: 'job=cx-1&flash=1' },
+  ],
+  waiting: [
+    { id: 'in-1', title: '用 A 还是 B', project: '甲', waitText: '刚刚到你这', link: 'inbox=in-1&flash=1', canReply: true, options: ['A', 'B'] },
+  ],
+  waitingCount: 1,
+};
+
+function sidebarPage({ storage, respond, clock = { now: NOW } }) {
+  const camel = (s) => s.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+  class El {
+    constructor(tag = 'div') {
+      this.tagName = String(tag).toUpperCase();
+      this.children = [];
+      this.parentNode = null;
+      this.attrs = {};
+      this.dataset = {};
+      this.listeners = {};
+      this.style = {
+        setProperty(k, v) {
+          this[k] = String(v);
+        },
+      };
+      this.className = '';
+      this.textContent = '';
+      this.hidden = false;
+      this.disabled = false;
+      this.value = '';
+    }
+    get classList() {
+      const names = () => this.className.split(/\s+/).filter(Boolean);
+      const put = (list) => {
+        this.className = [...new Set(list)].join(' ');
+      };
+      return {
+        add: (...c) => put([...names(), ...c]),
+        remove: (...c) => put(names().filter((x) => !c.includes(x))),
+        toggle: (c, force) => {
+          const on = force === undefined ? !names().includes(c) : !!force;
+          put(on ? [...names(), c] : names().filter((x) => x !== c));
+          return on;
+        },
+        contains: (c) => names().includes(c),
+      };
+    }
+    get firstElementChild() {
+      return this.children.find((c) => c instanceof El) || null;
+    }
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      if (k.startsWith('data-')) this.dataset[camel(k.slice(5))] = String(v);
+      if (k === 'hidden' || k === 'disabled') this[k] = true;
+    }
+    getAttribute(k) {
+      return k in this.attrs ? this.attrs[k] : null;
+    }
+    removeAttribute(k) {
+      delete this.attrs[k];
+      if (k.startsWith('data-')) delete this.dataset[camel(k.slice(5))];
+      if (k === 'hidden' || k === 'disabled') this[k] = false;
+    }
+    hasAttr(k) {
+      return k.startsWith('data-') ? camel(k.slice(5)) in this.dataset : k in this.attrs;
+    }
+    addEventListener(type, fn) {
+      (this.listeners[type] ||= []).push(fn);
+    }
+    fire(type, ev = {}) {
+      for (const fn of this.listeners[type] || []) fn({ preventDefault() {}, stopPropagation() {}, ...ev });
+    }
+    append(...kids) {
+      for (const k of kids) {
+        if (k instanceof El) {
+          k.remove();
+          k.parentNode = this;
+        }
+        this.children.push(k);
+      }
+    }
+    replaceChildren(...kids) {
+      for (const k of this.children) if (k instanceof El) k.parentNode = null;
+      this.children = [];
+      this.append(...kids);
+    }
+    insertBefore(node, ref) {
+      node.remove();
+      const i = ref ? this.children.indexOf(ref) : -1;
+      node.parentNode = this;
+      if (i < 0) this.children.push(node);
+      else this.children.splice(i, 0, node);
+      return node;
+    }
+    remove() {
+      if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+      this.parentNode = null;
+    }
+    all() {
+      return this.children.flatMap((c) => (c instanceof El ? [c, ...c.all()] : []));
+    }
+    contains(node) {
+      return node === this || this.all().includes(node);
+    }
+    // 只认这一页用到的几种写法：标签、.类名、[属性] 和它们的组合
+    querySelectorAll(sel) {
+      const m = /^([a-z]+)?(?:\.([\w-]+))?(?:\[([\w-]+)\])?$/i.exec(sel);
+      if (!m) return [];
+      const [, tag, cls, attr] = m;
+      return this.all().filter((el) => (!tag || el.tagName === tag.toUpperCase()) && (!cls || el.classList.contains(cls)) && (!attr || el.hasAttr(attr)));
+    }
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    }
+    matches() {
+      return false;
+    }
+    closest() {
+      return null;
+    }
+    focus() {
+      doc.activeElement = this;
+    }
+    setSelectionRange() {}
+  }
+  const ids = new Map();
+  const doc = {
+    activeElement: null,
+    querySelector: (sel) => (sel.includes('zk-token') ? { content: '旧通行码' } : null),
+    getElementById: (id) => {
+      if (!ids.has(id)) ids.set(id, new El('div'));
+      return ids.get(id);
+    },
+    createElement: (tag) => new El(tag),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
+    hasFocus: () => false,
+    addEventListener() {},
+  };
+  class FakeDate extends Date {
+    constructor(...args) {
+      super(...(args.length ? args : [clock.now]));
+    }
+    static now() {
+      return clock.now;
+    }
+  }
+  const page = { reloads: 0, calls: [], intervals: [] };
+  const ctx = vm.createContext({
+    document: doc,
+    Node: El,
+    Date: FakeDate,
+    sessionStorage: storage,
+    location: { reload: () => page.reloads++ },
+    fetch: async (url, opts) => {
+      page.calls.push(String(url));
+      return respond(String(url), opts);
+    },
+    setTimeout: () => 0,
+    clearTimeout() {},
+    setInterval: (fn) => page.intervals.push(fn),
+    clearInterval() {},
+    requestAnimationFrame: (fn) => (fn(), 0),
+    cancelAnimationFrame() {},
+    addEventListener() {},
+    console,
+  });
+  vm.runInContext('globalThis.window = globalThis;', ctx);
+  for (const file of ['sidebar-state.js', 'reload-guard.js', 'burn-rate.js', 'sidebar.js']) {
+    vm.runInContext(fs.readFileSync(path.join(REPO, 'app/public', file), 'utf8'), ctx, { filename: file });
+  }
+  return Object.assign(page, { $: (id) => doc.getElementById(id), doc, refresh: () => page.intervals[0]() });
+}
+
+test('侧边栏：后台重启后 /api/sidebar 回 403，问 /healthz 活着就重新载入；30 秒内再 403 先等一等，连续 2 次还是 403 停在「页面过期了」；连不上照旧「未连接」', async () => {
+  const sidebarHtml = fs.readFileSync(path.join(REPO, 'app/public/sidebar.html'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(REPO, 'app/public/index.html'), 'utf8');
+  assert.ok(sidebarHtml.indexOf('src="/reload-guard.js"') < sidebarHtml.indexOf('src="/sidebar.js"'));
+  assert.ok(sidebarHtml.indexOf('src="/burn-rate.js"') < sidebarHtml.indexOf('src="/sidebar.js"'));
+  assert.ok(indexHtml.indexOf('src="/reload-guard.js"') > 0 && indexHtml.indexOf('src="/reload-guard.js"') < indexHtml.indexOf('src="/app.js"'));
+
+  const storage = memoryStorage();
+  const clock = { now: NOW };
+  const respond = (url) => (url === '/healthz' ? reply(200, { ok: true }) : reply(403, { error: '页面过期了，刷新一下' }));
+
+  const first = sidebarPage({ storage, respond, clock });
+  assert.ok(await until(() => first.reloads === 1), '第一次 403、后台活着：应重新载入');
+  assert.ok(first.calls.includes('/healthz'));
+  assert.equal(storage.getItem('zk.sidebar.reloadAt'), String(NOW));
+
+  // 重新载入后的页面马上又是 403：30 秒内不再重载，顶栏写「中控刚重启过，正在重新连接…」
+  clock.now = NOW + 2_000;
+  const second = sidebarPage({ storage, respond, clock });
+  assert.ok(await until(() => second.$('sbSummary').textContent === '中控刚重启过，正在重新连接…'));
+  assert.ok(second.calls.includes('/healthz'));
+  assert.equal(second.reloads, 0);
+  // 过了 30 秒还是 403：再自动载入一次
+  clock.now = NOW + 32_000;
+  await second.refresh();
+  assert.equal(second.reloads, 1);
+
+  // 第 2 次载入后还是 403：不再自动载入，写「页面过期了，请重新打开中控」
+  clock.now = NOW + 34_000;
+  const third = sidebarPage({ storage, respond, clock });
+  assert.ok(await until(() => third.$('sbSummary').textContent === '页面过期了，请重新打开中控'));
+  clock.now = NOW + 10 * MIN;
+  await third.refresh();
+  assert.equal(third.reloads, 0, '连续第 2 次过期后不再自动重载');
+  assert.equal(third.$('sbSummary').textContent, '页面过期了，请重新打开中控');
+
+  // 连不上（网络错）：照旧「未连接」，不问 /healthz、不重载
+  const down = sidebarPage({
+    storage: memoryStorage(),
+    respond: () => {
+      throw new TypeError('Failed to fetch');
+    },
+  });
+  assert.ok(await until(() => down.$('sbSummary').textContent === '未连接到中控后台'));
+  assert.equal(down.calls.includes('/healthz'), false);
+  assert.equal(down.reloads, 0);
+});
+
+test('侧边栏：重新载入前回复框里打了一半的字存进 sessionStorage，载入后放回原来的回复框、光标也放回去', async () => {
+  const storage = memoryStorage();
+  let mode = 'ok';
+  const respond = (url) => {
+    if (url === '/healthz') return reply(200, { ok: true });
+    return mode === 'stale' ? reply(403, { error: '页面过期了，刷新一下' }) : reply(200, SIDE_DATA);
+  };
+  const before = sidebarPage({ storage, respond });
+  assert.ok(await until(() => before.$('sbWaiting').children.length === 1));
+  // 点「回复…」、打几个字
+  before.$('sbWaiting').querySelectorAll('button').find((b) => b.classList.contains('ghost')).fire('click');
+  const input = before.$('sbWaiting').querySelector('input[data-reply]');
+  input.value = '先用 A，下周再看';
+  input.fire('input');
+  // 后台重启了：下一次刷新 403 → 重新载入
+  mode = 'stale';
+  before.refresh();
+  assert.ok(await until(() => before.reloads === 1));
+  assert.ok(storage.has('zk.sidebar.restore'));
+
+  mode = 'ok';
+  const after = sidebarPage({ storage, respond });
+  assert.ok(await until(() => after.$('sbWaiting').querySelector('input[data-reply]')), '回复框应照原样打开');
+  assert.equal(storage.has('zk.sidebar.reloadAt.count'), false, '拿到数据后连续重新载入的次数清零');
+  const box = after.$('sbWaiting').querySelector('input[data-reply]');
+  assert.equal(box.dataset.reply, 'in-1');
+  assert.equal(box.value, '先用 A，下周再看');
+  assert.ok(await until(() => after.doc.activeElement === box), '光标放回回复框');
+  assert.equal(storage.has('zk.sidebar.restore'), false, '放回去以后就清掉');
+});
+
+test('侧边栏：连不上时旧数据写明是几点的、三块变灰、计时停住、不能回复；连上后恢复原样', async () => {
+  const clock = { now: NOW };
+  let mode = 'ok';
+  const respond = () => {
+    if (mode === 'down') throw new TypeError('Failed to fetch');
+    return reply(200, SIDE_DATA);
+  };
+  const page = sidebarPage({ storage: memoryStorage(), respond, clock });
+  const timer = () => page.$('sbWorking').querySelector('.sb-tm[data-since]');
+  const chips = () => page.$('sbWaiting').querySelectorAll('button').filter((b) => b.classList.contains('sb-chip'));
+  assert.ok(await until(() => page.$('sbSummary').textContent === '1 人在干活 · 1 件等你'));
+  assert.equal(timer().textContent, '01:05');
+  assert.equal(page.$('sbCard').classList.contains('stale'), false);
+
+  // 5 分钟后后台停了
+  clock.now = NOW + 5 * MIN;
+  mode = 'down';
+  page.refresh();
+  const d = new Date(NOW);
+  const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  assert.ok(await until(() => page.$('sbSummary').textContent === `未连接到中控后台 · 下面是 ${hhmm} 的旧数据`));
+  assert.ok(page.$('sbCard').classList.contains('stale'), '三块列表变灰（.stale）');
+  assert.equal(timer().textContent, '01:05', '计时停在取到数据的那一刻');
+  assert.equal(chips().length, 3);
+  assert.ok(chips().every((b) => b.disabled && b.getAttribute('title') === '连上中控后才能回复'), '快捷回复和「回复…」禁用');
+
+  // 后台回来了：恢复原样
+  clock.now = NOW + 6 * MIN;
+  mode = 'ok';
+  page.refresh();
+  assert.ok(await until(() => !page.$('sbCard').classList.contains('stale')));
+  assert.equal(page.$('sbSummary').textContent, '1 人在干活 · 1 件等你');
+  assert.ok(chips().every((b) => !b.disabled));
+  assert.equal(timer().textContent, '07:05');
+});
+
+// ---------- 在 vm 里跑真的主页面 app.js（同 worker-names.test.mjs）：只测重新载入前后用到的那几个函数 ----------
+function mainPage() {
+  const listeners = {};
+  // document.querySelectorAll 交出去的：开着的弹窗、页面上的文字框
+  const found = { dialogs: [], fields: [] };
+  const element = { addEventListener() {}, elements: { folder: { addEventListener() {} } } };
+  const storage = memoryStorage();
+  const ctx = vm.createContext({
+    document: {
+      querySelector: () => element,
+      getElementById: () => element,
+      querySelectorAll: (sel) => (sel === 'dialog[open]' ? found.dialogs : sel === 'input, textarea' ? found.fields : []),
+      addEventListener: (type, fn) => (listeners[type] ||= []).push(fn),
+    },
+    navigator: { userAgent: '' },
+    localStorage: { getItem: () => null },
+    sessionStorage: storage,
+    window: { addEventListener() {} },
+    setInterval() {},
+  });
+  vm.runInContext(fs.readFileSync(path.join(REPO, 'app/public/app.js'), 'utf8'), ctx, { filename: 'app.js' });
+  return {
+    ctx,
+    found,
+    storage,
+    run: (code) => vm.runInContext(code, ctx),
+    // 用户在框里打字：app.js 在捕获阶段的 input 事件里记下来
+    type: (el) => (listeners.input || []).forEach((fn) => fn({ target: el })),
+  };
+}
+
+test('主页面：会议室发言框有字、贴了图或正在发，待处理里还开着的那条打了一半，都先不自动重新载入；存好或不要了的字不算', () => {
+  // meeting.js 的 views.meeting.unsent：整个 meeting.js 要真页面才跑得起来，从源码里取出这一行，在主页面里配上假的会议室 R 跑
+  const meetingJs = fs.readFileSync(path.join(REPO, 'app/public/meeting.js'), 'utf8');
+  const unsentSrc = /^\s*unsent: (\(\) => [^\n]+),$/m.exec(meetingJs)?.[1];
+  assert.ok(unsentSrc, 'meeting.js 的 views.meeting 应有一行 unsent: () => …');
+  const main = mainPage();
+  const { run } = main;
+  assert.equal(run('hasUnsavedInput()'), false);
+  run(`var R = null; views.meeting = { unsent: ${unsentSrc} };`);
+  const room = (cmp) => run(`R = ${JSON.stringify(cmp === null ? { cmp: null } : { cmp: { sending: false, pending: [], ta: { value: '' }, ...cmp } })}; hasUnsavedInput()`);
+  assert.equal(room(null), false, '会议室没有输入区（散会了）');
+  assert.equal(room({}), false, '发言框是空的');
+  assert.equal(room({ ta: { value: '  \n ' } }), false, '只有空白');
+  assert.equal(room({ ta: { value: '先定方向' } }), true, '发言框里打了字');
+  assert.equal(room({ pending: [{ url: 'blob:1', file: 'a.png' }] }), true, '贴了图');
+  assert.equal(room({ sending: true }), true, '正在发（框已经先清空了）：发送途中碰上 403 时先不自动重新载入');
+  run('R = null');
+  assert.equal(run('hasUnsavedInput()'), false, '没进会议室');
+
+  // 待处理里打了一半的回复：只算还开着、能直接回复的那几条
+  run(`S.inbox = [{ id: 'in-1', status: 'open', canReply: true }, { id: 'in-2', status: 'open', canReply: false }]`);
+  run(`inboxDrafts.set('gone', '在别处处理掉了'); inboxDrafts.set('in-2', '这条不能直接回复'); inboxDrafts.set('in-1', '  ')`);
+  assert.equal(run('hasUnsavedInput()'), false, '已经不在、不能直接回复、只有空白的草稿不算');
+  run(`inboxDrafts.set('in-1', '先用 A')`);
+  assert.equal(run('hasUnsavedInput()'), true);
+  run('S.inbox = []');
+  assert.equal(run('hasUnsavedInput()'), false, '这一条在别处处理掉了：草稿不算');
+
+  // 弹窗外的框：用户打过字才算，存好了或者不要了（forgetTyped）就不算
+  const field = { tagName: 'TEXTAREA', value: '改了一半的任务描述', disabled: false, closest: () => null };
+  main.found.fields.push(field);
+  assert.equal(run('hasUnsavedInput()'), false, '代码填进去的字不算');
+  main.type(field);
+  assert.equal(run('hasUnsavedInput()'), true, '用户打过字、还没存');
+  main.ctx.panel = { querySelectorAll: () => [field] };
+  run('forgetTyped(panel)');
+  assert.equal(run('hasUnsavedInput()'), false, '任务面板点了「保存」以后不再算没保存');
+});
+
+test('主页面：重新载入前把待处理里没发出去的回复（正在发的快捷回复也算）、会议室和发言框里的字存起来，载入后取一次就删掉', () => {
+  const main = mainPage();
+  const { run, storage } = main;
+  main.ctx.meetingSnap = { room: 'm-1', draft: { room: 'm-1', text: '会上要说的那段话' } };
+  run('views.meeting = { snapshot: () => meetingSnap }');
+  run(`page = 'meeting'`);
+  run(`inboxDrafts.set('in-1', '先用 A'); inboxDrafts.set('in-3', '   ')`);
+  // 点了快捷回复、正在发的时候页面要重新载入：这句也存下来，载入后放进回复框；已经有草稿的不覆盖
+  run(`inboxSending.set('in-2', 'B'); inboxSending.set('in-1', '不覆盖草稿')`);
+  run('saveForReload()');
+  const saved = JSON.parse(storage.getItem('zk.resume'));
+  assert.equal(saved.page, 'meeting');
+  assert.deepEqual(saved.drafts, [['in-1', '先用 A'], ['in-2', 'B']]);
+  assert.deepEqual(saved.meeting, { room: 'm-1', draft: { room: 'm-1', text: '会上要说的那段话' } });
+  assert.deepEqual(JSON.parse(run('JSON.stringify(takeResume())')), saved);
+  assert.equal(storage.getItem('zk.resume'), null, '取过一次就删掉');
+  assert.equal(run('takeResume()'), null);
 });

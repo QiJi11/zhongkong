@@ -3,6 +3,8 @@
 // 并按胶囊实际尺寸通知主进程调整收起窗口（旧版未重新打包的 Mac 软件无 zkSidebar.size 时自动退回 18×120 兼容样式）；
 // 悬停先探出、120ms 后展开成浮起卡片（正在干活含转动光环与计时、等你处理可直接回复、额度细条与消耗速度）。
 // 每 15 秒刷新一次（胶囊头像与正在干活行按差异局部更新，避免重播动效）；所有文字使用 textContent，不拼 innerHTML。
+// 中控后台重启后通行码换了（请求回 403）：照 reload-guard.js 问一下 /healthz，后台活着就重新载入页面，回复框里没发出去的字先存进 sessionStorage、载入后放回去。
+// 连不上时有旧数据照旧列着，但顶栏写明是几点的旧数据、三块列表变灰、计时停住、不能回复，连上以后 render() 恢复原样。
 (() => {
   const TOKEN = document.querySelector('meta[name="zk-token"]')?.content || '';
   const $ = (id) => document.getElementById(id);
@@ -59,11 +61,14 @@
     el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
   }
 
-  function formatRate(rate) {
-    if (rate == null || !Number.isFinite(Number(rate))) return '';
-    const n = Number(rate);
-    const num = Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
-    return `每小时约 ${num}%`;
+  // 额度小字：消耗速度换成「照这速度约 N 分钟用完」或「每小时约 X%」，原始数字放进悬停提示（见 burn-rate.js）
+  const rateText = (q, now) => window.zkBurnRate?.burnRateText(q, now) || { text: '', tip: '' };
+
+  // 几点几分（旧数据是几点取到的）
+  function clockText(ms) {
+    const d = new Date(ms);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
   function levelLabel(level) {
@@ -102,7 +107,8 @@
     img.onload = () => imgStatus.set(url, 'ok');
     img.onerror = () => {
       imgStatus.set(url, 'err');
-      if (data) render(data);
+      // 连不上时不重画（重画会把旧数据当新的显示），连上以后自然用上首字圆
+      if (data && !stale) render(data);
     };
     img.src = url;
   }
@@ -216,8 +222,8 @@
   // ---------- 展开态实时计时器 ----------
   let tickTimer = null;
 
-  function updateTimers() {
-    const now = Date.now();
+  // now：算到哪一刻（连不上时停在最后一次取到数据的时候，不再往上数）
+  function updateTimers(now = Date.now()) {
     workList.querySelectorAll('.sb-tm[data-since]').forEach((el) => {
       el.textContent = formatElapsed(Number(el.dataset.since), now);
     });
@@ -226,7 +232,7 @@
   function startTick() {
     stopTick();
     updateTimers();
-    tickTimer = setInterval(updateTimers, 1000);
+    tickTimer = setInterval(() => updateTimers(), 1000);
   }
 
   function stopTick() {
@@ -253,7 +259,7 @@
     onExpand: () => {
       openedAt = Date.now();
       window.zkSidebar?.expand?.();
-      startTick();
+      if (!stale) startTick();
       const apply = () => {
         if (!state.isExpanded()) return;
         root.classList.add('expanded');
@@ -284,6 +290,8 @@
 
   // ---------- 增量渲染状态（减少 15 秒刷新时的整块重建） ----------
   let data = null;
+  // 连不上中控后台、下面列的是旧数据时：'offline' 未连接；'wait' 刚重载过还是 403、过一会儿再试；'expired' 页面过期了（连续重载 2 次还是 403）；正常时是空字符串
+  let stale = '';
   let prevCapRoles = new Set();
   let lastCapFacesKey = '';
   let lastHeadFacesKey = '';
@@ -481,7 +489,10 @@
   }
 
   function renderQuotas(quotas, stagStart) {
-    const key = JSON.stringify(quotas);
+    // 小字要看离重置还有多久：说法变了也要重画
+    const now = Date.now();
+    const rates = quotas.map((q) => (q.off ? { text: '', tip: '' } : rateText(q, now)));
+    const key = JSON.stringify([quotas, rates.map((r) => r.text)]);
     if (key !== lastQuotasKey) {
       fill(
         dots,
@@ -509,13 +520,13 @@
               h('span', { class: 'sb-q-pct gray', text: '停用' }),
             );
           }
-          const rateText = formatRate(q.burnRate);
+          const rate = rates[idx];
           const pctText = q.used != null ? `${q.used}%` : q.reset ? '已恢复' : '暂无';
           const ratio = q.used != null ? Math.min(100, Math.max(0, q.used)) / 100 : 0;
           const tip = [
             `${q.label} ${q.shortLabel || '5 小时'}`,
             q.used != null ? `已用 ${q.used}%` : q.reset ? '已恢复' : '暂无数据',
-            rateText ? `消耗速度 ${rateText}` : '',
+            rate.tip,
           ].filter(Boolean).join(' · ');
           return h(
             'button',
@@ -523,7 +534,7 @@
             h('span', { class: 'sb-q-name', text: q.label }),
             h('span', { class: 'sb-q-bar' }, h('i', { class: q.level || 'gray', style: { '--v': String(ratio) } })),
             h('span', { class: `sb-q-pct ${q.level || 'gray'}`, text: pctText }),
-            rateText ? h('span', { class: 'sb-q-sub', text: rateText }) : null,
+            rate.text ? h('span', { class: 'sb-q-sub', text: rate.text }) : null,
           );
         }),
       );
@@ -533,8 +544,10 @@
     }
   }
 
+  // 只在拿到新数据时调（refresh 成功）：先把「连不上」的样子恢复原样；重画手上已有的数据用 redraw()
   function render(d) {
     data = d;
+    leaveStale();
     clearOpeningIfSettled();
     const quotas = d?.quotas || [];
     const working = d?.working || [];
@@ -608,17 +621,34 @@
     try {
       body = await r.json();
     } catch {}
-    if (!r.ok) throw new Error(body.error || `请求失败（${r.status}）`);
+    if (!r.ok) throw Object.assign(new Error(body.error || `请求失败（${r.status}）`), { status: r.status });
     return body;
   }
 
   async function sendReply(it, text) {
     const answer = String(text || '').trim();
-    if (!answer || sending.has(it.id)) return;
+    if (!answer || sending.has(it.id) || stale) return;
     sending.add(it.id);
     renderWaiting();
+    let res = null;
+    let err = null;
     try {
-      const res = await postAnswer(it.id, answer);
+      res = await postAnswer(it.id, answer);
+    } catch (e) {
+      err = e;
+    }
+    sending.delete(it.id);
+    if (err?.status === 403) {
+      // 后台重启过、通行码换了：这句没发出去，留在回复框里（点的快捷回复也放进去），页面重新载入后放回去，再发一次就行
+      if (!String(drafts.get(it.id) || '').trim()) drafts.set(it.id, answer);
+      replyOpen = it.id;
+      const how = await onForbidden();
+      if (how !== 'reload') renderOffline(how);
+      return;
+    }
+    if (err) {
+      showToast(err.message, true);
+    } else {
       drafts.delete(it.id);
       if (replyOpen === it.id) replyOpen = null;
       // 先从列表里拿掉，再拉一次最新的
@@ -628,13 +658,9 @@
       }
       // 送没送到：后台按发问的对话现在的状态写好了，对话已经关了的用红色
       showToast(res.deliveryText || '已记下。', res.delivery === 'offline');
-    } catch (e) {
-      showToast(e.message, true);
-    } finally {
-      sending.delete(it.id);
-      if (data) render(data);
-      refresh();
     }
+    redraw();
+    refresh();
   }
 
   function waitItem(it, stagIdx) {
@@ -649,15 +675,18 @@
     if (!it.canReply) {
       return h('button', { class: 'sb-wait sb-stag', type: 'button', style: stagStyle, title: tip, onclick: () => openInMain(it.link) }, ...head);
     }
-    const busy = sending.has(it.id);
+    // 连不上中控时回复框和快捷回复先禁用（打了一半的字还留在 drafts 里）
+    const offTip = stale ? '连上中控后才能回复' : null;
+    const busy = sending.has(it.id) || !!stale;
     const open = replyOpen === it.id;
     const chips = (it.options || []).map((o) =>
-      h('button', { class: 'sb-chip', type: 'button', text: o, title: `直接回复「${o}」`, disabled: busy, onclick: () => sendReply(it, o) }),
+      h('button', { class: 'sb-chip', type: 'button', text: o, title: offTip || `直接回复「${o}」`, disabled: busy, onclick: () => sendReply(it, o) }),
     );
     const toggle = h('button', {
       class: 'sb-chip ghost',
       type: 'button',
       text: open ? '收起' : '回复…',
+      title: offTip,
       'aria-expanded': String(open),
       disabled: busy,
       onclick: () => {
@@ -674,10 +703,11 @@
         maxlength: '2000',
         'aria-label': `回复「${it.title}」`,
         'data-reply': it.id,
+        title: offTip,
         disabled: busy,
       });
       input.value = drafts.get(it.id) || '';
-      const send = h('button', { class: 'sb-send', type: 'button', text: '发送', disabled: busy || !input.value.trim(), onclick: () => sendReply(it, input.value) });
+      const send = h('button', { class: 'sb-send', type: 'button', text: '发送', title: offTip, disabled: busy || !input.value.trim(), onclick: () => sendReply(it, input.value) });
       input.addEventListener('input', () => {
         if (input.value) drafts.set(it.id, input.value);
         else drafts.delete(it.id);
@@ -705,7 +735,8 @@
       'div',
       { class: 'sb-wait sb-wait-box sb-stag', style: stagStyle },
       h('button', { class: 'sb-wait-open', type: 'button', title: tip, onclick: () => openInMain(it.link) }, ...head),
-      h('div', { class: 'sb-reply' }, ...chips, toggle, row),
+      // 禁用的按钮有的地方不出悬停提示：外面这一圈也挂上
+      h('div', { class: 'sb-reply', title: offTip }, ...chips, toggle, row),
     );
   }
 
@@ -740,21 +771,27 @@
     }
   }
 
-  function renderOffline() {
-    summary.textContent = '未连接到中控后台';
+  // 连不上中控后台（kind 'offline'）；刚重新载入过还是 403（'wait'：过 30 秒再试一次）；
+  // 页面过期了（'expired'：连续重新载入 2 次还是 403，不再自动载入）。
+  // 有旧数据时照旧列着，但顶栏写明是几点取到的、三块列表变灰变淡、计时停在那一刻、回复框和快捷回复禁用；连上以后 render() 恢复原样
+  function renderOffline(kind = 'offline') {
+    const head = kind === 'expired' ? '页面过期了，请重新打开中控' : kind === 'wait' ? '中控刚重启过，正在重新连接…' : '未连接到中控后台';
     badge.hidden = true;
     pill.classList.remove('busy');
-    pill.setAttribute('title', '未连接到中控后台');
-    pill.setAttribute('aria-label', '未连接到中控后台');
+    pill.setAttribute('title', head);
+    pill.setAttribute('aria-label', head);
     dots.hidden = true;
     prevCapRoles = new Set();
     if (lastCapFacesKey !== 'offline') {
-      fill(capFaces, h('span', { class: 'sb-av offline', title: '未连接到中控后台' }));
+      fill(capFaces, h('span', { class: 'sb-av offline', title: head }));
       lastCapFacesKey = 'offline';
+    } else {
+      capFaces.firstElementChild?.setAttribute('title', head);
     }
     if (!data) {
+      summary.textContent = head;
       if (lastHeadFacesKey !== 'offline') {
-        fill(headFaces, h('span', { class: 'sb-av offline', title: '未连接到中控后台' }));
+        fill(headFaces, h('span', { class: 'sb-av offline', title: head }));
         lastHeadFacesKey = 'offline';
       }
       workNodes.clear();
@@ -764,16 +801,99 @@
       fill(workList, h('div', { class: 'sb-empty', text: '等待中控后台响应…' }));
       waitSec.hidden = true;
       fill(quotaList);
+    } else {
+      const text = lastFetch ? `${head} · 下面是 ${clockText(lastFetch)} 的旧数据` : head;
+      summary.textContent = text;
+      summary.title = text;
+      stale = kind;
+      card.classList.add('stale');
+      stopTick();
+      updateTimers(lastFetch || Date.now());
+      renderWaiting();
     }
     reportSize();
   }
 
-  async function refresh() {
+  // 连上了：去掉「连不上」的样子（render 开头调），卡片开着就接着计时
+  function leaveStale() {
+    if (!stale) return;
+    stale = '';
+    card.classList.remove('stale');
+    summary.removeAttribute('title');
+    if (state.isExpanded()) startTick();
+  }
+
+  // 重画手上已有的数据：连不上时只更新「连不上」的样子，不把旧数据当新的画
+  function redraw() {
+    if (!data) return;
+    if (stale) renderOffline(stale);
+    else render(data);
+  }
+
+  // ---------- 后台重启后自动重新载入（reload-guard.js） ----------
+  // 重新载入前把回复框里没发出去的字、点开了哪一条、卡片开没开着、光标在不在回复框里存进 sessionStorage，载入后放回去
+  const RESTORE_KEY = 'zk.sidebar.restore';
+
+  function saveForReload() {
     try {
-      const r = await fetch('/api/sidebar', { headers: { 'X-ZK-Token': TOKEN } });
+      const a = document.activeElement;
+      sessionStorage.setItem(
+        RESTORE_KEY,
+        JSON.stringify({
+          drafts: [...drafts].filter(([, text]) => String(text || '').trim()),
+          open: replyOpen,
+          expanded: state.isExpanded(),
+          focus: !!(a && waitList.contains(a) && a.dataset?.reply),
+        }),
+      );
+    } catch {}
+  }
+
+  function takeSaved() {
+    try {
+      const raw = sessionStorage.getItem(RESTORE_KEY);
+      if (raw == null) return null;
+      sessionStorage.removeItem(RESTORE_KEY);
+      const saved = JSON.parse(raw);
+      return saved && typeof saved === 'object' ? saved : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const guard = window.zkReloadGuard?.createReloadGuard({ key: 'zk.sidebar.reloadAt', beforeReload: saveForReload }) || null;
+  // 请求回 403：后台活着就重新载入（'reload'），30 秒内刚重新载入过返回 'wait'，连续载入 2 次还是 403 返回 'expired'，连不上返回 'offline'
+  const onForbidden = () => (guard ? guard.onForbidden() : Promise.resolve('offline'));
+
+  const restored = takeSaved();
+  if (restored) {
+    for (const entry of Array.isArray(restored.drafts) ? restored.drafts : []) {
+      const [id, text] = Array.isArray(entry) ? entry : [];
+      if (typeof id === 'string' && typeof text === 'string' && text.trim()) drafts.set(id, text);
+    }
+    if (typeof restored.open === 'string') replyOpen = restored.open;
+  }
+
+  async function refresh() {
+    let r;
+    try {
+      r = await fetch('/api/sidebar', { headers: { 'X-ZK-Token': TOKEN } });
+    } catch {
+      renderOffline();
+      return;
+    }
+    // 通行码过期了（后台重启过）：后台活着就重新载入页面；连不上照旧「未连接」，15 秒后再试
+    if (r.status === 403) {
+      const how = await onForbidden();
+      if (how !== 'reload') renderOffline(how);
+      return;
+    }
+    try {
       if (!r.ok) throw new Error(String(r.status));
       const next = await r.json();
       lastFetch = Date.now();
+      // 通行码是对的：连续自动重新载入的次数清零
+      guard?.ok();
       render(next);
     } catch {
       renderOffline();
@@ -809,6 +929,16 @@
   window.zkSidebar?.onCollapse?.(() => state.forceCollapse());
 
   reportSize();
-  refresh();
+  // 重新载入前卡片开着、光标在回复框里：拿到数据后照原样打开卡片、把光标放回打了一半的字后面
+  refresh().finally(() => {
+    if (!restored) return;
+    if (restored.expanded && !state.isExpanded()) state.expand();
+    const el = restored.focus && replyOpen ? replyInput(replyOpen) : null;
+    if (!el || el.disabled) return;
+    el.focus({ preventScroll: true });
+    try {
+      el.setSelectionRange(el.value.length, el.value.length);
+    } catch {}
+  });
   setInterval(refresh, REFRESH_MS);
 })();
