@@ -879,6 +879,22 @@ button.sb-wait:hover {
   text-overflow: ellipsis;
 }
 
+/* ---------- 连不上中控后台：下面列的是几点的旧数据（.stale 由 sidebar.js 的 renderOffline 加、render 去掉） ---------- */
+/* 三块列表和顶栏头像变灰变淡（淡的程度同停用的额度行），转动光环停下；顶栏那句话放得下两行，不截断 */
+.sb-card.stale .sb-sec,
+.sb-card.stale .sb-head-faces {
+  opacity: 0.56;
+  filter: grayscale(1);
+}
+
+.sb-root .sb-card.stale .sb-av-ring > i {
+  animation: none;
+}
+
+.sb-card.stale .sb-summary {
+  white-space: normal;
+}
+
 /* ---------- 减少动态效果 ---------- */
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -449,21 +449,22 @@
 
     if (st.offline && !st.data) {
       lastSig = '';
-      if (sub) sub.textContent = '请重新打开中控，或稍后再试';
+      // 页面过期了（自动重新载入过还是 403）时说明换成「页面过期了，请重新打开中控」（offlineHint、retryConnect 在 app.js）
+      const hint = offlineHint();
+      if (sub) sub.textContent = hint;
       fill(
         body,
         h(
           'div',
           { class: 'ov-state' },
           h('b', { text: '未连接到中控后台' }),
-          h('span', { text: '请重新打开中控，或稍后再试' }),
+          h('span', { text: hint }),
           h('button', {
             class: 'btn small',
             type: 'button',
             text: '重试',
             onclick: async () => {
-              if (!(await refresh())) toast('仍未连接到中控后台，请重新打开中控，或稍后再试', true);
-              else load({ force: true });
+              if (await retryConnect()) load({ force: true });
             },
           }),
         ),

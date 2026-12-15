@@ -64,8 +64,119 @@ async function api(path, opts = {}) {
   try {
     data = await r.json();
   } catch {}
-  if (!r.ok) throw Object.assign(new Error(data.error || `请求失败（${r.status}）`), { status: r.status, data });
+  if (!r.ok) {
+    const err = Object.assign(new Error(data.error || `请求失败（${r.status}）`), { status: r.status, data });
+    // 通行码过期了（中控后台重启过）：检查并重新载入；正在重新载入时先不报错（10 秒后页面还在才报），免得载入前闪一下出错
+    if (r.status === 403) {
+      err.stale = await reloadIfStale();
+      if (err.stale === 'reload') await new Promise((done) => setTimeout(done, 10000));
+    }
+    throw err;
+  }
   return data;
+}
+
+// ---------- 中控后台重启后自动重新载入 ----------
+// 后台每次启动都换一把新通行码，页面拿旧通行码请求 /api/... 一律回 403。reloadIfStale() 就是「403 就检查并重载」：
+// 问一下免通行码的 /healthz，后台活着就重新载入页面拿新通行码（reload-guard.js）；
+// 页面上有没保存的字（hasUnsavedInput）时先不重载，在顶上挂一条「中控刚重启过，点这里刷新」；
+// 30 秒内刚自动重载过还是 403，先停在「未连接」，写「中控刚重启过，正在重新连接…」，过了 30 秒再试一次；
+// 连续自动重载 2 次还是 403，不再自动重载，写「页面过期了，请重新打开中控」，只留「重试」（pageStale）。
+// api() 和 meeting.js 里直接 fetch 的两处（会议图片、实时消息）都调它；返回 'reload' | 'hold' | 'wait' | 'expired' | 'offline'
+const RESUME_KEY = 'zk.resume';
+const RESUME_PAGES = ['overview', 'project', 'roles', 'history', 'decisions', 'report', 'meeting'];
+const reloadGuard =
+  window.zkReloadGuard?.createReloadGuard({
+    key: 'zk.reloadAt',
+    canReload: () => !hasUnsavedInput(),
+    beforeReload: saveForReload,
+  }) || null;
+// 'wait' 刚自动重载过、过一会儿再试；'expired' 不再自动重载；连上了是空字符串
+let pageStale = '';
+
+async function reloadIfStale() {
+  const how = reloadGuard ? await reloadGuard.onForbidden() : 'offline';
+  pageStale = how === 'wait' || how === 'expired' ? how : '';
+  if (how === 'hold') showReloadBar();
+  return how;
+}
+
+// 重新载入前存进 sessionStorage、载入后放回去（同侧边栏的 saveForReload / takeSaved）：现在在哪一页（项目和视图本来就记在 localStorage 里）、
+// 待处理里没发出去的回复（正在发的也算：点了快捷回复碰上 403 时，这句放回回复框）、会议室（正在看哪一间、发言框里的字，见 meeting.js 的 snapshot）
+function saveForReload() {
+  try {
+    const drafts = new Map([...inboxDrafts].filter(([, text]) => String(text || '').trim()));
+    for (const [id, text] of inboxSending) if (!drafts.has(id) && String(text || '').trim()) drafts.set(id, text);
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ page, drafts: [...drafts], meeting: views.meeting?.snapshot?.() || null }));
+  } catch {}
+}
+
+// 载入后取一次就删掉
+function takeResume() {
+  try {
+    const raw = sessionStorage.getItem(RESUME_KEY);
+    if (raw == null) return null;
+    sessionStorage.removeItem(RESUME_KEY);
+    const saved = JSON.parse(raw);
+    return saved && typeof saved === 'object' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+// 页面上有没保存的字：会议室发言框里打了字、贴了图或者正在发；待处理里还开着、能直接回复的那几条打了一半的回复；
+// 开着的弹窗里填了字（或者动过）的输入框；弹窗外用户自己打过字、还没清空的输入框（按 input 事件记，代码填进去的不算；搜索框不算；
+// 存好了或者不要了的用 forgetTyped 去掉）
+const typedFields = new WeakSet();
+document.addEventListener('input', (e) => typedFields.add(e.target), true);
+const NOT_TEXT = new Set(['search', 'checkbox', 'radio', 'range', 'file', 'hidden', 'button', 'submit', 'reset', 'image', 'color']);
+const isTextField = (el) => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !NOT_TEXT.has(el.type));
+// 页面上的字已经存好或者不要了（任务面板点了「保存」或者关掉了、补充要求发出去了）：不再算没保存
+function forgetTyped(root) {
+  if (!root) return;
+  typedFields.delete(root);
+  for (const el of root.querySelectorAll?.('input, textarea, select') || []) typedFields.delete(el);
+}
+function hasUnsavedInput() {
+  if (views.meeting?.unsent?.()) return true;
+  // 在别处处理掉了（侧边栏回复了、点了「已处理」、主控关掉了）的那几条，草稿不算
+  const open = new Set((S.inbox || []).filter((it) => it && it.canReply && (!it.status || it.status === 'open')).map((it) => it.id));
+  if ([...inboxDrafts].some(([id, text]) => open.has(id) && String(text || '').trim())) return true;
+  for (const dlg of document.querySelectorAll('dialog[open]')) {
+    for (const el of dlg.querySelectorAll('input, textarea, select')) {
+      if (el.disabled) continue;
+      if (typedFields.has(el) || (isTextField(el) && el.value.trim())) return true;
+    }
+  }
+  for (const el of document.querySelectorAll('input, textarea')) {
+    if (el.closest('dialog') || el.disabled || !typedFields.has(el) || !isTextField(el)) continue;
+    if (el.value.trim()) return true;
+  }
+  return false;
+}
+
+// 中控刚重启过、页面上还有没保存的字：顶上挂一条提示（样子同底下的提示条），用户自己点了再刷新（没发出去的字先存起来，载入后放回去）
+let reloadBar = null;
+function showReloadBar() {
+  if (reloadBar) return;
+  reloadBar = h(
+    'div',
+    { class: 'toast wide reload-bar', role: 'status' },
+    h('span', { text: '中控刚重启过，' }),
+    h('button', { class: 'toast-act', type: 'button', text: '点这里刷新', onclick: () => reloadByUser() }),
+  );
+  document.body.append(reloadBar);
+}
+function hideReloadBar() {
+  reloadBar?.remove();
+  reloadBar = null;
+}
+// 用户自己点的「点这里刷新」「重试」：先问一下后台在不在，不在就不重新载入（免得 Mac 软件的主窗口载入失败变成一片空白）
+async function reloadByUser() {
+  if (!reloadGuard) return false;
+  if (await reloadGuard.reloadNow()) return true;
+  toast('中控后台还没起来', true);
+  return false;
 }
 const enc = encodeURIComponent;
 function dur(fromIso, toIso) {
@@ -247,10 +358,15 @@ function whoAvatar(who, cls = '') {
 async function refresh() {
   try {
     S = await api('/api/state');
-  } catch {
-    showOffline();
+  } catch (e) {
+    // 中控刚重启过、页面上有没保存的字（顶上已经挂了「点这里刷新」）：页面原样留着，不改成「未连接」
+    if (e?.stale !== 'hold') showOffline();
     return false;
   }
+  // 通行码是对的：收起「点这里刷新」，连续自动重新载入的次数清零
+  pageStale = '';
+  hideReloadBar();
+  reloadGuard?.ok();
   if (!S.projects.find((p) => p.name === current)) current = S.projects[0]?.name || null;
   await loadTasks();
   renderSide();
@@ -263,14 +379,19 @@ async function refresh() {
   return true;
 }
 
-// 连不上后台：不显示原始报错，给一个重试按钮（每 2 秒也会自动再试）
+// 连不上后台：不显示原始报错，给一个重试按钮（每 2 秒也会自动再试）；
+// 刚自动重新载入过还是 403 时说明换成「中控刚重启过，正在重新连接…」，连续载入 2 次还是 403 换成「页面过期了，请重新打开中控」
+const offlineHint = () =>
+  pageStale === 'expired' ? '页面过期了，请重新打开中控' : pageStale === 'wait' ? '中控刚重启过，正在重新连接…' : '请重新打开中控，或稍后再试';
 function showOffline() {
+  // 连不上了就不再挂「点这里刷新」（点了也载入不成）
+  hideReloadBar();
   $('projTitle').textContent = '未连接到中控后台';
   $('projTitle').title = '';
   $('projState').hidden = true;
   $('tabs').hidden = true;
   const hint = $('projHint');
-  hint.textContent = '请重新打开中控，或稍后再试';
+  hint.textContent = offlineHint();
   hint.hidden = false;
   fill(
     $('headActs'),
@@ -278,13 +399,21 @@ function showOffline() {
       class: 'btn small',
       type: 'button',
       text: '重试',
-      title: '请重新打开中控，或稍后再试',
-      onclick: async () => {
-        if (!(await refresh())) toast('仍未连接到中控后台，请重新打开中控，或稍后再试', true);
-      },
+      title: offlineHint(),
+      onclick: () => retryConnect(),
     }),
   );
   views.overview?.offline?.();
+}
+
+// 「重试」（项目页和总览页共用）：再拉一次，403 时 api() 会检查、后台活着就重新载入；
+// 页面过期了（或者刚载入过、正在等）就直接重新载入（用户自己点的，不受 30 秒和次数限制；后台不在就提示「中控后台还没起来」）；
+// 顶上挂着「点这里刷新」时不再另报错
+async function retryConnect() {
+  if (await refresh()) return true;
+  if (pageStale) await reloadByUser();
+  else if (!reloadBar) toast('仍未连接到中控后台，请重新打开中控，或稍后再试', true);
+  return false;
 }
 
 async function loadTasks() {
@@ -453,7 +582,7 @@ function inboxChoiceButtons(it) {
 // 待处理面板和总览页共用，都走 /api/inbox/:id/answer。页面每 2 秒重画一次：打了一半的字记在 inboxDrafts 里，
 // 光标在哪个框里重画后放回去（keepReplyFocus），正在用输入法选字时先不重画（replyComposing）
 const inboxDrafts = new Map(); // 待处理号 → 还没发出去的字
-const inboxSending = new Set(); // 正在发的待处理号
+const inboxSending = new Map(); // 正在发的待处理号 → 发的那句（发的途中碰上后台重启、页面重新载入时，这句存下来放回回复框）
 let inboxComposing = false;
 const replyComposing = (box) => inboxComposing && !!box?.contains(document.activeElement);
 
@@ -481,7 +610,7 @@ function deliveryToast(res) {
 async function answerInboxItem(it, answer) {
   const text = String(answer || '').trim();
   if (!text || inboxSending.has(it.id)) return false;
-  inboxSending.add(it.id);
+  inboxSending.set(it.id, text);
   try {
     const res = await api(`/api/inbox/${enc(it.id)}/answer`, { method: 'POST', body: { answer: text } });
     inboxDrafts.delete(it.id);
@@ -489,6 +618,8 @@ async function answerInboxItem(it, answer) {
     deliveryToast(res);
     return true;
   } catch (err) {
+    // 后台重启过、通行码换了：这句没发出去，留在回复框里（点的快捷回复也放进去），再发一次就行（同侧边栏）
+    if (err.status === 403 && !String(inboxDrafts.get(it.id) || '').trim()) inboxDrafts.set(it.id, text);
     toast(err.message, true);
     return false;
   } finally {
@@ -525,7 +656,10 @@ function inboxReplyBox(it, where) {
   const go = async (text) => {
     if (!String(text || '').trim() || inboxSending.has(it.id)) return;
     setBusy(true);
-    if (!(await answerInboxItem(it, text))) setBusy(false);
+    if (await answerInboxItem(it, text)) return;
+    // 没发出去：后台重启过时点的快捷回复也放进了回复框（inboxDrafts），框里马上显示出来
+    if (!input.value.trim() && inboxDrafts.get(it.id)) input.value = inboxDrafts.get(it.id);
+    setBusy(false);
   };
   optBtns.forEach((b, i) => b.addEventListener('click', () => go(options[i])));
   sendBtn.addEventListener('click', () => go(input.value));
@@ -1755,6 +1889,8 @@ async function renderJobDetail() {
               const force = !j.networkError && data.maxFollowRound >= 2;
               if (force && !(await confirmDlg('已经返工两轮了，还要继续吗？', '请先核对还没解决的分歧和选项。确认后会再续接一次，并记录这次决定。', '继续返工'))) return;
               await api(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: j.networkError ? { text, keepRound: true } : { text, force } });
+              // 发出去了：框里的字不再算没保存
+              forgetTyped(ta);
               await refresh();
               const child = S.jobs.find((x) => x.parent === id && x.status === 'running') || S.jobs.find((x) => x.parent === id);
               if (child) openJob(child.id);
@@ -1972,7 +2108,17 @@ window.addEventListener('hashchange', followLink);
 
 // ---------- 启动 ----------
 window.addEventListener('DOMContentLoaded', () => {
-  showPage('overview');
+  // 中控后台重启、页面重新载入过：放回待处理里没发出去的回复、会议室发言框里的字，回到刚才那一页
+  const resume = takeResume();
+  if (resume) {
+    for (const entry of Array.isArray(resume.drafts) ? resume.drafts : []) {
+      const [id, text] = Array.isArray(entry) ? entry : [];
+      if (typeof id === 'string' && typeof text === 'string' && text.trim()) inboxDrafts.set(id, text);
+    }
+    views.meeting?.restore?.(resume.meeting);
+  }
+  if (RESUME_PAGES.includes(resume?.page)) showPage(resume.page);
+  else showPage('overview');
   if (location.hash.slice(1)) followLink();
   else refresh();
   setInterval(() => {

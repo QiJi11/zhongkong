@@ -725,6 +725,9 @@
   function renderPanel(force) {
     const t = T.tasks.find((x) => x.id === f.sel);
     if (!t) {
+      // 用户把面板关掉了：里面改了一半的字不要了，不再算没保存（app.js 的 forgetTyped）。
+      // 还选着、只是一时找不到这件任务（任务图没读到）的先留着，免得后台重启时被自动重新载入冲掉
+      if (!f.sel) forgetTyped(panel);
       panel.hidden = true;
       return;
     }
@@ -843,6 +846,8 @@
           onclick: async () => {
             try {
               await saveTask(t.id, { title: title.value.trim() || t.title, desc: desc.value, who: st.who, status: st.status, note: note.value, after: [...st.after] });
+              // 存好了：面板里打过的字不再算没保存（后台重启时照常自动重新载入）
+              forgetTyped(panel);
               toast('已保存');
               renderPanel(true);
             } catch (e) {

@@ -995,6 +995,8 @@ dialog::backdrop { background: rgba(20, 22, 40, 0.22); backdrop-filter: blur(3px
 .toast-act { flex: none; border: 0; padding: 0; background: none; color: #8cc8ff; font-weight: 600; font-size: 13px; }
 .toast-act:hover { text-decoration: underline; }
 @keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
+/* 中控刚重启过、页面上还有没保存的字（app.js 的 showReloadBar）：样子同上面的提示条，挂在顶上正中，一句话连着读 */
+.toast.wide.reload-bar { position: fixed; top: 14px; left: 0; right: 0; width: max-content; margin: 0 auto; gap: 2px; z-index: 80; -webkit-app-region: no-drag; }
 
 @media (max-width: 1180px) {
   .app { grid-template-columns: 210px minmax(0, 1fr) 260px; }

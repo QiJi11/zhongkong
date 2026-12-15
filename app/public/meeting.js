@@ -55,8 +55,9 @@
     submit: $('meetSubmit'),
   };
 
-  // 开着的会（左边栏小点、项目页按钮用）、往期列表、现在要看的是哪里
-  const M = { open: [], openSig: null, list: null, listErr: '', want: null };
+  // 开着的会（左边栏小点、项目页按钮用）、往期列表、现在要看的是哪里；
+  // draft：页面重新载入前发言框里没发出去的字 { room, text }，打开那一间时放回去（putBackDraft）
+  const M = { open: [], openSig: null, list: null, listErr: '', want: null, draft: null };
   let R = null; // 当前会议室
 
   // ---------- 小工具 ----------
@@ -422,12 +423,14 @@
   }
 
   // 图片要带口令才读得到，读成本地地址再放进 img；刚贴的直接用本地地址
+  // 回 403 是中控后台重启过、通行码换了：交给 reloadIfStale（app.js）检查并重新载入页面
   const imgCache = new Map();
   function imgSrc(id, file) {
     const key = id + '/' + file;
     if (!imgCache.has(key)) {
       const p = fetch(`/api/meetings/${enc(id)}/files/${enc(file)}`, { headers: { 'X-ZK-Token': TOKEN } })
         .then((r) => {
+          if (r.status === 403) reloadIfStale();
           if (!r.ok) throw new Error(String(r.status));
           return r.blob();
         })
@@ -580,6 +583,8 @@
         headers: { 'X-ZK-Token': TOKEN, Accept: 'text/event-stream' },
         signal: ac.signal,
       });
+      // 中控后台重启过、通行码换了：检查并重新载入页面（reloadIfStale 在 app.js），正在重新载入就不再重连
+      if (r.status === 403 && (await reloadIfStale()) === 'reload') return;
       if (!r.ok || !r.body) throw new Error(`请求失败（${r.status}）`);
       if (room.tries > 0) toast('已重新连上会议室，最新消息已补齐。');
       room.tries = 0;
@@ -1534,6 +1539,7 @@
       if (!R.cmp) R.cmp = buildCompose();
       if (ui.compose.firstChild !== R.cmp.el) fill(ui.compose, R.cmp.el);
       ui.compose.hidden = false;
+      putBackDraft(R.cmp);
       return syncCompose();
     }
     if (ph === 'ended') {
@@ -1549,8 +1555,33 @@
     }
     ui.compose.hidden = true;
   }
+  // 中控后台重启、页面重新载入前发言框里没发出去的字（app.js 存进 sessionStorage，载入后交给 restore）：打开那一间会议室时放回框里
+  function putBackDraft(c) {
+    if (!M.draft || M.draft.room !== R?.id) return;
+    const typed = c.ta.value;
+    c.ta.value = M.draft.text + (typed ? '\n' + typed : '');
+    M.draft = null;
+    autosize(c);
+  }
+  // 重新载入前要存的（app.js 的 saveForReload 调）：正在看哪一间会议室、发言框里没发出去的字（正在发的那句也算，和发送失败时放回去的顺序一样）；
+  // 载入后还没来得及放回去的接着带上。贴的图不存，载入后要重新贴
+  function snapshot() {
+    const c = R?.cmp;
+    const text = c ? [c.sending ? c.flying : '', c.ta.value].filter((s) => s && s.trim()).join('\n') : '';
+    return {
+      room: page === 'meeting' && M.want?.room ? M.want.room : null,
+      draft: text ? { room: R.id, text } : M.draft,
+    };
+  }
+  // 载入后放回去（app.js 启动时调，在切到会议页之前）：回到原来那一间会议室，发言框里的字等这一间的输入区画出来时放回去
+  function restore(saved) {
+    const d = saved?.draft;
+    if (d && typeof d.room === 'string' && typeof d.text === 'string' && d.text.trim()) M.draft = { room: d.room, text: d.text };
+    if (typeof saved?.room === 'string' && saved.room) M.want = { room: saved.room };
+  }
   function buildCompose() {
-    const c = { pending: [], sending: false, at: null };
+    // flying：正在发的那句（发的时候框先清空了）
+    const c = { pending: [], sending: false, flying: '', at: null };
     c.ta = h('textarea', { class: 'mc-input', rows: '1', 'aria-label': '发言' });
     c.thumbs = h('div', { class: 'mc-thumbs', hidden: true });
     c.err = h('div', { class: 'mc-err', hidden: true });
@@ -1625,7 +1656,9 @@
     const room = R;
     const pending = c.pending;
     c.sending = true;
-    // 先清空，发送途中接着打的字不会被清掉；没发出去再放回来
+    c.flying = text;
+    // 先清空，发送途中接着打的字不会被清掉；没发出去再放回来。
+    // 发送途中碰上后台重启（回 403）：views.meeting.unsent 看 sending，页面先不自动重新载入，下面的 catch 照常把字和图放回去
     c.ta.value = '';
     c.pending = [];
     autosize(c);
@@ -1651,6 +1684,7 @@
       showErr(c, `这条消息没发出去（${trimDot(e.message)}），文字还留在输入框里，请再点一次发送。`);
     } finally {
       c.sending = false;
+      c.flying = '';
       syncCompose();
     }
   }
@@ -2081,5 +2115,10 @@
     openFor: (name) => M.open.find((x) => x.project === name) || null,
     openRoom: (id) => go({ room: id }),
     startDialog,
+    // 发言框里还有没发出去的东西（打了字、贴了图，或者正在发：发的时候框先清空了）：
+    // app.js 的 hasUnsavedInput 看这个，后台重启时先不自动重新载入，免得这段话和图丢了
+    unsent: () => !!(R?.cmp && (R.cmp.sending || R.cmp.pending.length || R.cmp.ta.value.trim())),
+    snapshot,
+    restore,
   };
 })();
