@@ -234,25 +234,50 @@ test('停用时换了人的职位从「额度快用完」合成的那一问里�
   const { C } = f;
   const { T, R } = await load(f);
   const now = Date.now();
+  // 旧版合成提醒没有 kind，默认那家没标出来，额度说明里少了空格。
   const ask = (engine, ids) => C.addInbox({
-    key: `low-quota:${engine}:${now + HOUR}`, once: true, source: 'zk', session: null, title: '额度快用完了', detail: `${engine} 额度那一句。\n要问的职位：…`,
+    key: `low-quota:${engine}:${now + HOUR}`, once: true, source: 'zk', session: null, title: '额度快用完了', detail: `${R.ENGINE_NAME[engine]} 的5 小时额度已用 90%。\n要问的职位：…`,
     choices: [
-      { label: '全部交给小时工', action: 'cover', roles: ids, engine: 'claude', from: engine, until: now + HOUR, reason: '测试' },
+      { label: '全部交给小时工', action: 'cover', roles: ids, engine: 'claude', from: engine, until: now + HOUR, reason: '它的5 小时额度已用 90%' },
       { label: '不换', action: 'none', roles: ids },
     ],
   });
   const codexAsk = ask('codex', ['reviewer', 'cfo']);
+  const oldAsk = C.addInbox({ key: `low-quota:backend:${now + HOUR}`, title: '后端大师要换人顶班吗？', once: true });
   // Gemini 那条里拿调研员（Codex 的职位）凑一个，测「只去掉换了人的」
   const geminiAsk = ask('gemini', ['ideas', 'research']);
 
   T.engineOff('codex');
-  assert.equal(C.getInbox(codexAsk.id).status, 'resolved', 'Codex 那条的职位都换了人，收起来');
+  for (const it of [codexAsk, oldAsk]) {
+    assert.equal(C.getInbox(it.id).status, 'resolved');
+    assert.deepEqual(C.recentEvents().filter((e) => e.inbox === it.id).map((e) => e.note), ['Codex 已停用，换人顶班那一问自动收起了']);
+  }
   const left = C.getInbox(geminiAsk.id);
   assert.equal(left.status, 'open');
   assert.deepEqual(R.lowAskOf(left).roles, ['ideas'], '只去掉换了人的调研员');
   assert.equal(left.title, 'Gemini 额度快用完了：点子王要不要换人顶班？');
-  assert.ok(left.detail.startsWith('gemini 额度那一句。\n要问的职位：点子王。\n'), left.detail);
-  assert.deepEqual(left.choices.map((c) => [c.label, c.roles]), [['交给小时工', ['ideas']], ['交给小时工，以后也这样', ['ideas']], ['不换', ['ideas']]]);
+  assert.ok(left.detail.startsWith('Gemini 的 5 小时额度已用 90%。\n要问的职位：点子王。\n'), left.detail);
+  assert.equal(left.choices[0].reason, '它的 5 小时额度已用 90%');
+  assert.deepEqual(left.choices.map((c) => [c.label, c.roles, c.kind]), [
+    ['交给小时工（Claude）', ['ideas'], 'primary'],
+    ['交给小时工（Claude），以后都这样', ['ideas'], 'secondary'],
+    ['不换', ['ideas'], 'secondary'],
+  ]);
+});
+
+test('巡检时发现已停用的工具还留着提醒，即使额度仍高也收起，不重复记动态', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const { R } = await load(f);
+  const now = Date.now();
+  const usage = { codex: { short: { used: 93, resetsAt: now + HOUR } } };
+  const watch = () => R.watchQuota({ now, usage, cfg: { failover: { enabled: true } }, roles: C.loadRoles() });
+  const [ask] = watch();
+  C.writeJSON(C.ENGINES_OFF_FILE, { codex: { at: now } });
+  assert.deepEqual(watch(), []);
+  assert.equal(C.getInbox(ask.item.id).status, 'resolved');
+  assert.deepEqual(watch(), []);
+  assert.deepEqual(C.recentEvents().filter((e) => e.inbox === ask.item.id).map((e) => e.note), ['Codex 已停用，换人顶班那一问自动收起了']);
 });
 
 function writeCodexRollout(f, { short = null, shortReset = null } = {}) {

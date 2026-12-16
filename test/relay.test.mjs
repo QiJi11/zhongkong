@@ -79,6 +79,26 @@ test('认出额度用完、挑接替的人、取出还剩什么', async (t) => {
   assert.equal(R.openItems('## 没做完 / 拿不准的地方\n还差文档\n和测试'), '还差文档 和测试');
 });
 
+test('共享上下文写入时清理 Markdown 和拼接处的标点，保留序号、末句和旧记录', async (t) => {
+  const { home } = await fixture(t);
+  const R = await import(pathToFileURL(path.join(home, 'lib/relay.mjs')));
+  const file = R.contextFile('甲');
+  const old = { job: 'cx-old', summary: '原文。', open: '1. **旧记录**' };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(old) + '\n');
+  const job = { id: 'cx-1', project: '甲', kind: 'codex', mode: 'write', task: '# 修复 `relay.mjs`', status: 'done', summary: '## **没跑测试**。  ' };
+  R.recordContext(job, '## 没做完 / 拿不准的地方\n1. **测试方式**：跑 `node --test`。； ，  \n## 交接\n**看** `test/`。');
+  const [first, entry] = R.readContext('甲');
+  assert.deepEqual(first, old);
+  assert.deepEqual([entry.task, entry.summary, entry.open, entry.handoff], ['修复 relay.mjs', '没跑测试', '1. 测试方式：跑 node --test', '看 test/。']);
+  assert.match(R.contextLine(entry), /完成：没跑测试；还剩：1\. 测试方式：跑 node --test；交接：看 test\/。（cx-1）$/);
+  const handoff = R.recordContext({ ...job, id: 'cx-2', summary: '已改，' }, '## 交接\n还差文档。');
+  assert.match(R.contextLine(handoff), /完成：已改；交接：还差文档。（cx-2）$/);
+  assert.equal(R.recordContext({ ...job, id: 'cx-3' }, '## 没做完\n**无**').summary, '没跑测试。');
+  assert.equal(R.recordHandoff('甲', { text: '# 进展\n## 1. **检查** `relay.mjs`' }).handoff, '进展 1. 检查 relay.mjs');
+  assert.equal(R.recordDecisionRevert('甲', { id: 'd1' }, '撤回了 **修改** `relay.mjs`').text, '撤回了 修改 relay.mjs');
+});
+
 test('写代码的额度用完：Claude 在同一个副本里接着写，任务图、共享上下文、zk wait 都接上；冷却期间新派的活直接换人', async (t) => {
   const { C, R, zk, project, claudeCalls, settled } = await setup(t);
   C.addTask('甲', { title: '做个功能', who: 'backend' });

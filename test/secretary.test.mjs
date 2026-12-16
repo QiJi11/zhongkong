@@ -450,16 +450,16 @@ test('带动作按钮的待处理：zk inbox 列出按钮与序号，answer 拒�
     roles: [C.findRole('reviewer')],
   });
   assert.equal(coverEv.kind, 'ask');
-  assert.equal(runZk(f, ['inbox', 'answer', coverEv.item.id, '交给小时工']).status, 1);
+  assert.equal(runZk(f, ['inbox', 'answer', coverEv.item.id, '交给小时工（Claude）']).status, 1);
   assert.equal(C.getInbox(coverEv.item.id).status, 'open');
   const coverList = runZk(f, ['inbox']).stdout;
   assert.match(coverList, /事项：Codex 额度快用完了：审查官要不要换人顶班？/);
   assert.match(coverList, /要问的职位：审查官。/);
-  assert.match(coverList, /0: 交给小时工 {2}1: 交给小时工，以后也这样 {2}2: 交给小时工（Gemini）/);
+  assert.match(coverList, /0: 交给小时工（Claude） {2}1: 交给小时工（Gemini） {2}2: 交给小时工（Claude），以后都这样 {2}3: 交给小时工（Gemini），以后都这样 {2}4: 不换/);
   // 带 --label 核对序号还是不是这个按钮（对得上照常执行；上面 pause-resume、下面 decision-revert 不带，照旧）
-  const chooseCov = runZk(f, ['inbox', 'choose', coverEv.item.id, '0', '--label', '交给小时工']);
+  const chooseCov = runZk(f, ['inbox', 'choose', coverEv.item.id, '0', '--label', '交给小时工（Claude）']);
   assert.equal(chooseCov.status, 0, chooseCov.stderr);
-  assert.match(chooseCov.stdout, /选择「交给小时工」并关闭该项待处理。已安排小时工给审查官顶班，约 \d\d:\d\d 换回来。/);
+  assert.match(chooseCov.stdout, /选择「交给小时工（Claude）」并关闭该项待处理。已安排小时工给审查官顶班，约 \d\d:\d\d 换回来。/);
   assert.equal(C.getInbox(coverEv.item.id).status, 'resolved');
   assert.equal(R.covers(now).reviewer?.engine, 'claude');
 
@@ -510,10 +510,33 @@ test('带动作按钮的待处理：zk inbox 列出按钮与序号，answer 拒�
   assert.equal(fs.readFileSync(path.join(project, 'a.txt'), 'utf8'), '原始版本\n');
 });
 
+test('zk inbox choose 按旧合成按钮的原序号和文字执行，没带 kind 也能保存顶班预设', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const R = await import(pathToFileURL(path.join(f.home, 'lib/relay.mjs')));
+  const until = Date.now() + 3600000;
+  const roles = ['reviewer', 'research'];
+  const cover = { action: 'cover', from: 'codex', engine: 'claude', roles, until, reason: '测试' };
+  const old = C.addInbox({
+    key: `low-quota:codex:${until}`, once: true, source: 'zk', title: '额度快用完了',
+    choices: [
+      { ...cover, label: '全部交给小时工' },
+      { ...cover, label: '全部交给小时工，以后也这样', remember: true },
+      { ...cover, label: '全部交给小时工（Gemini）', engine: 'gemini' },
+      { ...cover, label: '全部交给小时工（Gemini），以后也这样', engine: 'gemini', remember: true },
+      { label: '不换', action: 'none', roles },
+    ],
+  });
+  const out = runZk(f, ['inbox', 'choose', old.id, '1', '--label', old.choices[1].label]);
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(C.getInbox(old.id).status, 'resolved');
+  const covers = R.covers();
+  for (const id of roles) assert.deepEqual([covers[id].engine, C.findRole(id).onLow], ['claude', 'claude']);
+});
+
 test('额度快用完那一问：旧的单职位待处理照样能点、问过的不进合成那一条；有的职位接不了时能接的照办，说明和 zk inbox choose 都写清', async (t) => {
   const f = await fixture(t);
   const { C } = f;
-  const S = await loadSecretary(f);
   const R = await import(pathToFileURL(path.join(f.home, 'lib/relay.mjs')));
   const now = Date.now();
   const until = now + 3600000;
@@ -526,9 +549,11 @@ test('额度快用完那一问：旧的单职位待处理照样能点、问过�
   const reviewer = oldAsk('reviewer', '审查官');
   oldAsk('cfo', '首席财务官');
   assert.deepEqual(R.lowAskOf(reviewer), { until, role: 'reviewer' });
-  const r = S.chooseInbox(reviewer.id, 0, { nowMs: now });
-  assert.deepEqual([r.cover.engine, r.cover.from, r.cover.by], ['claude', 'codex', 'ask']);
-  assert.equal(r.cover.text, `已安排小时工给审查官顶班，约 ${R.clock(until)} 换回来。`);
+  const r = runZk(f, ['inbox', 'choose', reviewer.id, '0']);
+  assert.equal(r.status, 0, r.stderr);
+  const rec = R.covers(now).reviewer;
+  assert.deepEqual([rec.engine, rec.from, rec.by], ['claude', 'codex', 'ask']);
+  assert.ok(r.stdout.includes(`已安排小时工给审查官顶班，约 ${R.clock(until)} 换回来。`));
   assert.equal(C.getInbox(reviewer.id).status, 'resolved');
 
   // Codex 快用完：审查官在顶班、首席财务官旧格式问过了，都不进合成那一条；
@@ -542,18 +567,18 @@ test('额度快用完那一问：旧的单职位待处理照样能点、问过�
   assert.match(ev.item.detail, /\n要问的职位：后端大师、调研员、核查员。\n/);
   assert.match(ev.item.detail, /\n后端大师现在没人能接，这次换不了。\n/);
   assert.deepEqual(ev.item.choices.map((c) => [c.label, c.roles]), [
-    ['能换的都交给小时工', ['research', 'checker']],
-    ['能换的都交给小时工，以后也这样', ['research', 'checker']],
-    ['能换的都交给小时工（Gemini）', ['research', 'checker']],
-    ['能换的都交给小时工（Gemini），以后也这样', ['research', 'checker']],
+    ['交给小时工（Claude）', ['research', 'checker']],
+    ['交给小时工（Gemini）', ['research', 'checker']],
+    ['交给小时工（Claude），以后都这样', ['research', 'checker']],
+    ['交给小时工（Gemini），以后都这样', ['research', 'checker']],
     ['不换', ['backend', 'research', 'checker']],
   ]);
   assert.match(runZk(f, ['inbox']).stdout, /要问的职位：后端大师、调研员、核查员。/);
 
   // zk inbox choose：能接的照办，打印给哪几个职位安排了顶班、哪个没换
-  const out = runZk(f, ['inbox', 'choose', ev.item.id, '2']);
+  const out = runZk(f, ['inbox', 'choose', ev.item.id, '1']);
   assert.equal(out.status, 0, out.stderr);
-  assert.match(out.stdout, new RegExp(`选择「能换的都交给小时工（Gemini）」并关闭该项待处理。已安排小时工（Gemini）给调研员、核查员顶班，约 ${R.clock(until)} 换回来；没换的：后端大师（这次接不了）。`));
+  assert.match(out.stdout, new RegExp(`选择「交给小时工（Gemini）」并关闭该项待处理。已安排小时工（Gemini）给调研员、核查员顶班，约 ${R.clock(until)} 换回来；没换的：后端大师（这次接不了）。`));
   assert.equal(C.getInbox(ev.item.id).status, 'resolved');
   const covers = R.covers(now);
   assert.deepEqual(['research', 'checker', 'backend'].map((id) => covers[id]?.engine), ['gemini', 'gemini', undefined]);
@@ -564,7 +589,7 @@ test('额度快用完那一问：旧的单职位待处理照样能点、问过�
 
 // 只读的位子只许 Gemini 顶、写代码的只许 Claude 顶：没有一家能全接，按家分开出按钮
 const SPLIT_CFG = { failover: { enabled: true, order: ['codex', 'gemini'], writeOrder: ['codex', 'claude'], warnAt: 85, cooldownMin: 60 }, pause: { threshold: 0 } };
-const SPLIT = ['后端大师交给小时工', '后端大师交给小时工，以后也这样', '调研员交给小时工（Gemini）', '调研员交给小时工（Gemini），以后也这样', '不换'];
+const SPLIT = ['后端大师交给小时工（Claude）', '调研员交给小时工（Gemini）', '后端大师交给小时工（Claude），以后都这样', '调研员交给小时工（Gemini），以后都这样', '不换'];
 const codexLow = (until) => ({ claude: null, codex: { short: { used: 90, resetsAt: until }, shortLabel: '5 小时' }, gemini: null });
 const expectOf = (c) => ({ action: c.action, engine: c.engine, remember: !!c.remember, label: c.label });
 
@@ -577,8 +602,8 @@ test('按家分开出按钮：不带 expect 照旧执行；另一家能接、这
   const until = now + 3600000;
   const [ev] = R.watchQuota({ now, usage: codexLow(until), cfg: SPLIT_CFG, roles: C.loadRoles().filter((r) => ['backend', 'research'].includes(r.id)) });
   assert.deepEqual(ev.item.choices.map((c) => c.label), SPLIT);
-  assert.match(ev.item.detail, /\n这几个职位能接的不一样：后端大师能交给小时工；调研员能交给小时工（Gemini），约 \d\d:\d\d 自动换回来；/);
-  const r = S.chooseInbox(ev.item.id, 2, { nowMs: now });
+  assert.match(ev.item.detail, /\n这几个职位能接的不一样：后端大师能交给小时工（Claude）；调研员能交给小时工（Gemini），约 \d\d:\d\d 自动换回来；/);
+  const r = S.chooseInbox(ev.item.id, 1, { nowMs: now });
   assert.deepEqual(r.cover.skipped.map((s) => [s.id, s.why]), [['backend', '这次没选']]);
   assert.equal(r.cover.text, `已安排小时工（Gemini）给调研员顶班，约 ${R.clock(until)} 换回来；没换的：后端大师（这次没选）。`);
   assert.equal(C.getInbox(ev.item.id).status, 'resolved');
@@ -601,10 +626,10 @@ test('点按钮时核对看到的按钮：这一条重画后带旧按钮（expec
   // 后端大师先有人顶班了：这一条重画，只剩调研员，同一个序号换成了别的按钮
   R.setCover('backend', { engine: 'claude', from: 'codex', until, reason: '测试', by: 'user' });
   assert.deepEqual(R.watchQuota({ now: now + 60000, usage: codexLow(until), cfg: SPLIT_CFG, roles: roles() }), []);
-  assert.deepEqual(C.getInbox(ev.item.id).choices.map((c) => c.label), ['交给小时工（Gemini）', '交给小时工（Gemini），以后也这样', '不换']);
+  assert.deepEqual(C.getInbox(ev.item.id).choices.map((c) => c.label), ['交给小时工（Gemini）', '交给小时工（Gemini），以后都这样', '不换']);
 
-  // 旧页面上点序号 0（后端大师交给小时工，现在是调研员交给 Gemini）、2（调研员交给 Gemini，现在是不换）、4（按钮变少了，没了）：都 409
-  for (const i of [0, 2, 4]) {
+  // 旧页面上点序号 0（换了家）、1（变成以后都这样）、2（变成不换）、4（按钮变少了，没了）：都 409
+  for (const i of [0, 1, 2, 4]) {
     const r = await request(`/api/inbox/${ev.item.id}/choose`, 'POST', { index: i, expect: expectOf(seen[i]) });
     assert.equal(r.code, 409, `${i} ${JSON.stringify(r.body)}`);
     assert.equal(r.body.error, '这一条刚更新过，再看一眼再点');

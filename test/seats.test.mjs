@@ -170,7 +170,7 @@ test('前端大师（Gemini 写代码）：隔离副本、gm- 单号、挂任务
 test('Gemini 只读的单都带 --mode plan：直接派的、顶别家只读位子的', async (t) => {
   const { C, R, zk, project, calls, settled, idOf, promptOf, argOf } = await setup(t);
   const ask = await settled(idOf(zk(['gemini', 'ask', project, '问一句'])));
-  R.setCover('research', { engine: 'gemini', from: 'codex', until: Date.now() + 3600000, reason: '它的5 小时额度已用 90%', by: 'user' });
+  R.setCover('research', { engine: 'gemini', from: 'codex', until: Date.now() + 3600000, reason: '它的 5 小时额度已用 90%', by: 'user' });
   const covered = await settled(idOf(zk(['role', '调研员', project, '查一下'])));
   assert.deepEqual([ask.status, covered.status, covered.kind, covered.mode, covered.coveringFor], ['done', 'done', 'gemini', 'read', 'codex']);
   for (const call of calls('agy')) {
@@ -188,7 +188,7 @@ test('写代码的位子三家都能顶：Codex 顶前端大师用 workspace-wri
   const rec = R.startCover(C.findRole('backend'), 'gemini', { usage: {} });
   assert.deepEqual([rec.engine, rec.from], ['gemini', 'codex']);
   assert.deepEqual(R.chooseCover({ role: 'partner', engine: 'claude', until: Date.now() + 60000, reason: '' }).engine, 'claude');
-  R.setCover('frontend', { engine: 'codex', from: 'gemini', until: Date.now() + 3600000, reason: '它的5 小时额度已用 90%', by: 'user' });
+  R.setCover('frontend', { engine: 'codex', from: 'gemini', until: Date.now() + 3600000, reason: '它的 5 小时额度已用 90%', by: 'user' });
   const out = zk(['role', '前端大师', project, '写页面']);
   assert.match(out, /「前端大师」这段时间由 Codex 顶班/);
   const job = await settled(idOf(out));
