@@ -23,7 +23,7 @@
   const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
   const CODEX_EFFORTS = ['medium', 'high', 'xhigh', 'ultra'];
   const EFFORT_TEXT = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '极高', ultra: '最高' };
-  const MODE_LABEL = { self: '由主控直接处理', consult: '后台顾问（只读，单独跑）', write: '写代码（在隔离副本中修改，确认后合并）', review: '审查（只读）', read: '调研、核查（只读）', plan: '独立出方案（只读）', copy: '文案和交互（只读）', ask: '咨询（只读）' };
+  const MODE_LABEL = { self: '由主控直接处理', consult: '后台顾问（只读，单独跑）', write: '写代码（在隔离副本中修改，采纳后合并）', review: '审查（只读）', read: '调研、核查（只读）', plan: '独立出方案（只读）', copy: '文案和交互（只读）', ask: '咨询（只读）' };
   // Claude 职位平时由主控切换身份来做，模型在 Claude 桌面软件里选；只有被单独请进紧急会议时才按职位上的模型跑。
   // 在会议里由固定席位代表（模型按会议设置）或不参会的职位，职位上的模型用不到（名单在 app.js）
   const MEETING_FIXED = { has: (id) => MEETING_COVERED.has(id) || MEETING_NO_JOIN.has(id) };
@@ -39,9 +39,17 @@
     if (engine === 'claude') return 'high';
     return list.includes('xhigh') ? 'xhigh' : list[list.length - 1];
   }
+  function friendlyErr(err) {
+    const status = err?.status;
+    const msg = String(err?.message || '').trim();
+    if (!msg || /^请求失败（\d+）$/.test(msg) || !/[\u4e00-\u9fff]/.test(msg)) {
+      return status >= 500 ? '中控后台暂时出错，请稍后重试' : '连不上中控后台，请确认中控正在运行后重试';
+    }
+    return msg;
+  }
   function dispatchNoteFor(engine, mode) {
     const who = `派给它时，中控在后台用 ${S.engines?.[engine]?.label || ENGINE_NAME[engine] || engine} 跑${engine === 'claude' ? '这里选的模型' : ''}`;
-    if (mode === 'write') return `${who}，在独立的副本里改文件，采纳了才合并。${engine === 'codex' ? '' : '它跑不了命令，测试由主控验收时跑。'}`;
+    if (mode === 'write') return `${who}，在隔离副本里改文件，采纳后才合并。${engine === 'codex' ? '' : '它跑不了命令，测试由主控验收时跑。'}`;
     if (engine === 'claude' && ['read', 'consult', 'plan', 'copy', 'ask'].includes(mode)) {
       return `${who}，只读：看文件、能上网搜索，白名单里的网站能打开读全文，不改文件。`;
     }
@@ -56,6 +64,18 @@
       : '由 Claude 直接切换为此身份处理，无需外派，平时用的是 Claude 桌面软件里选的模型；这里的模型只在它被请进紧急会议时使用。';
   }
   const COLORS = ['#7b8494', '#4f4fc4', '#d6457a', '#2f62d6', '#1f8a64', '#d49a12', '#8a4fd1', '#1e8fa8', '#e0742f', '#c2410c'];
+  const COLOR_NAME = {
+    '#7b8494': '灰蓝',
+    '#4f4fc4': '靛蓝',
+    '#d6457a': '玫红',
+    '#2f62d6': '钴蓝',
+    '#1f8a64': '翠绿',
+    '#d49a12': '琥珀',
+    '#8a4fd1': '紫罗兰',
+    '#1e8fa8': '青蓝',
+    '#e0742f': '橙色',
+    '#c2410c': '赤陶',
+  };
   const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
   let sig = '';
   let tab = 'roles'; // 职位 | 技能库
@@ -107,7 +127,7 @@
     const tags = [];
     if (r.main) tags.push(h('span', { class: 'tag main', text: '主控' }));
     if (r.readOnly) tags.push(h('span', { class: 'tag', text: '只读' }));
-    if (isOff && !r.main) tags.push(h('span', { class: 'tag off', text: '停用', title: `${ENGINE_NAME[r.engine]} 停用中，派给它的活会换别家做` }));
+    if (isOff && !r.main) tags.push(h('span', { class: 'tag off', text: '已停用', title: `${ENGINE_NAME[r.engine]} 已停用，派给它的活会换别家做` }));
     if (hp) tags.push(h('span', { class: modelBad ? 'tag bad' : 'tag', text: modelBad ? '模型异常' : '核对模型中', title: healthTip }));
     const cov = S.covers?.[r.id];
     if (cov) {
@@ -116,7 +136,7 @@
     }
     const model = prettyModel(r.model);
     const baseTip = [model, r.modeLabel].filter(Boolean).join(' · ');
-    const offTip = isOff ? `${ENGINE_NAME[r.engine]} 停用中，派给它的活会换别家做` : '';
+    const offTip = isOff ? `${ENGINE_NAME[r.engine]} 已停用，派给它的活会换别家做` : '';
     const footTip = r.main
       ? `${r.name}是主控对话本身，只能用 Claude`
       : [baseTip, offTip, healthTip].filter(Boolean).join('\n');
@@ -200,7 +220,7 @@
 
   // ---------- 职位 | 技能库 ----------
   const SUB = {
-    roles: '为不同工作安排合适的 AI 模型和权限。在 Claude 对话中输入 @职位名，即可指定由它处理。',
+    roles: '给不同工作分配合适的 AI 模型；在对话里输入 @职位名 即可点名处理。',
     skills: '分配给职位的技能，在合适场景下会自动使用；未分配的技能，仅在你明确指定时才会使用。',
   };
   function showTab(t) {
@@ -222,13 +242,14 @@
     render();
   }
   document.querySelectorAll('#rolesTabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  $('rolesSub').textContent = SUB.roles;
   $('rolesSub').title = SUB.roles;
 
   async function openSkillFolder() {
     try {
       await api('/api/skills/open', { method: 'POST' });
     } catch (e) {
-      toast(e.message, true);
+      toast(friendlyErr(e), true);
     }
   }
   $('openSkillsBtn').addEventListener('click', openSkillFolder);
@@ -241,7 +262,7 @@
     const keep = document.activeElement?.closest?.('#skillLib [data-key]')?.dataset.key;
     fill(
       box,
-      missing.length ? h('p', { class: 'warn skill-missing', text: `以下文件夹缺少 SKILL.md 说明文件，无法识别为技能：${missing.join('、')}` }) : null,
+      missing.length ? h('p', { class: 'warn skill-missing', text: `以下文件夹缺少技能说明文件（SKILL.md），暂时无法识别：${missing.join('、')}` }) : null,
       lib.length
         ? h('div', { class: 'skill-list' }, lib.map(skillItem))
         : h(
@@ -252,8 +273,8 @@
               { class: 'empty-card' },
               icon('folder', 'i sk-empty-icon'),
               h('h2', { text: '技能库还是空的' }),
-              h('p', { text: '可以把技能的链接或文件发给主控，让它帮你安装；也可以把包含 SKILL.md 说明文件的技能文件夹拖进技能库文件夹。' }),
-              h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '打开技能库文件夹', onclick: openSkillFolder })),
+              h('p', { text: '可以把技能的链接或文件发给主控，让它帮你安装；也可以把包含技能说明文件（SKILL.md）的文件夹放进技能目录。' }),
+              h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '打开技能目录', onclick: openSkillFolder })),
             ),
           ),
     );
@@ -321,7 +342,7 @@
         await saveRoleList(roles, st.rolesVersion);
         toast(on ? `已将「${s.name}」分配给「${role.name}」` : `已取消「${role.name}」的「${s.name}」技能`);
       } catch (e) {
-        toast(e.message, true);
+        toast(friendlyErr(e), true);
       }
       if (--pending) return;
       sig = '';
@@ -337,7 +358,7 @@
       const r = await api('/api/skills/trash', { method: 'POST', body: { id: s.id } });
       toast(`已把「${s.name}」移到${!r.where || r.where === '废纸篓' ? '废纸篓' : ` ${r.where} 文件夹`}`);
     } catch (e) {
-      toast(e.message, true);
+      toast(friendlyErr(e), true);
     }
     sig = '';
     refresh();
@@ -439,7 +460,7 @@
         focus.value = 15;
         paint();
       } catch (e) {
-        toast(e.message, true);
+        toast(friendlyErr(e), true);
       }
     };
     fileInput.addEventListener('change', () => takeFile(fileInput.files[0]));
@@ -484,25 +505,26 @@
 ## 怎么干活
 ## 提交什么
 ## 做完的标准` });
-    const noDoc = `尚无说明，保存后写入 roles/${r.id}.md`;
+    const noDoc = '尚未填写详细职责说明';
     const docNote = h('small', { text: isNew ? noDoc : '正在读取职责说明…' });
     let savedDoc = isNew ? '' : null;
     const showDoc = (doc) => {
       docInput.value = doc.text;
       savedDoc = docInput.value;
       docInput.disabled = saveButton.disabled;
-      docNote.textContent = doc.file ? `${doc.custom ? '你改过的' : '默认说明'} · ${doc.file}` : noDoc;
+      docNote.textContent = doc.file ? (doc.custom ? '已自定义说明' : '使用默认说明') : noDoc;
+      docNote.title = doc.file || '';
       docReset.hidden = !(doc.custom && doc.hasDefault);
     };
     const docReset = h('button', {
       type: 'button', class: 'link', text: '恢复默认', hidden: true,
       onclick: async () => {
-        if (!(await confirmDlg('恢复默认职责说明？', '你保存的说明和当前输入的修改都会被默认说明替换。', '恢复默认', true))) return;
+        if (!(await confirmDlg('恢复默认职责说明？', '你保存的说明和当前修改会立即恢复为默认说明并保存。', '恢复默认', true))) return;
         docInput.disabled = docReset.disabled = saveButton.disabled = true;
         try {
           showDoc(await api(docUrl, { method: 'POST', body: { reset: true } }));
         } catch (e) {
-          err.textContent = '恢复职责说明失败：' + e.message;
+          err.textContent = '恢复职责说明失败：' + friendlyErr(e);
         } finally {
           docInput.disabled = docReset.disabled = saveButton.disabled = false;
         }
@@ -513,7 +535,7 @@
       {},
       Object.entries(ENGINE_NAME).map(([k, v]) => {
         const off = isEngineOff(k);
-        return h('option', { value: k, text: off ? `${v}（停用中）` : v, disabled: off && (isNew || k !== r.engine) });
+        return h('option', { value: k, text: off ? `${v}（已停用）` : v, disabled: off && (isNew || k !== r.engine) });
       }),
     );
     engine.value = r.engine;
@@ -547,15 +569,15 @@
       if (!catalog || !info) return fill(modelNote, '正在问各家能用哪些模型…');
       if (curModel && !listed && info?.detected) {
         modelNote.className = 'model-note warn';
-        return fill(modelNote, `${who} 报上来的、你的账号能用的模型里没有它，派给这个职位的活可能会失败，建议换一个。要是它是刚出的新模型，先在终端跑`, ' ', h('code', { text: `${info.cli} update` }), ' 升级命令行，再点 ', refreshLink, '。');
+        return fill(modelNote, `${who} 报上来的、你的账号能用的模型里没有它，派给这个职位的活可能会失败，建议换一个。要是它是刚出的新模型，可在终端运行`, ' ', h('code', { text: `${info.cli} update` }), ' 更新工具，再点「', refreshLink, '」。');
       }
       if (info?.fixed) return fill(modelNote, `${who} 没有查模型列表的办法，这里列的是常用的几个。`);
       if (info && !info.detected) {
         modelNote.className = 'model-note warn';
         return fill(modelNote, `没能从 ${who} 查到模型列表（${info.error}），先列出设置里的默认模型。`, ' ', refreshLink);
       }
-      const ver = info?.version ? `命令行 ${info.version}，` : '';
-      fill(modelNote, `列表是 ${who} 按你的账号给的（${ver}${ago(catalog.at)}查的）。缺新模型就在终端跑`, ' ', h('code', { text: `${info.cli} update` }), ' 升级命令行，再点 ', refreshLink, '。');
+      const ver = info?.version ? `当前版本 ${info.version}，` : '';
+      fill(modelNote, `列表是 ${who} 按你的账号给的（${ver}${ago(catalog.at)} 查的）。缺新模型可在终端运行`, ' ', h('code', { text: `${info.cli} update` }), ' 更新工具，再点「', refreshLink, '」。');
     };
     const syncModels = () => {
       const list = engineModels(r.engine);
@@ -615,7 +637,7 @@
     const coverInfo = h('small', { class: 'model-note' });
     const coverRow = h('div', { class: 'field' }, h('span', { text: '额度快用完时' }), onLow, coverInfo);
     // 三家都能顶任何位子；写代码的位子按 failover.writeOrder 的默认顺序列（先 Gemini 分担，Claude 最后）
-    // 停用的工具不能新选；但职位已经保存的 onLow 如果是停用的那家，仍列出来标「（停用中）」并保持选中，免得保存时悄悄清掉
+    // 停用的工具不能新选；但职位已经保存的 onLow 如果是停用的那家，仍列出来标「（已停用）」并保持选中，免得保存时悄悄清掉
     const savedOnLow = isNew ? '' : r.onLow || '';
     const coverOrder = () => (r.mode === 'write' ? ['gemini', 'codex', 'claude'] : ['claude', 'codex', 'gemini']).filter((e) => e !== r.engine);
     const coverTargets = () => coverOrder().filter((e) => !isEngineOff(e));
@@ -631,7 +653,7 @@
             sig = '';
             refresh();
           } catch (e) {
-            err.textContent = e.message;
+            err.textContent = friendlyErr(e);
           }
         },
       });
@@ -645,7 +667,7 @@
           const off = isEngineOff(e);
           return h('option', {
             value: e,
-            text: off ? `自动交给${standIn(e)}顶班（停用中）` : `自动交给${standIn(e)}顶班`,
+            text: off ? `自动交给${standIn(e)}顶班（已停用）` : `自动交给${standIn(e)}顶班`,
             disabled: off,
             selected: cur === e,
           });
@@ -660,10 +682,10 @@
       const cov = !isNew && S.covers?.[r.id];
       if (cov) return fill(coverInfo, `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来。`, ' ', coverAct('现在就换回来', { off: true }));
       const low = S.lowQuota?.[r.engine];
-      const now = !isNew && r.engine === startEngine ? coverTargets().flatMap((e) => [' ', coverAct(`现在就交给${standIn(e)}`, { engine: e })]) : [];
+      const now = !isNew && r.engine === startEngine ? coverTargets().flatMap((e) => [' ', coverAct(`由${standIn(e)}顶班`, { engine: e })]) : [];
       fill(
         coverInfo,
-        `${engineName(r.engine)} 的 5 小时额度用到 ${S.warnAt ?? 85}% 算快用完了：派给这个职位的活会先留交接，再按这里的选择交给${tempName()}顶班，额度恢复后自动换回来。` +
+        `${engineName(r.engine)} 的 5 小时额度达到 ${S.warnAt ?? 85}% 时会先留交接，再按上方设置处理；额度恢复后自动换回。` +
           (low ? `现在已用 ${low.used}%。` : ''),
         ...now,
       );
@@ -702,7 +724,7 @@
             type: 'button',
             class: c === r.color ? 'on' : '',
             style: { '--c': c },
-            title: c,
+            title: COLOR_NAME[c] || '',
             onclick: () => {
               r.color = c;
               drawColors();
@@ -725,7 +747,7 @@
       h('div', { class: 'lbl' }, '技能', libSkills.length ? h('small', { text: '勾选的技能会在合适场景下自动使用' }) : null),
       libSkills.length
         ? h('div', { class: 'skill-pick' }, skillBoxes)
-        : h('p', { class: 'role-skills-empty' }, h('span', { text: '技能库还是空的' }), h('button', { class: 'link', type: 'button', text: '打开技能库文件夹', onclick: openSkillFolder })),
+        : h('p', { class: 'role-skills-empty' }, h('span', { text: '技能库还是空的' }), h('button', { class: 'link', type: 'button', text: '打开技能目录', onclick: openSkillFolder })),
     );
     const err = h('p', { class: 'form-error' });
 
@@ -788,7 +810,8 @@
         sig = '';
         refresh();
       } catch (e) {
-        err.textContent = docOnly ? '职位已经建好了，职责说明没保存：' + e.message : e.message;
+        const msg = friendlyErr(e);
+        err.textContent = docOnly ? '职位已经建好了，职责说明没保存：' + msg : msg;
         if (docOnly && form.contains(docInput)) {
           saveButton.textContent = '保存说明';
           for (const group of form.querySelectorAll('.preview, .field, .role-skills')) {
@@ -813,7 +836,7 @@
         sig = '';
         refresh();
       } catch (e) {
-        err.textContent = e.message;
+        err.textContent = friendlyErr(e);
       }
     };
 
@@ -859,7 +882,7 @@
     };
     syncEngine();
     $('roleDlg').showModal();
-    if (!isNew) api(docUrl).then(showDoc).catch((e) => { docNote.textContent = '读取职责说明失败：' + e.message; });
+    if (!isNew) api(docUrl).then(showDoc).catch((e) => { docNote.textContent = '读取职责说明失败：' + friendlyErr(e); });
     // 模型列表还没拿到：拿到后把下拉框换成真的列表（对话框还开着、还是这个职位时）
     if (!catalog)
       loadCatalog().then(() => {
