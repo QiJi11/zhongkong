@@ -73,6 +73,14 @@
   }
   const tok = (n) => (n >= 10000 ? (n / 10000).toFixed(n >= 1000000 ? 0 : 1) + ' 万' : Number(n).toLocaleString('zh-CN'));
   const trimDot = (s) => String(s || '').replace(/[。．.！!\s]+$/, '');
+  function friendlyErr(err) {
+    const status = err?.status;
+    const msg = String(err?.message || '').trim();
+    if (!msg || /^请求失败（\d+）$/.test(msg) || !/[\u4e00-\u9fff]/.test(msg)) {
+      return status >= 500 ? '中控后台暂时出错，请稍后重试' : '连不上中控后台，请确认中控正在运行后重试';
+    }
+    return msg;
+  }
   const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const mApi = (id, sub = '', opts) => api(`/api/meetings/${enc(id)}${sub}`, opts);
   // 只在内容变了的时候重画（不打断正在点的按钮）
@@ -360,7 +368,7 @@
   function errView(m) {
     const pm = m.seat === 'pm';
     const why = m.reason ? `（${trimDot(m.reason)}）` : '';
-    const text = pm ? '项目经理这一轮暂时没回应。' : `${seatName(m.seat)} 这次暂时没回应${why}。已先跳过，下一位继续。`;
+    const text = pm ? '项目经理这一轮暂时没回应。' : `${seatName(m.seat)}这次暂时没回应${why}。已先跳过，下一位继续。`;
     const btn = h('button', { class: 'btn small', type: 'button', text: pm ? '重试' : '让他重试', onclick: () => retrySeat(m.seat) });
     const v = plainView(h('div', { class: 'mt-sys warn' }, h('span', { text }), btn));
     v.sync = (rt) => {
@@ -586,7 +594,7 @@
       // 中控后台重启过、通行码换了：检查并重新载入页面（reloadIfStale 在 app.js），正在重新载入就不再重连
       if (r.status === 403 && (await reloadIfStale()) === 'reload') return;
       if (!r.ok || !r.body) throw new Error(`请求失败（${r.status}）`);
-      if (room.tries > 0) toast('已重新连上会议室，最新消息已补齐。');
+      if (room.tries > 0) toast('已重新连上会议室，最新消息已补齐');
       room.tries = 0;
       room.net = 'ok';
       drawNet();
@@ -779,7 +787,7 @@
     // 自动接上的（新派的、或这场会已经派过的）；已经手动接着做的不算
     const res = R.meta.resumeResults;
     const n = res ? res.filter((r) => r.ok && r.how !== 'manual').length : (R.meta.resumedJobs || []).length;
-    if (n && !R.toldResume) toast(`已自动恢复开会前暂停的 ${n} 项外派任务。`);
+    if (n && !R.toldResume) toast(`已自动恢复开会前暂停的 ${n} 项外派任务`);
     R.toldResume = true;
     poll();
   }
@@ -823,14 +831,14 @@
       await pull(room);
     } catch (e) {
       if (room !== R) return;
-      room.err = e.message;
+      room.err = friendlyErr(e);
       fill(
         ui.flow,
         h(
           'div',
           { class: 'mt-sys' },
-          h('div', { class: 'warn', text: `会议读取失败：${e.message}` }),
-          h('button', { class: 'btn small', type: 'button', text: '再试一次', onclick: () => loadRoom(id) }),
+          h('div', { class: 'warn', text: `会议读取失败：${room.err}` }),
+          h('button', { class: 'btn small', type: 'button', text: '重试', onclick: () => loadRoom(id) }),
         ),
       );
       return;
@@ -858,7 +866,7 @@
       if (name === 'again' || name === 'pm') clearEndErr();
       return true;
     } catch (e) {
-      toast(e.message, true);
+      toast(friendlyErr(e), true);
       return false;
     }
   }
@@ -910,7 +918,7 @@
     } catch (e) {
       if (room !== R) return;
       room.endReq = false;
-      room.endErr = trimDot(e.message) || '没有收到回复';
+      room.endErr = trimDot(friendlyErr(e)) || '没有收到回复';
       try {
         await pull(room);
       } catch {}
@@ -938,7 +946,7 @@
     room.sumReq = false;
     room.pick = null;
     // 没生成出来的原因后台会写进 summaryError，纪要卡上已经有了；别的出错（比如已经有纪要了）才单独提示
-    if (err && !room.meta.summaryError) toast(err.message, true);
+    if (err && !room.meta.summaryError) toast(friendlyErr(err), true);
     drawAll();
   }
   // 别处在重新生成纪要（或刷新时还没写完）：隔几秒读一次，写完为止
@@ -969,13 +977,13 @@
       if (room !== R) return;
       if (e.status === 409) {
         // 已经确认过了（比如在别的窗口）：重新读一遍，显示已经定下的结果
-        toast(trimDot(e.message), true);
+        toast(trimDot(friendlyErr(e)), true);
         try {
           await pull(room);
         } catch {}
         if (room !== R) return;
         room.pick = null;
-      } else room.taskErr = trimDot(e.message);
+      } else room.taskErr = trimDot(friendlyErr(e));
     }
     room.taskBusy = false;
     drawTail();
@@ -1028,7 +1036,7 @@
     const acts = [];
     const toProject = () => selectProject(m.project);
     if (ph === 'open') {
-      p.again = h('button', { class: 'btn small', type: 'button', text: '让他们再聊一轮', onclick: () => act('again') });
+      p.again = h('button', { class: 'btn small', type: 'button', text: '再聊一轮', onclick: () => act('again') });
       p.pm = h('button', { class: 'btn small', type: 'button', text: '请经理收一下', title: '只让项目经理看一眼现在的讨论，需要你拍板时会向你汇报', onclick: () => act('pm') });
       acts.push(p.again, p.pm, h('button', { class: 'btn small mt-end', type: 'button', text: '散会', title: '结束讨论，让项目经理整理纪要和待办任务', onclick: confirmEnd }));
     }
@@ -1071,7 +1079,7 @@
     patch(ui.net, fail ? 'fail' : 'ok', () =>
       fail
         ? [
-            h('span', { text: '一直没能连上中控后台，请检查中控是否还在运行，然后刷新重试。' }),
+            h('span', { text: '一直没能连上中控后台，请确认中控正在运行后点「重新连接」。' }),
             h('button', {
               class: 'btn small',
               type: 'button',
@@ -1186,7 +1194,7 @@
     } else if (ph === 'open' && endFail()) {
       const text = endFail();
       sig = 'failed' + text;
-      build = () => h('div', { class: 'mt-card mt-fail' }, h('div', { text }), h('div', { class: 'row-acts' }, h('button', { class: 'btn small', type: 'button', text: '再试一次', onclick: endMeeting })));
+      build = () => h('div', { class: 'mt-card mt-fail' }, h('div', { text }), h('div', { class: 'row-acts' }, h('button', { class: 'btn small', type: 'button', text: '重试', onclick: endMeeting })));
     } else if (ph === 'ended') {
       const m = R.meta;
       if (m.summarizing && !R.sumReq) watchSummary();
@@ -1218,7 +1226,7 @@
       build = () =>
         allPassed
           ? sysView('这一轮台前代表都没有新补充了。你可以提出新问题，或点「散会」整理纪要。').el
-          : sysView('这一轮大家先说到这里。你可以直接发话，或者点「让他们再聊一轮」。', [{ text: '让他们再聊一轮', run: () => act('again') }]).el;
+          : sysView('这一轮大家先说到这里。你可以直接发话，或者点「再聊一轮」。', [{ text: '再聊一轮', run: () => act('again') }]).el;
     } else {
       sig = '';
       build = () => [];
@@ -1260,7 +1268,7 @@
   }
   function summaryCard() {
     const m = R.meta;
-    const sub = [m.project, m.topic, m.ended ? `历时 ${dur(m.started, m.ended)}` : null].filter(Boolean).join(' · ');
+    const sub = [m.project, m.topic, m.ended ? `用时 ${dur(m.started, m.ended)}` : null].filter(Boolean).join(' · ');
     const card = (...kids) => h('div', { class: 'mt-card mt-sum' }, h('h3', { text: '会议纪要' }), h('div', { class: 'sub', text: sub }), resumeBlock(m), ...kids);
     if (m.summarizing || R.sumReq) return card(h('div', { class: 'mt-sum-wait' }, h('span', { class: 'spin' }), '项目经理正在整理会议纪要…'));
     if (m.summaryError && !m.summaryPath)
@@ -1287,7 +1295,7 @@
       if (!R.pick.has(p.key)) continue;
       const q = (p.after || []).map((k) => props.find((x) => x.key === k)).find((x) => x && !R.pick.has(x.key));
       if (q) {
-        gap = `「${p.title}」要等「${q.title}」，请一起勾选`;
+        gap = `「${p.title}」要等「${q.title}」，请一起勾选或取消「${p.title}」`;
         break;
       }
     }
@@ -1343,7 +1351,7 @@
               h('button', {
                 class: 'btn small primary',
                 type: 'button',
-                text: pickN ? `确认加入任务图（已选 ${pickN} 项）` : '请先勾选要加入的任务',
+                text: pickN ? `加入任务图（${pickN}）` : '加入任务图',
                 disabled: !pickN || !!gap || R.taskBusy,
                 onclick: () => acceptTasks(keys()),
               }),
@@ -1681,7 +1689,7 @@
       c.pending = [...pending, ...c.pending];
       autosize(c);
       drawThumbs(c);
-      showErr(c, `这条消息没发出去（${trimDot(e.message)}），文字还留在输入框里，请再点一次发送。`);
+      showErr(c, `这条消息没发出去（${trimDot(friendlyErr(e))}），文字还留在输入框里，请再点一次发送。`);
     } finally {
       c.sending = false;
       c.flying = '';
@@ -1697,7 +1705,7 @@
     if (!list.length) return;
     const ok = list.filter((f) => IMG_TYPES.has(f.type) && f.size <= IMG_MAX_MB * 1024 * 1024);
     const room = IMG_MAX_N - c.pending.length;
-    if (ok.length < list.length || ok.length > room) showErr(c, `只支持常见图片格式（PNG、JPG、WebP），单张不超过 ${IMG_MAX_MB} MB，一次最多附 ${IMG_MAX_N} 张。`);
+    if (ok.length < list.length || ok.length > room) showErr(c, `只支持常见图片格式（PNG、JPG、WebP、GIF），单张不超过 ${IMG_MAX_MB} MB，一次最多附 ${IMG_MAX_N} 张。`);
     for (const f of ok.slice(0, Math.max(0, room))) {
       const it = { url: URL.createObjectURL(f), file: null, up: true };
       c.pending.push(it);
@@ -1720,7 +1728,7 @@
       imgCache.set(room.id + '/' + d.file, Promise.resolve(it.url));
     } catch (e) {
       c.pending = c.pending.filter((x) => x !== it);
-      toast(`截图没传上去：${trimDot(e.message)}`, true);
+      toast(`截图没传上去：${trimDot(friendlyErr(e))}`, true);
     }
     it.up = false;
     if (room === R) {
@@ -1857,7 +1865,7 @@
         M.list = d.meetings || [];
         M.listErr = '';
       } catch (e) {
-        M.listErr = e.message;
+        M.listErr = friendlyErr(e);
       }
       ui.lobby._sig = null;
     }
@@ -1870,7 +1878,7 @@
       h(
         'li',
         { class: 'ml-row', tabindex: '0', role: 'button', onclick: () => go({ room: x.id }), onkeydown: (e) => e.key === 'Enter' && go({ room: x.id }) },
-        h('div', { class: 'ml-main' }, h('b', { text: x.topic }), h('small', { text: [x.project, whenText(x.started), x.ended ? `历时 ${dur(x.started, x.ended)}` : null].filter(Boolean).join(' · ') })),
+        h('div', { class: 'ml-main' }, h('b', { text: x.topic }), h('small', { text: [x.project, whenText(x.started), x.ended ? `用时 ${dur(x.started, x.ended)}` : null].filter(Boolean).join(' · ') })),
         x.status === 'ended' ? h('span', { class: 'pill', text: '已散会' }) : h('span', { class: 'pill meet-st live' }, h('span', { class: 'mdot' }), '开会中'),
       );
     patch(ui.lobby, JSON.stringify([list, M.listErr]), () => [
@@ -1885,7 +1893,7 @@
             h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '发起紧急会议', onclick: () => startDialog() })),
           ),
       M.listErr
-        ? h('div', { class: 'hs-empty' }, h('div', { class: 'warn', text: `往期会议读取失败：${M.listErr}` }), h('button', { class: 'btn small', type: 'button', text: '再试一次', onclick: () => drawLobby(true) }))
+        ? h('div', { class: 'hs-empty' }, h('div', { class: 'warn', text: `会议列表读取失败：${M.listErr}` }), h('button', { class: 'btn small', type: 'button', text: '重试', onclick: () => drawLobby(true) }))
         : null,
       past.length ? h('div', { class: 'ml-label', text: '往期会议纪要' }) : null,
       past.length ? h('ul', { class: 'ml-list' }, past.map(row)) : null,
@@ -1953,7 +1961,7 @@
             h('button', {
               class: 'link',
               type: 'button',
-              text: dlg.adding ? '收起' : '＋ 从职位表加人进台前',
+              text: dlg.adding ? '收起' : '＋ 添加参会职位',
               onclick: () => {
                 dlg.adding = !dlg.adding;
                 drawDlg();
@@ -2036,7 +2044,7 @@
       renderHead();
       go({ room: meta.id, seed: meta, focus: true });
     } catch (err) {
-      dlgErr(`没能开成会议：${trimDot(err.message)}。请稍后再试。`);
+      dlgErr(`没能开成会议：${trimDot(friendlyErr(err))}。请稍后再试。`);
     } finally {
       ui.submit.disabled = false;
     }

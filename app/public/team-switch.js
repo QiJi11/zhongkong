@@ -7,11 +7,20 @@
     consult: '后台顾问（只读）',
     write: '写代码',
     review: '审查',
-    read: '只读调研',
-    plan: '独立方案',
+    read: '调研、核查',
+    plan: '独立出方案',
     copy: '文案和交互',
     ask: '咨询',
   };
+
+  function friendlyErr(err) {
+    const status = err?.status;
+    const msg = String(err?.message || '').trim();
+    if (!msg || /^请求失败（\d+）$/.test(msg) || !/[\u4e00-\u9fff]/.test(msg)) {
+      return status >= 500 ? '中控后台暂时出错，请稍后重试' : '连不上中控后台，请确认中控正在运行后重试';
+    }
+    return msg;
+  }
 
   // 由 roles.js 通过 init() 注入，避免复制模型列表、思考强度与说明逻辑
   let H = {
@@ -276,7 +285,7 @@
       const count = roles.filter((r) => r.engine === eng).length;
       const qPause = quotaPauseOf(eng);
       const since = mmdd(offRec?.at);
-      const stat = off ? (since ? `停用 · ${since} 起` : '停用') : `开着 · ${count} 个职位`;
+      const stat = off ? (since ? `已停用 · ${since} 起` : '已停用') : `开着 · ${count} 个职位`;
       const lastOne = !off && onCount <= 1;
       const actKey = (off ? 'on:' : 'off:') + eng;
       const btn = h('button', {
@@ -352,7 +361,7 @@
       fill(
         pop,
         popHead(`停用 ${engName}`),
-        h('p', { class: 'ts-err', text: e.message }),
+        h('p', { class: 'ts-err', text: friendlyErr(e) }),
         h('div', { class: 'ts-acts' }, h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: close })),
       );
       position();
@@ -375,7 +384,7 @@
           toast(n ? `${engName} 已停用，换了 ${n} 个职位` : `${engName} 已停用`);
           refresh();
         } catch (e) {
-          toast(e.message, true);
+          toast(friendlyErr(e), true);
           okBtn.disabled = cancelBtn.disabled = false;
         }
       },
@@ -421,7 +430,7 @@
       fill(
         pop,
         popHead(`启用 ${engName}`),
-        h('p', { class: 'ts-err', text: e.message }),
+        h('p', { class: 'ts-err', text: friendlyErr(e) }),
         h('div', { class: 'ts-acts' }, h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: close })),
       );
       position();
@@ -442,7 +451,7 @@
         toast(restore && n ? `${engName} 已启用，换回了 ${n} 个职位` : `${engName} 已启用`);
         refresh();
       } catch (e) {
-        toast(e.message, true);
+        toast(friendlyErr(e), true);
         for (const b of btns) b.disabled = false;
       }
     };
@@ -543,7 +552,8 @@
                   h('button', {
                     class: 'btn small danger' + (confirming ? ' ts-del-confirm' : ''),
                     type: 'button',
-                    text: confirming ? '确定删除？' : '删除',
+                    text: confirming ? '确认删除' : '删除',
+                    title: confirming ? '删除后无法恢复' : null,
                     disabled: deleting,
                     onclick: async () => {
                       if (!confirming) {
@@ -563,7 +573,7 @@
                         refresh();
                       } catch (e) {
                         st.delBusyId = null;
-                        toast(e.message, true);
+                        toast(friendlyErr(e), true);
                         if (seq === P.seq) renderList();
                       }
                     },
@@ -582,7 +592,7 @@
           h('button', {
             class: 'ts-save-trigger',
             type: 'button',
-            text: '把现在的安排存成方案…',
+            text: '存为新方案…',
             onclick: () => {
               st.saving = true;
               st.confirmDelId = null;
@@ -611,7 +621,7 @@
           },
         });
         const errEl = h('p', { class: 'ts-err', text: st.saveErr, hidden: !st.saveErr });
-        const submitBtn = h('button', { class: 'btn small primary', type: 'submit', text: '存', disabled: st.saveBusy });
+        const submitBtn = h('button', { class: 'btn small primary', type: 'submit', text: '保存', disabled: st.saveBusy });
         const form = h(
           'form',
           {
@@ -642,9 +652,9 @@
                 refresh();
               } catch (err) {
                 st.saveBusy = false;
-                st.saveErr = err.message;
+                st.saveErr = friendlyErr(err);
                 if (seq === P.seq) renderList();
-                toast(err.message, true);
+                toast(st.saveErr, true);
               }
             },
           },
@@ -672,7 +682,7 @@
         fill(
           pop,
           popHead(`套用「${plan.name}」`),
-          h('p', { class: 'ts-err', text: e.message }),
+          h('p', { class: 'ts-err', text: friendlyErr(e) }),
           h('div', { class: 'ts-acts' }, h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: close })),
         );
         position();
@@ -711,7 +721,7 @@
                           toast('已撤回，恢复了之前的安排');
                           refresh();
                         } catch (err) {
-                          toast(err.message, true);
+                          toast(friendlyErr(err), true);
                         }
                       },
                       6000,
@@ -722,7 +732,7 @@
                 }
                 refresh();
               } catch (e) {
-                toast(e.message, true);
+                toast(friendlyErr(e), true);
                 okBtn.disabled = cancelBtn.disabled = false;
               }
             },
@@ -858,7 +868,7 @@
         effortRow = h('label', { class: 'ts-field' }, h('span', { class: 'ts-lbl', text: '思考强度' }), effortSel);
       }
 
-      // 干活方式：仅在当前方式不适用于新工具或后台返回 need-mode 时显示（必选）
+      // 工作方式：仅在当前方式不适用于新工具或后台返回 need-mode 时显示（必选）
       let modeRow = null;
       if (showMode) {
         const mList = (st.serverModes || modesFor(st.engine)).filter((m) => m !== 'self');
@@ -878,12 +888,12 @@
               draw();
             },
           },
-          h('option', { value: '', disabled: true, text: '请选择干活方式…' }),
+          h('option', { value: '', disabled: true, text: '请选择工作方式…' }),
           mList.map((m) => h('option', { value: m, text: H.MODE_LABEL[m] || m })),
         );
         modeSel.value = mList.includes(st.mode) ? st.mode : '';
         if (!modeSel.value) st.mode = '';
-        modeRow = h('label', { class: 'ts-field' }, h('span', { class: 'ts-lbl', text: '干活方式' }), modeSel);
+        modeRow = h('label', { class: 'ts-field' }, h('span', { class: 'ts-lbl', text: '工作方式' }), modeSel);
       }
 
       const engSeg = h(
@@ -897,25 +907,25 @@
               type: 'button',
               class: (st.engine === eng ? 'on' : '') + (off ? ' off' : ''),
               disabled: off || st.submitting,
-              title: off ? `${ENGINE_NAME[eng]} 停用中` : ENGINE_NAME[eng],
+              title: off ? `${ENGINE_NAME[eng]} 已停用` : ENGINE_NAME[eng],
               onclick: () => !off && selectEngine(eng),
             },
             h('span', { class: 'ts-eng-main' }, h('span', { class: 'ts-dot', style: off ? null : { '--eng': ENGINE_COLOR[eng] } }), ENGINE_NAME[eng]),
-            off ? h('small', { class: 'ts-off-sub', text: '停用中' }) : null,
+            off ? h('small', { class: 'ts-off-sub', text: '已停用' }) : null,
           );
         }),
       );
 
       const impact =
         showMode && !st.mode
-          ? `原来由主控直接处理，换到 ${ENGINE_NAME[st.engine]} 需要先选一种干活方式。`
+          ? `原来由主控直接处理，换到 ${ENGINE_NAME[st.engine]} 需要先选一种工作方式。`
           : H.roleImpactNote(st.engine, effMode || origMode, role.id, role.main);
 
       const cancelBtn = h('button', { class: 'btn small', type: 'button', text: '取消', disabled: st.submitting, onclick: close });
       const okBtn = h('button', {
         class: 'btn small primary',
         type: 'button',
-        text: '换',
+        text: '确认更换',
         disabled: st.submitting || !st.model || (showMode && !st.mode),
         onclick: submit,
       });
@@ -938,7 +948,7 @@
       const showMode = needMode();
       if (st.submitting || !st.model) return;
       if (showMode && !st.mode) {
-        st.err = '请选择干活方式';
+        st.err = '请选择工作方式';
         draw();
         return;
       }
@@ -963,7 +973,7 @@
       } catch (e) {
         if (seq !== P.seq) return;
         if (e.status === 409) {
-          toast('职位表刚在别处改过，已刷新，请再试一次', true);
+          toast('职位表刚在别处改过，已刷新，请重试', true);
           close();
           refresh();
           return;
@@ -973,11 +983,11 @@
           st.forceNeedMode = true;
           if (Array.isArray(e.data.modes) && e.data.modes.length) st.serverModes = e.data.modes;
           if (st.mode === 'self' || (st.serverModes && !st.serverModes.includes(st.mode))) st.mode = '';
-          st.err = e.message || '请选择干活方式';
+          st.err = `换成 ${ENGINE_NAME[st.engine] || st.engine} 需要先选一种工作方式`;
           draw();
           return;
         }
-        st.err = e.message;
+        st.err = friendlyErr(e);
         draw();
       }
     }

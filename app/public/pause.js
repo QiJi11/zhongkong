@@ -7,12 +7,21 @@
     return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
 
+  function friendlyErr(err) {
+    const status = err?.status;
+    const msg = String(err?.message || '').trim();
+    if (!msg || /^请求失败（\d+）$/.test(msg) || !/[\u4e00-\u9fff]/.test(msg)) {
+      return status >= 500 ? '中控后台暂时出错，请稍后重试' : '连不上中控后台，请确认中控正在运行后重试';
+    }
+    return msg;
+  }
+
   function enginePauseNote(engine) {
     const p = S.pauses?.[engine];
     if (p?.window === 'off' || S.enginesOff?.[engine]) {
       return h(
         'div',
-        { class: 'epause epause-off', title: '你手动停用的，在职位页启用' },
+        { class: 'epause epause-off', title: '已手动停用，可在「职位」页重新启用' },
         h('span', { class: 'epause-txt', text: '已停用' }),
       );
     }
@@ -31,7 +40,7 @@
             toast(n ? `已恢复 ${ENGINE_NAME[engine] || engine} 派活，已派出 ${n} 项排队任务` : `已恢复 ${ENGINE_NAME[engine] || engine} 派活`);
             await refresh();
           } catch (err) {
-            toast(err.message, true);
+            toast(friendlyErr(err), true);
             btn.disabled = false;
           }
         },
@@ -39,7 +48,7 @@
       return h(
         'div',
         { class: 'epause epause-7d' },
-        h('span', { class: 'epause-txt', text: `7 天额度 ${p.pct}%，等你说继续` }),
+        h('span', { class: 'epause-txt', text: `7 天额度已用 ${p.pct}%，点「继续」恢复派活` }),
         btn,
       );
     }

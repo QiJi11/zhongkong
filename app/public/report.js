@@ -33,12 +33,30 @@
   const keyOf = (kind, id) => `${kind}/${id}`;
   // ≥ 1 万写「128.4 万」，否则整数加千分位
   const fmt = (n) => (n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : Math.round(n || 0).toLocaleString('zh-CN'));
+  // 财务官/文案高手写的文字：5 位及以上裸整数按卡片口径换成「17.2 万」，补齐中文与数字/英文名之间的空格
+  function polishCopy(text) {
+    if (typeof text !== 'string' || !text) return text == null ? '' : String(text);
+    return text
+      .replace(/(?<![A-Za-z0-9_.\-:])[1-9]\d{4,}(?![A-Za-z0-9_.\-:%％年月日点万亿])(?!\s+[万亿%％])/g, (m) => fmt(Number(m)))
+      .replace(/([\u4e00-\u9fff])(Codex|Claude|Gemini)(?![A-Za-z])/g, '$1 $2')
+      .replace(/(?<![A-Za-z])(Codex|Claude|Gemini)([\u4e00-\u9fff])/g, '$1 $2')
+      .replace(/([\u4e00-\u9fff])(\d)/g, '$1 $2')
+      .replace(/(\d[%％]?)([\u4e00-\u9fff])/g, '$1 $2');
+  }
+  function friendlyErr(err) {
+    const status = err?.status;
+    const msg = String(err?.message || '').trim();
+    if (!msg || /^请求失败（\d+）$/.test(msg) || !/[\u4e00-\u9fff]/.test(msg)) {
+      return status >= 500 ? '中控后台暂时出错，请稍后重试' : '连不上中控后台，请确认中控正在运行后重试';
+    }
+    return msg;
+  }
   // 数字大、单位小
   function numEl(n) {
     if (n < 10000) return [fmt(n)];
     return [(n / 10000).toFixed(1), h('small', { text: ' 万' })];
   }
-  const pctText = (x) => (x > 0 && x < 1 ? '<1%' : `${Math.round(x)}%`);
+  const pctText = (x) => (x > 0 && x < 1 ? '< 1%' : `${Math.round(x)}%`);
   const thisYear = () => new Date().getFullYear();
   function md(t, withYear) {
     const d = new Date(t);
@@ -215,7 +233,7 @@
     fill(host, svg, tip);
   }
 
-  // ---------- 图 4：额度变化（拆成 5 小时额度、7 天额度两张，每家一条线，重置时间画竖虚线） ----------
+  // ---------- 图 4：额度变化（拆成 5 小时额度、7 天额度两张，每家一条线，恢复时间画竖虚线） ----------
   function quotaWindowLines(r, win) {
     const q = r.quota || {};
     const isShort = win === 'short';
@@ -236,8 +254,8 @@
   }
   function resetLabel(rt, kind, win) {
     const d = new Date(rt);
-    if (kind !== 'daily' && win === 'long') return `${d.getMonth() + 1}月${d.getDate()}日 重置`;
-    return `${pad(d.getHours())}:${pad(d.getMinutes())} 重置`;
+    if (kind !== 'daily' && win === 'long') return `${d.getMonth() + 1}月${d.getDate()}日恢复`;
+    return `${pad(d.getHours())}:${pad(d.getMinutes())} 恢复`;
   }
   function drawQuota(host, W, r, lines, win) {
     const kind = r.kind;
@@ -279,7 +297,7 @@
       }
     }
 
-    // 重置时间：竖虚线 + 标签（「HH:MM 重置」或「12月3日 重置」），自动避开重叠
+    // 恢复时间：竖虚线 + 标签（「HH:MM 恢复」或「12月3日恢复」），自动避开重叠
     const labels = [];
     const hitLabel = (cx, yy, tw) => labels.some((b) => Math.abs(b.x - cx) < (b.w + tw) / 2 + 6 && Math.abs(b.y - yy) < 13);
     const resets = lines
@@ -289,7 +307,7 @@
       const rx = Math.round(x(m.rt)) + 0.5;
       const d = new Date(m.rt);
       const ln = sv('line', { class: `rp-reset rp-s-${m.key}`, x1: rx, x2: rx, y1: padT, y2: padT + plotH });
-      ln.append(sv('title', {}, `${m.name} ${md(m.rt)} ${pad(d.getHours())}:${pad(d.getMinutes())} 重置`));
+      ln.append(sv('title', {}, `${m.name} ${md(m.rt)} ${pad(d.getHours())}:${pad(d.getMinutes())} 恢复`));
       svg.append(ln);
       const text = resetLabel(m.rt, kind, win);
       const tw = textW(text, 10.5);
@@ -415,7 +433,7 @@
   const copyOf = (r) => (r.status === 'done' ? r.copy : null);
   function caption(r, key) {
     const t = copyOf(r)?.captions?.[key];
-    return t ? h('p', { class: 'rp-cap', text: t }) : null;
+    return t ? h('p', { class: 'rp-cap', text: polishCopy(t) }) : null;
   }
   function card(title, extra, ...kids) {
     return h('section', { class: 'rp-card' }, h('div', { class: 'rp-card-h' }, h('h3', { text: title }), extra), ...kids);
@@ -450,8 +468,8 @@
       else title = rel(r.kind, r.from, r.to) ? '正在整理上周周报…' : `正在整理 ${range} 周报…`;
       sub = '算好后会自动显示，稍等片刻。';
     } else if (c) {
-      title = c.headline;
-      sub = c.joke;
+      title = polishCopy(c.headline);
+      sub = c.joke ? polishCopy(c.joke) : null;
       mood = c.mood;
     } else {
       title = `${range} 用量汇总`;
@@ -491,7 +509,7 @@
     return card(
       r.kind === 'daily' ? '各时段用量' : '每天用量',
       any ? legend(ENGS.map(([k, name]) => [k, name])) : null,
-      any ? chartHost((host, w) => drawColumns(host, w, r)) : h('p', { class: 'rp-none', text: r.kind === 'daily' ? '这一天没有各时段用量记录。' : '这 7 天没有每天用量记录。' }),
+      any ? chartHost((host, w) => drawColumns(host, w, r)) : h('p', { class: 'rp-none', text: r.kind === 'daily' ? '这一天没有各时段用量记录' : '这 7 天没有每天用量记录' }),
       caption(r, 'by_time'),
     );
   }
@@ -501,8 +519,8 @@
     return h(
       'div',
       { class: 'rp-two' },
-      card('各职位占比', null, roles.length ? hbars(roles, roleName, roleFace) : h('p', { class: 'rp-none', text: '暂无职位用量记录。' }), caption(r, 'by_role')),
-      card('各项目占比', null, projects.length ? hbars(projects, (it) => it.name || '未归属项目') : h('p', { class: 'rp-none', text: '暂无项目用量记录。' }), caption(r, 'by_project')),
+      card('各职位占比', null, roles.length ? hbars(roles, roleName, roleFace) : h('p', { class: 'rp-none', text: '暂无职位用量记录' }), caption(r, 'by_role')),
+      card('各项目占比', null, projects.length ? hbars(projects, (it) => it.name || '未归属项目') : h('p', { class: 'rp-none', text: '暂无项目用量记录' }), caption(r, 'by_project')),
     );
   }
   function quotaCard(r) {
@@ -513,18 +531,19 @@
     const none = shortLines.filter((l) => !hasAny(l.key));
     // 这一期这家有用量却没有额度采样（探针没跑成、或这一期没新的额度数据）写「暂无额度记录」；确实没用到才写没用到
     const used = (key) => (r.series || []).some((b) => b[key] > 0);
-    const emptyText = (key) => (used(key) ? '暂无额度记录。' : r.kind === 'daily' ? '这一天没用到，未记录额度。' : '这 7 天没用到，未记录额度。');
+    const emptyText = (key) => (used(key) ? '暂无额度记录' : r.kind === 'daily' ? '这一天没用到，未记录额度' : '这 7 天没用到，未记录额度');
     const g = r.quota?.gemini?.total || 0;
+    const hasGemQuota = !!r.quota?.gemini?.samples?.length;
     const word = K[r.kind].word;
     const subChart = (title, win, lines) => {
       const shown = lines.filter((l) => l.pts.length);
       const hasResets = shown.some((l) => (l.resets || []).some((rt) => rt >= r.from && rt < r.to));
-      const lg = shown.length ? legend([...shown.map((l) => [l.key, l.name, 'ln']), ...(hasResets ? [['reset', '重置时间', 'dash']] : [])]) : null;
+      const lg = shown.length ? legend([...shown.map((l) => [l.key, l.name, 'ln']), ...(hasResets ? [['reset', '恢复时间', 'dash']] : [])]) : null;
       return h(
         'div',
         { class: 'rp-qsub' },
         h('div', { class: 'rp-qsub-h' }, h('h4', { text: title }), lg),
-        shown.length ? chartHost((host, w) => drawQuota(host, w, r, shown, win)) : h('p', { class: 'rp-none left', text: '暂无额度记录。' }),
+        shown.length ? chartHost((host, w) => drawQuota(host, w, r, shown, win)) : h('p', { class: 'rp-none left', text: '暂无额度记录' }),
       );
     };
     return card(
@@ -543,7 +562,7 @@
           'aside',
           { class: 'rp-gem' },
           h('div', { class: 'rp-gem-h' }, h('i', { style: { '--c': 'var(--rp-gemini)' } }), h('b', { text: 'Gemini' })),
-          h('p', { text: '报表暂不统计 Gemini 的额度，只统计用量；当前额度看右边的团队面板。' }),
+          h('p', { text: hasGemQuota ? '实时额度请看右侧团队面板。' : '本期未记录 Gemini 额度，实时额度请看右侧团队面板。' }),
           h('div', { class: 'rp-gem-n' }, g ? [`${word}用量 `, h('b', { text: fmt(g) })] : `${word}未用`),
         ),
       ),
@@ -554,7 +573,7 @@
   // 「去历史查看」：在报表的 top / wasteItems 里按编号找到那一条，打开历史页的详情
   function gotoRef(r, ref) {
     const it = [...(r.top || []), ...(r.wasteItems || [])].find((x) => x.ref === ref);
-    if (!it) return toast('找不到这条记录，可能已被清理。');
+    if (!it) return toast('找不到这条记录，可能已被清理');
     views.history.open({ call: { kind: it.kind, id: ref, session: it.session, turn: it.turn } });
   }
   function tipsCard(r) {
@@ -568,7 +587,7 @@
         ? h(
             'ul',
             { class: 'rp-tips' },
-            tips.map((t) => h('li', {}, h('span', { text: t.text }), t.ref_id ? h('button', { class: 'link', type: 'button', text: '去历史查看', onclick: () => gotoRef(r, t.ref_id) }) : null)),
+            tips.map((t) => h('li', {}, h('span', { text: polishCopy(t.text) }), t.ref_id ? h('button', { class: 'link', type: 'button', text: '去历史查看', onclick: () => gotoRef(r, t.ref_id) }) : null)),
           )
         : h('p', { class: 'rp-none left', text: r.kind === 'daily' ? '这一天用得很省，没发现明显浪费。' : '这 7 天用得很省，没发现明显浪费。' }),
     );
@@ -577,7 +596,7 @@
   // 休市：这一期没有业务用量。只有整理报表本身花了一点时（financeTotal），如实写出来，不说「一分没花」
   function closedCard(r) {
     const near = rel(r.kind, r.from, r.to);
-    const when = near || `${rangeText(r.kind, r.from, r.to)} `;
+    const when = near || rangeText(r.kind, r.from, r.to);
     const own = r.numbers?.total || 0;
     return h(
       'section',
@@ -586,7 +605,7 @@
       h('h2', { text: own ? `${when}休市` : `${when}休市，一分没花` }),
       h('p', {
         text: own
-          ? `三家工具都放了假，只有整理报表本身用了 ${fmt(own)}。`
+          ? `三家工具都放了假，只有整理报表本身产生了 ${fmt(own)} 用量。`
           : r.kind === 'daily'
             ? '三家工具都放了假，财务官也早退了。'
             : r.kind === '7d'
@@ -621,7 +640,7 @@
       const d = await api(`/api/reports?kind=${kind}`);
       st.lists[kind] = { items: d.items || [] };
     } catch (e) {
-      if (!quiet || !st.lists[kind]?.items) st.lists[kind] = { err: e.message };
+      if (!quiet || !st.lists[kind]?.items) st.lists[kind] = { err: friendlyErr(e) };
     }
     const items = st.lists[kind].items;
     if (items && !items.some((x) => x.id === st.pos[kind])) st.pos[kind] = items[0]?.id || null;
@@ -636,14 +655,14 @@
     try {
       st.reports.set(key, { r: await api(`/api/reports/${kind}/${enc(id)}`) });
     } catch (e) {
-      st.reports.set(key, e.status === 404 ? { missing: true } : { err: e.message });
+      st.reports.set(key, e.status === 404 ? { missing: true } : { err: friendlyErr(e) });
     }
     if (st.kind === kind && st.pos[kind] === id) render();
   }
 
   // ---------- 画页面 ----------
   const emptyBox = (main, sub, ...kids) => h('div', { class: 'rp-empty' }, h('h2', { text: main }), sub ? h('p', { text: sub }) : null, ...kids);
-  const errBox = (msg, retry) => h('div', { class: 'rp-empty' }, h('div', { class: 'warn', text: `报表读取失败：${msg}` }), h('button', { class: 'btn small', type: 'button', text: '再试一次', onclick: retry }));
+  const errBox = (msg, retry) => h('div', { class: 'rp-empty' }, h('div', { class: 'warn', text: `报表读取失败：${msg}` }), h('button', { class: 'btn small', type: 'button', text: '重试', onclick: retry }));
 
   function navBtn(dir, label, ok, run) {
     return h(
@@ -691,7 +710,7 @@
     const c = st.reports.get(keyOf(kind, id));
     if (!c) return undefined;
     if (c.err) return errBox(c.err, () => (st.reports.delete(keyOf(kind, id)), render(), loadReport(kind, id)));
-    if (c.missing) return emptyBox(kind === 'daily' ? '这一天没有报表记录。' : kind === '7d' ? '这一期没有最近 7 天报告记录。' : '这一周没有报表记录。');
+    if (c.missing) return emptyBox(kind === 'daily' ? '这一天没有报表记录' : kind === '7d' ? '这一期没有最近 7 天报告记录' : '这一周没有报表记录');
     return reportView(c.r);
   }
   function render() {
@@ -770,5 +789,5 @@
     else enter();
   }
   $('reportBtn').addEventListener('click', () => showPage('report'));
-  views.report = { enter, update, open };
+  views.report = { enter, update, open, polishCopy };
 })();

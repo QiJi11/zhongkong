@@ -78,12 +78,21 @@
   function formatElapsed(sinceMs, nowMs = Date.now()) {
     const ms = Number(sinceMs);
     if (!Number.isFinite(ms) || ms <= 0) return '';
-    const sec = Math.max(0, Math.floor((nowMs - ms) / 1000));
-    const hr = Math.floor(sec / 3600);
-    const min = Math.floor((sec % 3600) / 60);
-    const s = sec % 60;
-    const pad = (n) => String(n).padStart(2, '0');
-    return hr > 0 ? `${hr}:${pad(min)}:${pad(s)}` : `${pad(min)}:${pad(s)}`;
+    const totalMin = Math.max(0, Math.floor((nowMs - ms) / 60000));
+    if (totalMin < 1) return '刚开始';
+    const hr = Math.floor(totalMin / 60);
+    const min = totalMin % 60;
+    if (hr > 0) return min > 0 ? `${hr} 小时 ${min} 分` : `${hr} 小时`;
+    return `${min} 分`;
+  }
+
+  function friendlyErr(err) {
+    const status = err?.status;
+    const msg = String(err?.message || '').trim();
+    if (!msg || /^请求失败（\d+）$/.test(msg) || !/[\u4e00-\u9fff]/.test(msg)) {
+      return status >= 500 ? '中控后台暂时出错，请稍后重试' : '连不上中控后台，请确认中控正在运行后重试';
+    }
+    return msg;
   }
 
   function firstChar(name) {
@@ -232,7 +241,7 @@
   function startTick() {
     stopTick();
     updateTimers();
-    tickTimer = setInterval(() => updateTimers(), 1000);
+    tickTimer = setInterval(() => updateTimers(), 60000);
   }
 
   function stopTick() {
@@ -489,7 +498,7 @@
   }
 
   function renderQuotas(quotas, stagStart) {
-    // 小字要看离重置还有多久：说法变了也要重画
+    // 小字要看离恢复还有多久：说法变了也要重画
     const now = Date.now();
     const rates = quotas.map((q) => (q.off ? { text: '', tip: '' } : rateText(q, now)));
     const key = JSON.stringify([quotas, rates.map((r) => r.text)]);
@@ -498,7 +507,7 @@
         dots,
         quotas.map((q) => {
           if (q.off) {
-            const tip = `${q.label} 停用`;
+            const tip = `${q.label} 已停用`;
             return h('span', { class: 'sb-dot off', 'data-engine': q.engine, title: tip, 'aria-label': tip });
           }
           const tip = q.used != null
@@ -511,13 +520,13 @@
         quotaList,
         quotas.map((q, idx) => {
           if (q.off) {
-            const tip = `${q.label} 停用`;
+            const tip = `${q.label} 已停用`;
             return h(
               'button',
               { class: 'sb-quota off sb-stag', type: 'button', style: { '--i': stagStart + idx }, title: tip, onclick: () => openInMain('') },
               h('span', { class: 'sb-q-name', text: q.label }),
               h('span', { class: 'sb-q-bar' }, h('i', { class: 'gray', style: { '--v': '0' } })),
-              h('span', { class: 'sb-q-pct gray', text: '停用' }),
+              h('span', { class: 'sb-q-pct gray', text: '已停用' }),
             );
           }
           const rate = rates[idx];
@@ -621,7 +630,10 @@
     try {
       body = await r.json();
     } catch {}
-    if (!r.ok) throw Object.assign(new Error(body.error || `请求失败（${r.status}）`), { status: r.status });
+    if (!r.ok) {
+      const fallback = r.status >= 500 ? '中控后台暂时出错，请稍后重试' : '连不上中控后台，请确认中控正在运行后重试';
+      throw Object.assign(new Error(body.error || fallback), { status: r.status });
+    }
     return body;
   }
 
@@ -647,7 +659,7 @@
       return;
     }
     if (err) {
-      showToast(err.message, true);
+      showToast(friendlyErr(err), true);
     } else {
       drafts.delete(it.id);
       if (replyOpen === it.id) replyOpen = null;
@@ -657,7 +669,7 @@
         data = { ...data, waiting, waitingCount: Math.max(0, (Number(data.waitingCount) || 0) - 1) };
       }
       // 送没送到：后台按发问的对话现在的状态写好了，对话已经关了的用红色
-      showToast(res.deliveryText || '已记下。', res.delivery === 'offline');
+      showToast(res.deliveryText || '已记下', res.delivery === 'offline');
     }
     redraw();
     refresh();
@@ -771,7 +783,7 @@
     }
   }
 
-  // 连不上中控后台（kind 'offline'）；刚重新载入过还是 403（'wait'：过 30 秒再试一次）；
+  // 连不上中控后台（kind 'offline'）；刚重新载入过还是 403（'wait'：过 30 秒重试）；
   // 页面过期了（'expired'：连续重新载入 2 次还是 403，不再自动载入）。
   // 有旧数据时照旧列着，但顶栏写明是几点取到的、三块列表变灰变淡、计时停在那一刻、回复框和快捷回复禁用；连上以后 render() 恢复原样
   function renderOffline(kind = 'offline') {
@@ -798,7 +810,7 @@
       lastWorkEmptyKey = '';
       lastQuotasKey = '';
       workCount.hidden = true;
-      fill(workList, h('div', { class: 'sb-empty', text: '等待中控后台响应…' }));
+      fill(workList, h('div', { class: 'sb-empty', text: '连不上中控后台，请点上方打开中控，或稍后再试' }));
       waitSec.hidden = true;
       fill(quotaList);
     } else {

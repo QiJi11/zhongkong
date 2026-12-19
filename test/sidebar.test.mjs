@@ -1063,7 +1063,7 @@ test('侧边栏：连不上时旧数据写明是几点的、三块变灰、计�
   const timer = () => page.$('sbWorking').querySelector('.sb-tm[data-since]');
   const chips = () => page.$('sbWaiting').querySelectorAll('button').filter((b) => b.classList.contains('sb-chip'));
   assert.ok(await until(() => page.$('sbSummary').textContent === '1 人在干活 · 1 件等你'));
-  assert.equal(timer().textContent, '01:05');
+  assert.equal(timer().textContent, '1 分');
   assert.equal(page.$('sbCard').classList.contains('stale'), false);
 
   // 5 分钟后后台停了
@@ -1074,7 +1074,7 @@ test('侧边栏：连不上时旧数据写明是几点的、三块变灰、计�
   const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   assert.ok(await until(() => page.$('sbSummary').textContent === `未连接到中控后台 · 下面是 ${hhmm} 的旧数据`));
   assert.ok(page.$('sbCard').classList.contains('stale'), '三块列表变灰（.stale）');
-  assert.equal(timer().textContent, '01:05', '计时停在取到数据的那一刻');
+  assert.equal(timer().textContent, '1 分', '计时停在取到数据的那一刻');
   assert.equal(chips().length, 3);
   assert.ok(chips().every((b) => b.disabled && b.getAttribute('title') === '连上中控后才能回复'), '快捷回复和「回复…」禁用');
 
@@ -1085,7 +1085,44 @@ test('侧边栏：连不上时旧数据写明是几点的、三块变灰、计�
   assert.ok(await until(() => !page.$('sbCard').classList.contains('stale')));
   assert.equal(page.$('sbSummary').textContent, '1 人在干活 · 1 件等你');
   assert.ok(chips().every((b) => !b.disabled));
-  assert.equal(timer().textContent, '07:05');
+  assert.equal(timer().textContent, '7 分');
+});
+
+test('侧边栏用时与文案：1 分钟内写「刚开始」、按分钟/小时显示，已停用统一，网络报错不露出英文', async () => {
+  const clock = { now: NOW };
+  const data = {
+    quotas: [{ engine: 'codex', label: 'Codex', off: true }],
+    working: [
+      { id: 'w0', kind: 'job', roleId: 'backend', who: '后端大师', engine: 'codex', project: '甲', title: '刚开始的活', since: NOW - 30_000, color: '#2563eb', link: 'job=w0&flash=1' },
+      { id: 'w1', kind: 'job', roleId: 'frontend', who: '前端大师', engine: 'gemini', project: '甲', title: '十五分钟的活', since: NOW - 15 * MIN - 20_000, color: '#7c3aed', link: 'job=w1&flash=1' },
+      { id: 'w2', kind: 'job', roleId: 'reviewer', who: '审查官', engine: 'codex', project: '甲', title: '整一小时的活', since: NOW - 60 * MIN, color: '#059669', link: 'job=w2&flash=1' },
+      { id: 'w3', kind: 'job', roleId: 'ideas', who: '点子王', engine: 'gemini', project: '甲', title: '一小时五分的活', since: NOW - 65 * MIN, color: '#d97706', link: 'job=w3&flash=1' },
+    ],
+    waiting: [
+      { id: 'in-1', title: '确认方案', project: '甲', waitText: '刚刚到你这', link: 'inbox=in-1&flash=1', canReply: true, options: ['好'] },
+    ],
+    waitingCount: 1,
+  };
+  const page = sidebarPage({
+    storage: memoryStorage(),
+    clock,
+    respond: (url) => {
+      if (url.includes('/answer')) throw new TypeError('Failed to fetch');
+      return reply(200, data);
+    },
+  });
+  assert.ok(await until(() => page.$('sbWorking').querySelectorAll('.sb-tm[data-since]').length === 4));
+  assert.deepEqual(
+    page.$('sbWorking').querySelectorAll('.sb-tm[data-since]').map((el) => el.textContent),
+    ['刚开始', '15 分', '1 小时', '1 小时 5 分'],
+  );
+  assert.equal(page.$('sbQuotas').querySelector('.sb-q-pct').textContent, '已停用');
+  assert.equal(page.$('sbDots').querySelector('.sb-dot').getAttribute('title'), 'Codex 已停用');
+
+  // 快捷回复遇到断网（Failed to fetch）：兜底成中文提示，不露英文
+  page.$('sbWaiting').querySelector('.sb-chip').fire('click');
+  const toast = page.$('sbCard').querySelector('.sb-toast');
+  assert.ok(await until(() => toast.textContent === '连不上中控后台，请确认中控正在运行后重试'));
 });
 
 // ---------- 在 vm 里跑真的主页面 app.js（同 worker-names.test.mjs）：只测重新载入前后用到的那几个函数 ----------

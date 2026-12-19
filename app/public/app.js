@@ -231,9 +231,12 @@ function prettyModel(m) {
     'gpt-6.3-astra': 'GPT-6.3 Astra',
     'gpt-6.2-astra': 'GPT-6.2 Astra',
     'gpt-6.2-sol': 'GPT-6.2 Sol',
-    'gemini-4-neon-medium': 'Gemini 4 Neon',
-    'gemini-4-neon-high': 'Gemini 4 Neon',
-    'gemini-4-neon-xhigh': 'Gemini 4 Neon（深度思考）',
+    'gemini-4-neon-medium': 'Gemini Neon',
+    'gemini-4-neon-high': 'Gemini Neon',
+    'gemini-4-neon-xhigh': 'Gemini Neon（深度思考）',
+    'gemini-helium-medium': 'Gemini Helium',
+    'gemini-helium-high': 'Gemini Helium',
+    'gemini-helium-xhigh': 'Gemini Helium（深度思考）',
   };
   // 没写在上面的，用各家报上来的名字（后台从模型列表里取）
   return map[m] || S.modelLabels?.[m] || m || '';
