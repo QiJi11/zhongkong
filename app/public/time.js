@@ -212,7 +212,7 @@
         ? track
         : range === 'hour'
           ? h('div', { class: 'hud-empty tl-empty' }, '最近 1 小时暂无动态，可切换到', h('button', { class: 'link', type: 'button', text: '「今天」', onclick: () => setRange('today') }), '查看。')
-          : h('div', { class: 'hud-empty tl-empty', text: '今天暂无动态。' }),
+          : h('div', { class: 'hud-empty tl-empty', text: '今天暂无动态，开始对话或派发任务后会在这里记录' }),
       detail(),
     );
   }
@@ -261,7 +261,7 @@
         h('div', { class: 'block-title', style: { marginTop: '10px' }, text: '进程' }),
         processView(t),
       ),
-      h('div', { class: 'box2' }, h('div', { class: 'col-h' }, h('span', { text: '该任务的动态' })), feedList(feedItems(MON.events.filter((e) => e.taskId === t.id), 12), { empty: '该任务暂无动态。' })),
+      h('div', { class: 'box2' }, h('div', { class: 'col-h' }, h('span', { text: '该任务的动态' })), feedList(feedItems(MON.events.filter((e) => e.taskId === t.id), 12), { empty: '该任务暂无动态' })),
     );
   }
 

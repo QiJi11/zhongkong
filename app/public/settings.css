@@ -1,4 +1,5 @@
-/* 设置弹窗：分组卡片、开关、滑块、换人顺序、忽略文件夹、底部固定操作栏 */
+/* 设置弹窗：两个分页（偏好设置、系统检查）、分组卡片、开关、滑块、换人顺序、忽略文件夹、底部固定操作栏。
+   「系统检查」里每一条的样子（hk、cx）在 history.css */
 
 dialog.glass-dlg.settings-dlg {
   width: min(650px, 94vw);
@@ -6,18 +7,20 @@ dialog.glass-dlg.settings-dlg {
   overflow: hidden;
 }
 
+/* 高度固定：换分页、读取中的时候弹窗不忽高忽低，顶上的分页按钮不跟着跑 */
 .st-dlg {
   padding: 0;
   display: flex;
   flex-direction: column;
-  max-height: min(88vh, 840px);
+  height: min(88vh, 840px);
 }
 
+.st-pane,
 .st-form {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  max-height: min(88vh, 840px);
 }
 
 .st-head {
@@ -32,6 +35,14 @@ dialog.glass-dlg.settings-dlg {
   margin: 0;
   font-size: 16px;
   font-weight: 650;
+}
+.st-head .seg {
+  flex: none;
+}
+.st-head .seg .side-dot {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: 1px;
 }
 .st-dirty {
   padding: 1px 8px;
@@ -90,6 +101,26 @@ dialog.glass-dlg.settings-dlg {
   font-size: 12px;
   line-height: 1.5;
   color: var(--ink3);
+}
+/* 分组标题右边带按钮的（检查清单的「复制检查结果」） */
+.st-sec-bar {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+}
+.st-sec-bar > div {
+  flex: 1;
+  min-width: 0;
+}
+.st-sec-bar > .btn {
+  flex: none;
+}
+/* 没读出来：原因和「重试」排一行 */
+.st-fail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .st-row {
@@ -195,8 +226,13 @@ dialog.glass-dlg.settings-dlg {
   font-size: 12.5px;
   color: var(--ink2);
 }
+.st-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .st-time-input {
-  padding: 5px 9px;
+  padding: 5px 6px 5px 9px;
   border: 0;
   border-radius: 8px;
   background: var(--card);

@@ -139,14 +139,21 @@ test('总览页面接线、默认首页、导航复用与安全规范', () => {
   assert.match(appJs, /async function goTo\(/);
   assert.match(appJs, /function inboxChoiceButtons\(/);
 
+  assert.doesNotMatch(indexHtml, /id="inboxBtn"|id="inboxPanel"/, '左栏已取消待处理入口和浮层');
   assert.doesNotMatch(ovJs, /\.innerHTML\b/);
   assert.doesNotMatch(ovJs, /st\.data\?\.projects/);
   assert.match(ovJs, /\/api\/overview/);
   assert.match(ovJs, /OVERVIEW_POLL_MS\s*=\s*10000/);
   assert.match(ovJs, /inboxChoiceButtons\(/);
+  assert.match(ovJs, /inboxLinkButton\(/);
+  assert.match(ovJs, /inboxResolveButton\(/);
+  assert.match(ovJs, /inboxDetail\(/);
   assert.match(ovJs, /goTo\(/);
-  assert.match(ovJs, /views\.overview\s*=/);
+  assert.match(ovJs, /views\.overview\s*=\s*\{[^}]*reveal[^}]*tasks/);
   assert.match(ovJs, /一切正常，没有要你管的事/);
-  assert.match(ovJs, /没有要你定的事/);
+  assert.match(ovJs, /没有等你处理的事/);
+  assert.match(ovJs, /件在跑/);
+  assert.match(ovJs, /未归属项目/);
+  assert.match(ovJs, /还没有项目/);
   assert.match(ovCss, /prefers-reduced-motion:\s*reduce/);
 });

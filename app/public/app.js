@@ -54,18 +54,26 @@ function icon(name, cls = 'i') {
   svg.append(use);
   return svg;
 }
+// 请求出错时给用户看的话：断网（浏览器只给英文的 Failed to fetch）和没写原因的失败都翻成中文、写明怎么办
+const OFFLINE_TEXT = '连不上中控后台，请确认中控正在运行后重试';
+const SERVER_ERROR_TEXT = '中控后台暂时出错，请稍后重试';
 async function api(path, opts = {}) {
-  const r = await fetch(path, {
-    method: opts.method || 'GET',
-    headers: { 'X-ZK-Token': TOKEN, 'Content-Type': 'application/json' },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  let r;
+  try {
+    r = await fetch(path, {
+      method: opts.method || 'GET',
+      headers: { 'X-ZK-Token': TOKEN, 'Content-Type': 'application/json' },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch {
+    throw Object.assign(new Error(OFFLINE_TEXT), { status: 0, offline: true, data: {} });
+  }
   let data = {};
   try {
     data = await r.json();
   } catch {}
   if (!r.ok) {
-    const err = Object.assign(new Error(data.error || `请求失败（${r.status}）`), { status: r.status, data });
+    const err = Object.assign(new Error(data.error || (r.status >= 500 ? SERVER_ERROR_TEXT : OFFLINE_TEXT)), { status: r.status, data });
     // 通行码过期了（中控后台重启过）：检查并重新载入；正在重新载入时先不报错（10 秒后页面还在才报），免得载入前闪一下出错
     if (r.status === 403) {
       err.stale = await reloadIfStale();
@@ -102,12 +110,16 @@ async function reloadIfStale() {
 }
 
 // 重新载入前存进 sessionStorage、载入后放回去（同侧边栏的 saveForReload / takeSaved）：现在在哪一页（项目和视图本来就记在 localStorage 里）、
-// 待处理里没发出去的回复（正在发的也算：点了快捷回复碰上 403 时，这句放回回复框）、会议室（正在看哪一间、发言框里的字，见 meeting.js 的 snapshot）
+// 「记录」页开着哪个分页（tab）、待处理里没发出去的回复（正在发的也算：点了快捷回复碰上 403 时，这句放回回复框）、
+// 会议室（正在看哪一间、发言框里的字，见 meeting.js 的 snapshot）、设置窗口开着哪个分页（settings，见 settings.js 的 snapshot）
 function saveForReload() {
   try {
     const drafts = new Map([...inboxDrafts].filter(([, text]) => String(text || '').trim()));
     for (const [id, text] of inboxSending) if (!drafts.has(id) && String(text || '').trim()) drafts.set(id, text);
-    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ page, drafts: [...drafts], meeting: views.meeting?.snapshot?.() || null }));
+    sessionStorage.setItem(
+      RESUME_KEY,
+      JSON.stringify({ page, tab: recTab(), drafts: [...drafts], meeting: views.meeting?.snapshot?.() || null, settings: views.settings?.snapshot?.() || null }),
+    );
   } catch {}
 }
 
@@ -143,12 +155,20 @@ function hasUnsavedInput() {
   const open = new Set((S.inbox || []).filter((it) => it && it.canReply && (!it.status || it.status === 'open')).map((it) => it.id));
   if ([...inboxDrafts].some(([id, text]) => open.has(id) && String(text || '').trim())) return true;
   for (const dlg of document.querySelectorAll('dialog[open]')) {
+    // 设置窗口：只看偏好设置有没有改过（见 settings.js 的 dirty）；只开着、没改，或者在看「系统检查」，照常自动重新载入
+    if (dlg.id === 'settingsDlg' && views.settings?.dirty) {
+      if (views.settings.dirty()) return true;
+      continue;
+    }
     for (const el of dlg.querySelectorAll('input, textarea, select')) {
       if (el.disabled) continue;
       if (typedFields.has(el) || (isTextField(el) && el.value.trim())) return true;
     }
   }
   for (const el of document.querySelectorAll('input, textarea')) {
+    // 待处理的回复框（data-reply）上面按 inboxDrafts 算过了，这里跳过：藏着的页面不重画，在项目页写了一半、到总览把这一条处理掉以后，
+    // 旧框里还留着字，再算一次的话中控重启后页面就一直不自动刷新
+    if (el.dataset?.reply) continue;
     if (el.closest('dialog') || el.disabled || !typedFields.has(el) || !isTextField(el)) continue;
     if (el.value.trim()) return true;
   }
@@ -175,7 +195,7 @@ function hideReloadBar() {
 async function reloadByUser() {
   if (!reloadGuard) return false;
   if (await reloadGuard.reloadNow()) return true;
-  toast('中控后台还没起来', true);
+  toast('中控后台还没起来，请确认中控正在运行后重试', true);
   return false;
 }
 const enc = encodeURIComponent;
@@ -218,7 +238,7 @@ function prettyModel(m) {
   // 没写在上面的，用各家报上来的名字（后台从模型列表里取）
   return map[m] || S.modelLabels?.[m] || m || '';
 }
-// 思考强度：和职位页的选项一样的说法
+// 思考强度：和团队页的选项一样的说法
 const EFFORT = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '极高', ultra: '最高' };
 const effortText = (e) => EFFORT[e] || e || '';
 function shortPath(p) {
@@ -228,7 +248,7 @@ function shortPath(p) {
 
 // ---------- 职位和头像 ----------
 const ENGINE_NAME = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
-// 紧急会议：默认 5 席已经代表了的职位（模型按会议设置跑）、不参会的职位（小时工、秘书）。会议页和职位页共用，和 lib/meeting.mjs 的席位一致
+// 紧急会议：默认 5 席已经代表了的职位（模型按会议设置跑）、不参会的职位（小时工、秘书）。会议室和团队页共用，和 lib/meeting.mjs 的席位一致
 const MEETING_COVERED = new Set(['designer', 'editor', 'backend', 'ideas', 'reviewer', 'checker', 'pm']);
 const MEETING_NO_JOIN = new Set(['temp', 'secretary']);
 const ENGINE_COLOR = { claude: 'var(--claude)', codex: 'var(--codex)', gemini: 'var(--gemini)' };
@@ -373,8 +393,12 @@ async function refresh() {
   renderHud();
   renderHead();
   flyPlanes();
-  if (page === 'roles') views.roles?.render();
-  else for (const v of Object.values(views)) v.update?.();
+  if (page === 'roles') {
+    views.roles?.render();
+    // 团队页别的视图不用更新，除了这两样：右栏要用的各项目任务、可能正开着的设置窗口
+    views.overview?.update?.();
+    views.settings?.update?.();
+  } else for (const v of Object.values(views)) v.update?.();
   firstLoad = false;
   return true;
 }
@@ -431,7 +455,7 @@ async function loadTasks() {
 }
 
 const currentProject = () => S.projects.find((p) => p.name === current) || null;
-const PROJECT_STATE = { off: '未运行', idle: '空闲', working: '进行中' };
+const PROJECT_STATE = { off: '未运行', idle: '空闲', working: '工作中' };
 // 主控在等你批准：不改项目状态，旁边单独挂一个「待批准」（批准以后后台就不再列出）
 function approvalTag(p) {
   const n = p.approvals?.length || 0;
@@ -493,10 +517,10 @@ function renderSide() {
     );
   $('overviewBtn').classList.toggle('on', page === 'overview');
   $('rolesBtn').classList.toggle('on', page === 'roles');
-  $('historyBtn').classList.toggle('on', page === 'history');
-  $('decisionsBtn').classList.toggle('on', page === 'decisions');
+  // 「记录」一页里有决定记录（page 是 decisions）和执行记录、事件日志、技能记录（page 是 history）
+  $('recordsBtn').classList.toggle('on', page === 'history' || page === 'decisions');
   $('reportBtn').classList.toggle('on', page === 'report');
-  // 紧急会议：有开着的会时亮一个小点，点了回会议室
+  // 会议室：有开着的会时亮一个小点，点了回会议室
   const meets = views.meeting?.openList() || [];
   const meet = meets.find((m) => m.project === current) || meets[0];
   $('meetingBtn').classList.toggle('on', page === 'meeting');
@@ -520,17 +544,22 @@ function renderSide() {
         { class: 'project-item', title: a.dir || '' },
         h('span', { class: 'dot' }),
         h('span', { class: 'name', text: a.name }),
-        h('span', { class: 'sub', text: a.at ? `${ago(a.at)}归档` : '已归档' }),
+        h('span', { class: 'sub', text: a.at ? `${ago(a.at)} 归档` : '已归档' }),
         more,
       );
     }),
   );
 
-  // 待处理
-  const n = S.inbox.length;
+  // 待处理：件数挂在「总览」上（在总览的「等你处理」里处理），和那一块的件数一样算
+  const n = openInbox().length;
   $('inboxCount').textContent = n;
   $('inboxCount').hidden = !n;
-  if (!$('inboxPanel').hidden) renderInbox();
+  $('overviewBtn').title = n ? `有 ${n} 件事等你处理` : '';
+  // 设置：系统检查查出问题（/api/state 带的 S.health，只列有问题的）时挂红点，问题在设置的「系统检查」里看
+  const issues = (S.health || []).length;
+  $('settingsDot').hidden = !issues;
+  $('settingsBtn').title = issues ? `系统检查发现 ${issues} 个问题，点开查看` : '';
+  $('settingsBtn').setAttribute('aria-label', issues ? `设置，系统检查发现 ${issues} 个问题` : '设置');
 }
 
 $('archiveFold').addEventListener('click', () => {
@@ -540,46 +569,163 @@ $('archiveFold').addEventListener('click', () => {
   $('archiveList').hidden = !open;
 });
 
-// 待处理里带选项按钮的部分：待处理面板和总览页共用，都走 /api/inbox/:id/choose
+// ---------- 待处理（页面上叫「等你处理」） ----------
+// 左栏不再有待处理浮层：总览的「等你处理」和项目页「当前进展」的「等你处理」共用下面这几样——
+// 选项按钮（inboxChoiceButtons）、直接回复（inboxReplyBox）、长说明展开全文（inboxDetail）、去看看 / 看记录（inboxLinkButton）、已处理（inboxResolveButton）
+const openInbox = () => (S.inbox || []).filter((it) => it && (!it.status || it.status === 'open'));
+
+// 选项按钮的样子：后台给的按钮带 kind——primary 主要（蓝色），secondary 次要（灰色，比如「…，以后都这样」「不换」）；
+// 没带 kind 的老条目照旧：顶班的第一个、恢复派活是蓝色，撤回是红字
+function choiceClass(c, i) {
+  if (c.kind === 'primary') return ' primary';
+  if (c.kind === 'secondary') return ' secondary';
+  if ((c.action === 'cover' && i === 0) || c.action === 'pause-resume') return ' primary';
+  return c.action === 'decision-revert' ? ' danger' : '';
+}
+// 正在发的选项：待处理号 → 这一条的几个选项按钮。发的途中这一条重画了，新画的按钮也加进来，跟着一起禁用、一起恢复
+const inboxChoosing = new Map();
+// 带选项按钮的待处理：都走 /api/inbox/:id/choose。主要的排前面，次要的排最后、另起一行；点了按后台原来的序号发。
+// 发请求前这一条的几个按钮一起禁用（连点、点了甲又点乙都只发一次），没发成再一起恢复；撤回类的等用户在确认框点了确认再禁用
 function inboxChoiceButtons(it) {
-  return (it.choices || []).map((c, i) =>
-    h('button', {
-      class: 'btn small' + ((c.action === 'cover' && i === 0) || c.action === 'pause-resume' ? ' primary' : c.action === 'decision-revert' ? ' danger' : ''),
+  const list = (it.choices || []).map((c, i) => ({ c, i }));
+  const main = list.filter(({ c }) => c.kind !== 'secondary');
+  const rest = list.filter(({ c }) => c.kind === 'secondary');
+  const btns = inboxChoosing.get(it.id) || [];
+  const setBusy = (on) => btns.forEach((b) => (b.disabled = on));
+  const button = ({ c, i }) => {
+    const btn = h('button', {
+      class: 'btn small' + choiceClass(c, i),
       type: 'button',
       text: c.label,
+      disabled: inboxChoosing.has(it.id),
       onclick: async (e) => {
         e.stopPropagation();
         if (c.action === 'decision-revert') {
-          const ok = await confirmDlg('推翻这项决定？', `${it.title}\n确认后会撤回这项决定。`, '推翻', true);
+          const ok = await confirmDlg('撤回这项大决定？', `${it.title}\n确认后会撤回这项决定。`, '确认撤回', true);
           if (!ok) return;
         }
+        if (inboxChoosing.has(it.id)) return;
+        inboxChoosing.set(it.id, btns);
+        setBusy(true);
         try {
           // 带上看到的按钮：这一条刚在后台重画过（序号换了按钮）就不执行，回 409
           const expect = { action: c.action, engine: c.engine, remember: !!c.remember, label: c.label };
           const res = await api(`/api/inbox/${enc(it.id)}/choose`, { method: 'POST', body: { index: i, expect } });
           toast(
             c.action === 'cover'
-              ? res.message || `已${c.label}顶班，额度恢复后自动换回来`
+              ? res.message || '已安排顶班，额度恢复后自动换回'
               : c.action === 'pause-resume'
                 ? '已恢复派活'
                 : c.action === 'decision-revert'
-                  ? res.message || '已推翻并撤回'
+                  ? res.message || '已撤回'
                   : '已处理',
           );
           refresh();
           views.decisions?.reload?.();
         } catch (err) {
+          setBusy(false);
           toast(err.message, true);
           // 这一条刚更新过：重新拉一次，让用户看到现在的按钮
           if (err.status === 409) refresh();
+        } finally {
+          inboxChoosing.delete(it.id);
         }
       },
-    }),
-  );
+    });
+    btns.push(btn);
+    return btn;
+  };
+  // 主要的和次要的都有：中间放一个占满整行的空隔（.acts-break），次要的落到下一行
+  return [...main.map(button), main.length && rest.length ? h('span', { class: 'acts-break', 'aria-hidden': 'true' }) : null, ...rest.map(button)].filter(Boolean);
 }
 
-// 主控问的、不带按钮（choices）的待处理（后台给的 canReply）在页面上直接回复：快捷回复（zk ask --option）点一下就发，也可以自己写，回车或点「回复」发出。
-// 待处理面板和总览页共用，都走 /api/inbox/:id/answer。页面每 2 秒重画一次：打了一半的字记在 inboxDrafts 里，
+// 大决定的待处理：按钮上带的决定号，或者 key 是 decision:<号>
+const inboxDecisionId = (it) =>
+  it.choices?.find((c) => c.decisionId)?.decisionId || (String(it.key || '').startsWith('decision:') ? it.key.slice('decision:'.length) : null);
+
+// 看记录：大决定到「记录」页的决定记录、那一条闪一下；去看看：到这一条的项目，带外派任务的打开那项外派任务。
+// here：已经在这一条的项目页里了（当前进展），没有外派任务时不再放「去看看」
+function inboxLinkButton(it, here = false) {
+  const decisionId = inboxDecisionId(it);
+  if (decisionId)
+    return h('button', {
+      class: 'btn small',
+      type: 'button',
+      text: '看记录',
+      onclick: (e) => {
+        e.stopPropagation();
+        views.decisions?.open(decisionId, { flash: true });
+      },
+    });
+  if (!it.project || (here && !it.jobId)) return null;
+  return h('button', {
+    class: 'btn small',
+    type: 'button',
+    text: '去看看',
+    onclick: (e) => {
+      e.stopPropagation();
+      if (!here) selectProject(it.project);
+      if (it.jobId) openJob(it.jobId);
+    },
+  });
+}
+
+// 已处理：不回复、直接关掉这一条。带选项按钮的要点选项，不放
+function inboxResolveButton(it) {
+  if (it.choices?.length) return null;
+  return h('button', {
+    class: 'btn small',
+    type: 'button',
+    text: '已处理',
+    title: '不回复，直接关掉这一条',
+    onclick: async (e) => {
+      e.stopPropagation();
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await api(`/api/inbox/${enc(it.id)}/resolve`, { method: 'POST' });
+        toast('已标记处理');
+        refresh();
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message, true);
+      }
+    },
+  });
+}
+
+// 说明：超过 140 个字或 4 行时先收起成一段，末尾「展开」看全文；展开过的记在 inboxOpen 里（页面每 2 秒重画也不收回去），
+// 从通知或链接点进来的那一条（goTo 的 inbox）直接展开
+const inboxOpen = new Set();
+const INBOX_FOLD_CHARS = 140;
+function inboxDetail(it, cls) {
+  const text = String(it.detail || '').trim();
+  if (!text) return null;
+  const flat = text.replace(/\s+/g, ' ');
+  if (flat.length <= INBOX_FOLD_CHARS && text.split('\n').length <= 4) return h('div', { class: cls, text });
+  const short = flat.length > INBOX_FOLD_CHARS ? flat.slice(0, INBOX_FOLD_CHARS) + '…' : flat;
+  const body = h('span', { class: 'inbox-detail-text' });
+  const more = h('button', { class: 'link inbox-more', type: 'button' });
+  const box = h('div', { class: `${cls} inbox-detail` }, body, more);
+  const paint = () => {
+    const open = inboxOpen.has(it.id);
+    box.classList.toggle('open', open);
+    body.textContent = open ? text : short;
+    more.textContent = open ? '收起' : '展开';
+    more.setAttribute('aria-expanded', String(open));
+  };
+  more.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (inboxOpen.has(it.id)) inboxOpen.delete(it.id);
+    else inboxOpen.add(it.id);
+    paint();
+  });
+  paint();
+  return box;
+}
+
+// 主控问的、不带按钮（choices）的待处理（后台给的 canReply）在页面上直接回复：快捷回复（zk ask --option）点一下就发，也可以自己写，回车或点「发送」发出。
+// 总览和项目页「当前进展」共用，都走 /api/inbox/:id/answer。页面每 2 秒重画一次：打了一半的字记在 inboxDrafts 里，
 // 光标在哪个框里重画后放回去（keepReplyFocus），正在用输入法选字时先不重画（replyComposing）
 const inboxDrafts = new Map(); // 待处理号 → 还没发出去的字
 const inboxSending = new Map(); // 正在发的待处理号 → 发的那句（发的途中碰上后台重启、页面重新载入时，这句存下来放回回复框）
@@ -602,7 +748,7 @@ function keepReplyFocus(render) {
 
 // 回复送没送到：后台按发问的对话现在的状态写好了，对话已经关了的用红色
 function deliveryToast(res) {
-  const el = h('div', { class: 'toast wide' + (res.delivery === 'offline' ? ' err' : ''), text: res.deliveryText || '已记下。' });
+  const el = h('div', { class: 'toast wide' + (res.delivery === 'offline' ? ' err' : ''), text: res.deliveryText || '已记下' });
   $('toasts').append(el);
   setTimeout(() => el.remove(), 7000);
 }
@@ -628,7 +774,7 @@ async function answerInboxItem(it, answer) {
   }
 }
 
-// where：在哪画的（panel 待处理面板 / ov 总览），同一条两处都开着时光标各回各的框
+// where：在哪画的（ov 总览 / now 当前进展），同一条两处都画着时光标各回各的框
 function inboxReplyBox(it, where) {
   const options = (it.options || []).filter((o) => typeof o === 'string' && o.trim());
   const busy = inboxSending.has(it.id);
@@ -641,11 +787,11 @@ function inboxReplyBox(it, where) {
     disabled: busy,
   });
   input.value = inboxDrafts.get(it.id) || '';
-  const sendBtn = h('button', { class: 'btn small primary', type: 'button', text: '回复', disabled: busy || !input.value.trim() });
+  const sendBtn = h('button', { class: 'btn small primary', type: 'button', text: '发送', disabled: busy || !input.value.trim() });
   const optBtns = options.map((o) => h('button', { class: 'btn small', type: 'button', text: o, title: `直接回复「${o}」`, disabled: busy }));
   const box = h(
     'div',
-    // 总览里整行点了会跳到待处理面板：点回复框里的东西不跳
+    // 点回复框里的东西不往外传（外面的卡片有的整块能点）
     { class: 'inbox-reply', onclick: (e) => e.stopPropagation() },
     optBtns.length ? h('div', { class: 'opts' }, ...optBtns) : null,
     h('div', { class: 'row' }, input, sendBtn),
@@ -680,115 +826,78 @@ function inboxReplyBox(it, where) {
   return box;
 }
 
-function renderInbox() {
-  const panel = $('inboxPanel');
-  if (replyComposing(panel)) return;
-  keepReplyFocus(() => fillInbox(panel));
-}
-
-function fillInbox(panel) {
-  if (!S.inbox.length) return fill(panel, h('div', { class: 'hud-empty', style: { padding: '10px' }, text: '暂无待处理事项' }));
-  fill(
-    panel,
-    S.inbox.map((it) => {
-      const decisionId = it.choices?.find((c) => c.decisionId)?.decisionId || (String(it.key || '').startsWith('decision:') ? it.key.slice('decision:'.length) : null);
-      return h(
-        'div',
-        inboxItemAttrs(it),
-        h('div', { class: 'meta' }, h('span', { text: it.project || '通用' }), h('span', { text: ago(it.createdAt || it.created) + (it.relayedAt ? ' · 总秘书已转告' : '') })),
-        h('div', { class: 'title', text: it.title }),
-        it.detail ? h('div', { class: 'detail', text: it.detail, style: inboxFocus?.id === it.id ? { maxHeight: 'none' } : null }) : null,
-        // 只有主控问的、不带按钮的才能直接回复（后台给的 canReply）；等批准、自查这些提醒照旧只有「去看看」「已处理」
-        it.canReply ? inboxReplyBox(it, 'panel') : null,
-        h(
-          'div',
-          { class: 'acts' },
-          ...inboxChoiceButtons(it),
-          decisionId
-            ? h('button', {
-                class: 'btn small',
-                type: 'button',
-                text: '看记录',
-                onclick: () => {
-                  views.decisions?.open(decisionId, { flash: true });
-                  panel.hidden = true;
-                },
-              })
-            : it.project
-              ? h('button', {
-                  class: 'btn small',
-                  type: 'button',
-                  text: '去看看',
-                  onclick: () => {
-                    selectProject(it.project);
-                    if (it.jobId) openJob(it.jobId);
-                    panel.hidden = true;
-                  },
-                })
-              : null,
-          it.choices?.length ? null : h('button', {
-            class: 'btn small',
-            type: 'button',
-            text: '已处理',
-            title: '不回复，直接关掉这一条',
-            onclick: async () => {
-              try {
-                await api(`/api/inbox/${enc(it.id)}/resolve`, { method: 'POST' });
-                toast('已标为已处理');
-                refresh();
-              } catch (e) {
-                toast(e.message, true);
-              }
-            },
-          }),
-        ),
-      );
-    }),
-  );
-}
-$('inboxBtn').addEventListener('click', (e) => {
-  e.stopPropagation();
-  const panel = $('inboxPanel');
-  panel.hidden = !panel.hidden;
-  renderInbox();
-});
 document.addEventListener('click', (e) => {
-  const panel = $('inboxPanel');
-  if (!panel.hidden && !panel.contains(e.target)) panel.hidden = true;
   if (!$('ctxMenu').hidden && !$('ctxMenu').contains(e.target)) closeMenu();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    closeMenu();
-    $('inboxPanel').hidden = true;
-  }
+  if (e.key === 'Escape') closeMenu();
 });
 
+// 项目搜索：「项目」标题行的放大镜点开标题下面的搜索框，只筛左栏的项目；再点一次、按 Esc 或者清空后离开，收起
+function setSearchOpen(open) {
+  $('searchBox').hidden = !open;
+  $('searchBtn').setAttribute('aria-expanded', String(open));
+  $('searchBtn').classList.toggle('on', open);
+}
 $('searchBtn').addEventListener('click', () => {
-  $('searchBtn').hidden = true;
-  $('searchBox').hidden = false;
-  $('searchInput').focus();
+  if ($('searchBox').hidden) {
+    setSearchOpen(true);
+    $('searchInput').focus();
+    return;
+  }
+  searchText = '';
+  $('searchInput').value = '';
+  setSearchOpen(false);
+  renderSide();
 });
 $('searchInput').addEventListener('input', (e) => {
   searchText = e.target.value;
   renderSide();
 });
-$('searchInput').addEventListener('blur', () => {
-  if (!searchText) {
-    $('searchBox').hidden = true;
-    $('searchBtn').hidden = false;
-  }
+$('searchInput').addEventListener('blur', (e) => {
+  // 点的就是放大镜：交给它的点击去收（不然这里先收了，点击又把它打开）
+  if (!searchText && e.relatedTarget !== $('searchBtn')) setSearchOpen(false);
 });
 $('searchInput').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     searchText = '';
     e.target.value = '';
     e.target.blur();
+    setSearchOpen(false);
     renderSide();
   }
 });
 
 $('rolesBtn').addEventListener('click', () => showPage('roles'));
+// 「记录」：先看决定记录；分页在页顶切换（决定记录归 decisions.js，执行记录、事件日志、技能记录归 history.js）
+$('recordsBtn').addEventListener('click', () => openRecords('decisions'));
+$('recTabs').addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-rv]');
+  if (b) openRecords(b.dataset.rv);
+});
+
+// 「记录」页现在开着的分页：decisions 决定记录 / calls 执行记录 / events 事件日志 / skills 技能记录；不在「记录」页是 null
+function recTab() {
+  if (page === 'decisions') return 'decisions';
+  if (page === 'history') return views.history?.tab?.() || 'calls';
+  return null;
+}
+function openRecords(tab = 'decisions') {
+  if (tab === 'decisions') showPage('decisions');
+  else views.history?.open({ view: tab });
+}
+// 页顶的分页按钮、副标题和右上角按钮跟着分页走（副标题、右上角按钮只有决定记录有）
+function syncRecTabs() {
+  const tab = recTab();
+  if (!tab) return;
+  document.querySelectorAll('#recTabs [data-rv]').forEach((b) => {
+    const on = b.dataset.rv === tab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  $('recSub').textContent = tab === 'decisions' ? '主控对话替你做出的决定，随时可以查找和撤回。' : '';
+  $('decActs').hidden = tab !== 'decisions';
+}
 
 function showPage(p) {
   const was = page;
@@ -796,12 +905,16 @@ function showPage(p) {
   $('overviewView').hidden = p !== 'overview';
   $('projectView').hidden = p !== 'project';
   $('rolesView').hidden = p !== 'roles';
+  $('recordsView').hidden = p !== 'history' && p !== 'decisions';
   $('historyView').hidden = p !== 'history';
   $('decisionsView').hidden = p !== 'decisions';
   $('reportView').hidden = p !== 'report';
   $('meetingView').hidden = p !== 'meeting';
+  syncRecTabs();
   syncSide();
   renderSide();
+  // 右栏跟着页面换口径：项目页只算这个项目，全局页（总览、团队、会议室、用量报表、记录）算全部项目。还没读到数据时先不画
+  if (was !== p && !firstLoad) renderHud();
   if (was === 'meeting' && p !== 'meeting') views.meeting?.leave();
   if (was === 'roles' && p !== 'roles') window.teamSwitch?.close?.();
   if (p === 'overview') views.overview?.enter();
@@ -880,7 +993,7 @@ function projectMenu(p, anchor, ev) {
         `归档「${p.name}」？`,
         p.linked
           ? `项目从列表移到侧栏「归档」，随时可以恢复。你的文件夹 ${shortPath(p.dir)} 原地不动。`
-          : '项目文件夹将移至 General/_归档，不会删除任何文件，随时可在侧栏「归档」中恢复。',
+          : '项目会移到侧栏「归档」，不会删除任何文件，随时可以恢复。',
         '归档',
       );
       if (!ok) return;
@@ -900,11 +1013,11 @@ function projectMenu(p, anchor, ev) {
       const ok = p.linked
         ? await confirmDlg(
             `把「${p.name}」移出中控？`,
-            `中控不再管这个项目，任务图一起删掉。你的文件夹 ${shortPath(p.dir)} 不会删，只去掉中控写在里面的 .claude/settings.local.json 设置。`,
+            `中控不再管理这个项目，任务图记录会一起删除（无法恢复）。你的文件夹 ${shortPath(p.dir)} 不会被删，只去掉中控写入的连接设置。`,
             '移出中控',
             true,
           )
-        : await confirmDlg(`删除「${p.name}」？`, '整个项目文件夹会移到废纸篓（清空废纸篓之前还能找回）。任务图一起删掉。', '移到废纸篓', true);
+        : await confirmDlg(`删除「${p.name}」？`, '项目文件夹会移到废纸篓（清空前可找回），但任务图记录会直接删除，无法恢复。', '移到废纸篓', true);
       if (!ok) return;
       try {
         const r = await api(`/api/projects/${enc(p.name)}/delete`, { method: 'POST' });
@@ -918,8 +1031,8 @@ function projectMenu(p, anchor, ev) {
   openMenu(items, anchor, ev);
 }
 
-// 删除后的提示：按后台说的实际位置写（废纸篓，或者移不进废纸篓时的 General/_已删除）
-const trashedText = (r) => (r?.where === '废纸篓' ? '已移到废纸篓' : `已移至 ${r?.where || 'General/_已删除'}`);
+// 删除后的提示：按后台说的实际位置写（废纸篓，或者移不进废纸篓时的备份文件夹 General/_已删除）
+const trashedText = (r) => (r?.where === '废纸篓' ? '已移到废纸篓' : `已移至「${r?.where || '已删除备份文件夹'}」`);
 
 function archivedMenu(a, anchor) {
   openMenu(
@@ -1007,7 +1120,7 @@ $('npSrc').addEventListener('click', (e) => {
 $('npPick').addEventListener('click', async () => {
   const btn = $('npPick');
   btn.disabled = true;
-  btn.textContent = '在弹出的窗口里选…';
+  btn.textContent = '正在选择…';
   $('newProjectError').textContent = '';
   try {
     const r = await api('/api/pick-folder', { method: 'POST' });
@@ -1039,7 +1152,7 @@ $('newProjectForm').addEventListener('submit', async (e) => {
   try {
     const p = await api('/api/projects', { method: 'POST', body });
     $('newProjectDlg').close();
-    toast(p.linked ? `已加入「${p.name}」：在 Claude 桌面软件里打开 ${shortPath(p.dir)} 就能跟主控说话` : `已创建「${p.name}」`);
+    toast(p.linked ? `已加入「${p.name}」，在 Claude 桌面软件打开该项目文件夹即可开始` : `已创建「${p.name}」`);
     if (p.warnings?.length) toast(p.warnings.join('；'), true);
     selectProject(p.name);
   } catch (err) {
@@ -1081,19 +1194,21 @@ function renderHead() {
   st.hidden = false;
   fill(st, h('span', { class: `dot ${p.state}` }), PROJECT_STATE[p.state] || p.state, approvalTag(p));
   const acts = [];
-  // 紧急会议：这个项目已有开着的会时变成「回到会议」
+  // 开会：这个项目已有开着的会时变成「回到会议」。窄窗时只留图标（字在 .meet-label 里，样式表收起），悬停看说明
   const meet = views.meeting?.openFor(p.name);
+  const meetText = meet ? '回到会议' : '开会';
   acts.push(
     h(
       'button',
       {
         class: 'btn small meet-entry' + (meet ? ' live' : ''),
         type: 'button',
-        title: meet ? `正在开会：${meet.topic}，点此回到会议室` : '把团队代表拉进会议室，实时讨论这个项目',
+        title: meet ? `正在开会：${meet.topic}，点此回到会议室` : '发起或进入这个项目的紧急会议',
+        'aria-label': meetText,
         onclick: () => (meet ? views.meeting.openRoom(meet.id) : views.meeting.startDialog(p.name)),
       },
       icon('meet'),
-      meet ? '回到会议' : '紧急会议',
+      h('span', { class: 'meet-label', text: meetText }),
     ),
   );
   const more = h('button', { class: 'icon-btn', type: 'button', title: '更多', 'aria-label': '项目操作' }, icon('more'));
@@ -1177,7 +1292,7 @@ function renderEngines() {
   const resetText = (t) => {
     const d = new Date(t);
     if (t - now < 86400000) return sameDay(d, new Date(now)) ? `约 ${hm(d)} 恢复` : `明天 ${hm(d)} 恢复`;
-    return `${d.getMonth() + 1}月${d.getDate()}日 恢复`;
+    return `${d.getMonth() + 1}月${d.getDate()}日恢复`;
   };
   // 数据是几点的：30 分钟内写「刚刚更新」「N 分钟前」，更早的写钟点
   const dataTime = (t) => {
@@ -1205,7 +1320,7 @@ function renderEngines() {
     const off = S.pauses?.[engine]?.window === 'off' || !!S.enginesOff?.[engine];
     const pauseEl = typeof enginePauseNote === 'function' ? enginePauseNote(engine) : null;
     if (off) {
-      const tip = '你手动停用的，在职位页启用';
+      const tip = '已手动停用，可在「团队」页重新启用';
       const ringEl = ring(null, face(engine), false, ENGINE_COLOR[engine]);
       ringEl.title = tip;
       return h(
@@ -1249,30 +1364,60 @@ function renderEngines() {
   };
   fill(
     $('engines'),
-    tile('claude', u.claude, claudeBusy, '活跃时每 5 分钟自动更新', '还没读到额度：活跃时自动显示'),
-    tile('codex', u.codex, running('codex') > 0, '派一次外派任务后自动更新', '还没读到额度：用一次后自动显示'),
-    tile('gemini', u.gemini, running('gemini') > 0, '每 10 分钟自动读一次', '还没读到额度：每 10 分钟自动读一次'),
+    tile('claude', u.claude, claudeBusy, '活跃时每 5 分钟自动更新', '暂无额度：活跃时自动获取'),
+    tile('codex', u.codex, running('codex') > 0, '派一次外派任务后自动更新', '暂无额度：使用一次后自动获取'),
+    tile('gemini', u.gemini, running('gemini') > 0, '每 10 分钟自动读一次', '暂无额度：每 10 分钟自动获取'),
   );
 }
 
 // ---------- 右侧：成员（每个职位这会儿在做什么） ----------
-function memberStatus(r, p) {
+// 右栏的口径：项目页只算这个项目；全局页（总览、团队、会议室、用量报表、记录）按全部项目算，不露出上一次打开的项目
+const hudAll = () => page !== 'project';
+// 全部项目里这个职位名下进行中、没有外派在做的任务：和总览「N 件在跑」用同一份数据（/api/overview）、同样的算法
+// （有外派在跑或排队的，按外派算），总览列出来的每一件，做它的人在右栏都是工作中。总览还没读到时先看当前项目的任务图
+function doingTasksAll(r) {
+  const key = (project, id) => `${project}\0${id}`;
+  const active = new Set(S.jobs.filter((j) => ['running', 'queued'].includes(j.status) && j.project && j.taskId).map((j) => key(j.project, j.taskId)));
+  const list = views.overview?.tasks?.()?.doing || T.tasks.filter((t) => t.status === 'doing').map((t) => ({ ...t, project: T.project }));
+  return list.filter((t) => !active.has(key(t.project, t.id)) && roleForWho(t.who)?.id === r.id);
+}
+// 全局页里主控的状态：哪个项目在等批准、在工作（几个项目时写个数，悬停列出项目名）。doing：记在主控名下、进行中的任务
+function mainStatusAll(doing) {
+  const names = (list) => list.map((x) => x.name).join('、');
+  const asks = S.projects.filter((x) => x.approvals?.length);
+  // 等你批准最要紧，先写它；手上还有进行中的任务就照样算进「N 人工作中」（working）
+  if (asks.length) return { cls: 'needs', working: doing.length > 0, text: asks.length > 1 ? `${asks.length} 个项目等你批准` : `${asks[0].name} · 等你批准`, title: names(asks) };
+  const live = S.projects.filter((x) => x.state === 'working');
+  if (live.length > 1) return { cls: 'busy', text: `${live.length} 个项目工作中`, title: names(live) };
+  const t = live.length ? doing.find((x) => x.project === live[0].name) : doing[0];
+  if (t) return { cls: 'busy', text: `${t.project} · 在做：${t.title}` };
+  if (live.length) return { cls: 'busy', text: `${live[0].name} · 工作中` };
+  return { cls: '', text: S.projects.some((x) => x.state === 'idle') ? '空闲' : '未运行' };
+}
+// p：项目页里看的那个项目，只算它；all：全局页，谁在任何项目里干活都算工作中，「在做」那一行前面写项目名
+function memberStatus(r, p, all = false) {
   const pause = S.pauses?.[r.engine];
   const isOff = (pause?.window === 'off' || !!S.enginesOff?.[r.engine]) && !r.main;
-  if (!p) return isOff ? { cls: '', text: `${ENGINE_NAME[r.engine]} 停用中` } : { cls: '', text: '空闲' };
-  const running = S.jobs.filter((j) => j.project === p.name && j.status === 'running');
-  const jobs = running.filter((j) => seatRole(j)?.id === r.id);
+  if (!p && !all) return isOff ? { cls: '', text: `${ENGINE_NAME[r.engine]} 已停用` } : { cls: '', text: '空闲' };
+  const mine = (j) => (all || j.project === p.name) && seatRole(j)?.id === r.id;
+  const where = (j) => (all ? j.project || '' : '');
+  const jobs = S.jobs.filter((j) => j.status === 'running' && mine(j));
   if (jobs.length) {
     const j = jobs.find(isCover) || jobs[0];
-    const text = [jobs.length > 1 ? `${jobs.length} 项外派任务` : '', coverLabel(j), firstLine(j.title || j.task, 40), dur(j.started)].filter(Boolean).join(' · ');
+    const text = [where(j), jobs.length > 1 ? `${jobs.length} 项外派任务` : '', coverLabel(j), firstLine(j.title || j.task, 40), dur(j.started)].filter(Boolean).join(' · ');
     return { cls: 'busy', text, job: j };
   }
-  const queued = S.jobs.find((j) => j.project === p.name && j.status === 'queued' && seatRole(j)?.id === r.id);
-  if (queued) return { cls: 'needs', text: [queueText(queued), coverLabel(queued), firstLine(queued.title || queued.task, 40)].filter(Boolean).join(' · '), job: queued };
-  if (isOff) return { cls: '', text: `${ENGINE_NAME[r.engine]} 停用中` };
+  if (all) {
+    const doing = doingTasksAll(r);
+    if (r.main) return mainStatusAll(doing);
+    if (doing.length) return { cls: 'busy', text: `${doing[0].project} · 在做：${doing[0].title}` };
+  }
+  const queued = S.jobs.find((j) => j.status === 'queued' && mine(j));
+  if (queued) return { cls: 'needs', text: [where(queued), queueText(queued), coverLabel(queued), firstLine(queued.title || queued.task, 40)].filter(Boolean).join(' · '), job: queued };
+  if (isOff) return { cls: '', text: `${ENGINE_NAME[r.engine]} 已停用` };
   // 这一家额度用完、在冷却：派给这个职位的活会自动换小时工接替
   const cool = S.cooldowns?.[r.engine];
-  if (cool && !r.main) return { cls: 'needs', text: `额度用完 · 约 ${Math.max(1, Math.ceil((cool.until - Date.now()) / 60000))} 分钟后恢复，派来的活由${tempName()}接替` };
+  if (cool && !r.main) return { cls: 'needs', text: `额度用完 · 约 ${Math.max(1, Math.ceil((cool.until - Date.now()) / 60000))} 分钟后恢复（${tempName()}接替）` };
   // 额度快用完：已经安排了顶班就写小时工在顶；还没安排就提醒（主控兼任的 Claude 职位换不了人，不写）
   const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
   const cov = S.covers?.[r.id];
@@ -1280,11 +1425,12 @@ function memberStatus(r, p) {
   if (pause?.paused && !r.main) {
     return {
       cls: 'needs',
-      text: pause.window === '7d' ? `已暂停派活 · 7 天额度 ${pause.pct}%，等你说继续` : `已暂停派活 · 5 小时额度 ${pause.pct}%${pause.resetAt ? `，约 ${hhmm(pause.resetAt)} 恢复` : ''}`,
+      text: pause.window === '7d' ? `已暂停派活 · 7 天额度 ${pause.pct}%，请在额度栏点「继续」` : `已暂停派活 · 5 小时额度 ${pause.pct}%${pause.resetAt ? `，约 ${hhmm(pause.resetAt)} 恢复` : ''}`,
     };
   }
   const low = S.lowQuota?.[r.engine];
   if (low && r.mode !== 'self') return { cls: 'needs', text: `额度快用完 · 已用 ${low.used}%${low.resetsAt ? `，约 ${hhmm(low.resetsAt)} 恢复` : ''}` };
+  if (all) return { cls: '', text: '空闲' };
   if (r.main) {
     // 开着两个及以上对话：写几个对话在工作（有等批准的先说），悬停列出每个对话的标题和状态
     if (multiSession(p)) {
@@ -1305,7 +1451,7 @@ function memberStatus(r, p) {
   return { cls: '', text: '空闲' };
 }
 // 成员按分组列出（职位上的 group，分组的先后按组里第一个成员的位置）；没建过分组就是一整列。
-// 「整理」：拖动成员调顺序、拖进别的分组，建分组、改名、解散；改完整张职位表一起存（职位页也按这个顺序）
+// 「整理」：拖动成员调顺序、拖进别的分组，建分组、改名、解散；改完整张职位表一起存（团队页也按这个顺序）
 const team = { edit: false, drag: null, extra: [], fold: new Set(JSON.parse(localStorage.getItem('zk.teamFold') || '[]')) };
 function teamGroups(roles) {
   const groups = [];
@@ -1424,7 +1570,8 @@ function renderTeam(force) {
   if (team.edit) closeMember();
   // 整理的时候不跟着每 2 秒的刷新重画（拖到一半会断）
   if (team.edit && !force) return;
-  const p = currentProject();
+  const all = hudAll();
+  const p = all ? null : currentProject();
   const busy = [];
   const list = $('team');
   // 名单和头像没变时保留行节点，呼吸、鼠标按下和键盘焦点可以跨过轮询。
@@ -1432,8 +1579,8 @@ function renderTeam(force) {
   const reuse = !team.edit && !force && layout === renderTeam.layout;
   renderTeam.layout = layout;
   function update(li, r) {
-    const st = memberStatus(r, p);
-    if (st.cls === 'busy') busy.push(r);
+    const st = memberStatus(r, p, all);
+    if (st.cls === 'busy' || st.working) busy.push(r);
     const state = st.cls || 'idle';
     if (li.dataset.state !== state) {
       li.classList.remove('busy', 'needs');
@@ -1517,7 +1664,8 @@ function renderTeam(force) {
     fill(list, items);
     if (focused && !team.edit) list.querySelector(`[data-role="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }
-  $('teamNote').textContent = team.edit ? '' : busy.length ? `${busy.length} 位工作中` : '全部空闲';
+  $('teamNote').textContent = team.edit ? '' : busy.length ? `${busy.length} 人工作中` : '全部空闲';
+  $('teamNote').title = team.edit ? '' : all ? '按全部项目算' : `只算「${p?.name || ''}」这个项目`;
   $('teamEditBtn').textContent = team.edit ? '完成' : '整理';
   renderMemberPop();
 }
@@ -1546,20 +1694,23 @@ document.querySelectorAll('#scopeSeg button').forEach((b) =>
   }),
 );
 function renderJobs() {
+  // 全局页只看「全部」（不露出上一次打开的项目，「本项目 / 全部」也收起来）；项目页照旧可以切
+  const all = hudAll() || scope === 'all';
+  $('scopeSeg').hidden = hudAll();
   const p = currentProject();
-  const list = S.jobs.filter((j) => scope === 'all' || (p && j.project === p.name)).slice(0, 12);
-  // 带着现在的范围（本项目 / 全部）去历史页
-  const toHistory = h(
+  const list = S.jobs.filter((j) => all || (p && j.project === p.name)).slice(0, 12);
+  // 带着现在的范围（本项目 / 全部）去「记录」页的执行记录
+  const toRecords = h(
     'li',
     { class: 'jobs-more' },
-    h('button', { class: 'link', type: 'button', text: '看全部历史', onclick: () => views.history?.open({ project: scope === 'project' && p ? p.name : '' }) }),
+    h('button', { class: 'link', type: 'button', text: '看全部记录', onclick: () => views.history?.open({ view: 'calls', project: !all && p ? p.name : '' }) }),
   );
-  if (!list.length) return fill($('jobList'), h('li', { class: 'hud-empty', text: scope === 'all' ? '暂无外派记录' : '本项目暂无外派记录' }), toHistory);
+  if (!list.length) return fill($('jobList'), h('li', { class: 'hud-empty', text: all ? '暂无外派记录' : '本项目暂无外派记录' }), toRecords);
   fill(
     $('jobList'),
     list.map((j) => {
       const st = jobStatus(j);
-      const meta = [jobWorkerName(j), coverText(j), scope === 'all' && j.project, j.status === 'running' ? dur(j.started) : j.status === 'queued' ? '排队中' : ago(j.ended || j.started)].filter(Boolean).join(' · ');
+      const meta = [jobWorkerName(j), coverText(j), all && j.project, j.status === 'running' ? dur(j.started) : j.status === 'queued' ? '排队中' : ago(j.ended || j.started)].filter(Boolean).join(' · ');
       return h(
         'li',
         { class: networkNote(j) ? 'job-row network-retry' : 'job-row', onclick: () => openJob(j.id), title: '点击查看详情' },
@@ -1569,11 +1720,11 @@ function renderJobs() {
         h('span', { class: `js ${st.cls}`, text: st.text }),
       );
     }),
-    toHistory,
+    toRecords,
   );
 }
 
-// ---------- 右侧：项目信息、上下文 ----------
+// ---------- 右侧：项目信息、对话容量（只在项目页显示） ----------
 async function projectInfo(p) {
   const key = p.name;
   const hit = infoCache.get(key);
@@ -1588,7 +1739,7 @@ async function projectInfo(p) {
   }
 }
 async function renderEnvCtx() {
-  const p = currentProject();
+  const p = hudAll() ? null : currentProject();
   $('envSec').hidden = !p;
   $('ctxSec').hidden = !p;
   if (!p) return;
@@ -1625,7 +1776,7 @@ async function renderEnvCtx() {
   }
   const c = p.context;
   if (!c || c.used == null) {
-    fill($('ctx'), h('div', { class: 'hud-empty', text: p.state === 'off' ? '暂无对话记录' : '在 Claude 开始对话后显示' }));
+    fill($('ctx'), h('div', { class: 'hud-empty', text: p.state === 'off' ? '在 Claude 桌面软件开始对话后显示' : '等待对话产生上下文数据' }));
     return;
   }
   const used = Math.round(c.used);
@@ -1732,9 +1883,70 @@ function metaLine(t) {
   t = t.replace(/^(\d{4}-\d\d-\d\dT[\d:.]+Z) /, (_, iso) => new Date(iso).toLocaleTimeString('zh-CN', { hour12: false }) + ' ');
   return t.replace(/结束：([^（]+)（退出码 (\d+)(，信号 [^）]+)?）$/, (_, st, code, sig) => `结束：${END_ST[st] || st}${code === '0' && !sig ? '' : `（代码 ${code}${sig || ''}）`}`);
 }
+// 模型和后台写的话显示前去掉 Markdown 记号：行首的 #、成对的 **、反引号（行内代码留下原文）。实时记录、交接记录、动态共用
+function plainText(s) {
+  return String(s ?? '')
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
+    .replace(/(`+)([^`\n]*?)\1/g, '$2')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '$1')
+    .replace(/`/g, '');
+}
+// 三家的工具名先对到同一套（和后台 lib/history.mjs 的 aliases 一样），再写成和 lib/feed.mjs 的 describeToolUse 一样的中文：
+// 「看 xxx.js」「改 xxx.js」「搜 xxx」「运行命令」，能拿到文件名的带上文件名；英文工具名只留在「原始日志」里
+const TOOL_ALIAS = {
+  command_execution: 'Bash', run_command: 'Bash', read_file: 'Read', view_file: 'Read',
+  write_to_file: 'Write', replace_file_content: 'Edit', multi_replace_file_content: 'Edit',
+  sed_file: 'Edit', notebook_edit: 'NotebookEdit', search_web: 'WebSearch', web_search: 'WebSearch',
+  read_url_content: 'WebFetch', open_browser_url: 'WebFetch', grep_search: 'Grep', find_by_name: 'Glob',
+};
+const hasChinese = (s) => /[㐀-鿿]/.test(s || '');
+const fileName = (p) => String(p || '').split('/').filter(Boolean).pop() || '';
+function toolText(tool, input) {
+  const name = TOOL_ALIAS[tool] || tool || '';
+  const inp = input && typeof input === 'object' ? input : {};
+  const file = fileName(inp.file_path || inp.notebook_path || inp.Path || inp.AbsolutePath || inp.TargetFile || inp.File);
+  switch (name) {
+    case 'Bash':
+      return hasChinese(inp.description) ? firstLine(inp.description, 60) : '运行命令';
+    case 'Read':
+      return file ? `看 ${file}` : '看文件';
+    case 'Edit':
+    case 'Write':
+    case 'MultiEdit':
+    case 'NotebookEdit':
+      return file ? `改 ${file}` : '改文件';
+    case 'Grep':
+    case 'Glob': {
+      const q = firstLine(inp.pattern || inp.Pattern || inp.Query || inp.query, 40);
+      return q ? `搜 ${q}` : '搜索';
+    }
+    case 'WebSearch':
+    case 'WebFetch':
+      return '查网页';
+    case 'Agent':
+    case 'Task':
+      return hasChinese(inp.description) ? `派子任务：${firstLine(inp.description, 40)}` : '派子任务';
+    case 'Skill':
+      return inp.skill ? `用技能 ${firstLine(inp.skill, 30)}` : '用技能';
+    case 'ToolSearch':
+      return '找工具';
+    case 'TodoWrite':
+      return '更新计划';
+    default:
+      return '执行步骤';
+  }
+}
+const errText = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.map((x) => x?.text || '').join(' ') : v?.message || '');
+const LOG_ERR_FALLBACK = '执行出错（可切到「原始日志」查看详情）';
+// 简洁视图：Claude（stream-json）、Codex（item.*）、Gemini（step_update）三家的记录写成同一种中文说法；不认识的事件不显示
 function prettyLog(raw) {
   const out = [];
+  const tools = new Map(); // Claude 的工具调用号 → 这一步的说法（出错时用）
   let say = null;
+  const talk = (t) => {
+    if (say) say[1] += t;
+    else out.push((say = ['say', t]));
+  };
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
     if (line.startsWith('# ')) {
@@ -1750,8 +1962,10 @@ function prettyLog(raw) {
       say = null;
       continue;
     }
+    if (!o || typeof o !== 'object') continue;
     const type = String(o.type || o.event || '');
     const item = o.item || {};
+    // Gemini：开始、结束、每一步
     if (o.event === 'init') {
       out.push(['meta', `会话开始${o.init?.model ? '：' + prettyModel(o.init.model) : ''}`]);
       say = null;
@@ -1766,33 +1980,69 @@ function prettyLog(raw) {
     if (o.step_update) {
       const s = o.step_update;
       if (s.step_type === 'agent_response') {
-        if (typeof s.text_delta === 'string') {
-          if (say) say[1] += s.text_delta;
-          else out.push((say = ['say', s.text_delta]));
-        }
+        if (typeof s.text_delta === 'string') talk(s.text_delta);
         continue;
       }
       if (s.step_type === 'user_input') continue;
-      if (s.state === 'DONE' || s.state === 'ERROR') out.push([s.state === 'ERROR' ? 'err' : 'cmd', `${s.tool_name || s.step_type || '步骤'}${s.state === 'ERROR' ? ' 出错' : ''}`]);
+      const info = s.tool_info || {};
+      if (s.state === 'DONE' || s.state === 'ERROR') {
+        const what = toolText(s.tool_name || info.name, info.parameters);
+        out.push(s.state === 'ERROR' ? ['err', `${what}（出错）`] : ['cmd', what]);
+      }
       say = null;
       continue;
     }
+    // Claude：助手说的话和工具调用、工具出错、开始和结束
+    if (type === 'system') {
+      if (o.subtype === 'init') out.push(['meta', `会话开始${o.model ? '：' + prettyModel(o.model) : ''}`]);
+      continue;
+    }
+    if (type === 'assistant' || type === 'user') {
+      for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
+        if (type === 'assistant' && b?.type === 'text' && typeof b.text === 'string') {
+          // 每条是整段话（不是一个个字），接着上一段时另起一行
+          talk((say ? '\n' : '') + b.text);
+          continue;
+        }
+        if (b?.type === 'tool_use') {
+          const what = toolText(b.name, b.input);
+          tools.set(b.id, what);
+          out.push(['cmd', what]);
+        } else if (b?.type === 'tool_result' && b.is_error) {
+          const why = firstLine(plainText(errText(b.content)), 80);
+          out.push(['err', `${tools.get(b.tool_use_id) || '这一步'}（出错）${why ? '：' + why : ''}`]);
+        } else continue;
+        say = null;
+      }
+      continue;
+    }
+    if (type === 'result') {
+      const secs = o.duration_ms ? `，${Math.round(o.duration_ms / 1000)} 秒` : '';
+      out.push(['meta', `结束：${o.is_error || (o.subtype && o.subtype !== 'success') ? '出错' : '已完成'}${secs}`]);
+      say = null;
+      continue;
+    }
+    // Codex
     if (type === 'thread.started') out.push(['meta', '会话开始']);
-    else if (item.type === 'error' && item.message) out.push(['err', item.message]);
+    else if (item.type === 'error') out.push(['err', errText(item.message || item.error) || LOG_ERR_FALLBACK]);
     else if (item.type === 'agent_message' && item.text) out.push(['say', item.text]);
     else if (item.type === 'reasoning') {
       // 思考过程不显示（不一定是中文）
-    } else if (item.type === 'command_execution' && type.endsWith('completed')) out.push(['cmd', `$ ${item.command}${item.exit_code == null ? '' : item.exit_code === 0 ? '（已完成）' : `（执行失败，代码 ${item.exit_code}）`}`]);
-    else if (item.type === 'file_change') out.push(['file', '改文件：' + (item.changes || []).map((c) => c.path).join('，')]);
-    else if (type.includes('error') || type === 'turn.failed') out.push(['err', o.message || o.error?.message || JSON.stringify(o)]);
+    } else if (item.type === 'command_execution' && type.endsWith('completed')) out.push(['cmd', `运行命令${item.exit_code != null && item.exit_code !== 0 ? '（没成功）' : ''}`]);
+    else if (item.type === 'file_change' && type.endsWith('completed')) {
+      const files = (item.changes || []).map((c) => fileName(c.path)).filter(Boolean);
+      out.push(['file', files.length ? '改 ' + files.join('、') : '改文件']);
+    } else if (['mcp_tool_call', 'web_search', 'collab_tool_call', 'dynamic_tool_call'].includes(item.type) && type.endsWith('completed'))
+      out.push(['cmd', toolText(item.tool || item.type, item.arguments)]);
+    else if (type === 'error' || type === 'turn.failed') out.push(['err', errText(o.message || o.error) || LOG_ERR_FALLBACK]);
     else if (typeof o.delta === 'string' || typeof o.text === 'string') {
-      const t = o.delta ?? o.text;
-      if (say) say[1] += t;
-      else out.push((say = ['say', t]));
+      talk(o.delta ?? o.text);
       continue;
-    } else if (type && !/started|delta|updated|^item\./.test(type) && type !== 'turn.completed') out.push(['meta', type]);
+    } else continue; // 不认识的事件名不显示（原样留在「原始日志」里）
     say = null;
   }
+  // 模型说的话去掉 Markdown 记号
+  for (const row of out) if (row[0] === 'say' || row[0] === 'err') row[1] = plainText(row[1]);
   return out;
 }
 async function renderJobDetail() {
@@ -1806,7 +2056,12 @@ async function renderJobDetail() {
     jobLogRaw += more.text;
     jobLogOffset = more.next;
   } catch (e) {
-    fill($('jobDetail'), h('div', { class: 'sh' }, h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeJob })), h('div', { class: 'sb' }, h('div', { class: 'warn', text: e.message })));
+    if (openJobId !== id) return;
+    fill(
+      $('jobDetail'),
+      h('div', { class: 'sh' }, h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeJob })),
+      h('div', { class: 'sb' }, h('div', { class: 'warn' }, h('span', { text: e.message }), ' ', h('button', { class: 'link', type: 'button', text: '重试', onclick: () => renderJobDetail() }))),
+    );
     return;
   }
   if (openJobId !== id) return;
@@ -1831,7 +2086,10 @@ async function renderJobDetail() {
         type: 'button',
         text: retrying ? '取消重试' : '停止',
         onclick: async () => {
-          if (!(await confirmDlg('停止这项外派任务？', retrying ? '取消后会保留已经完成的内容。' : `${name || '它'}手上的工作会马上中断，已经完成的内容会保留。`, '停止', true))) return;
+          const ok = retrying
+            ? await confirmDlg('取消自动重试？', '取消后不再自动重连，已完成的内容会保留。', '取消重试', true)
+            : await confirmDlg('停止这项外派任务？', `${name || '它'}手上的工作会马上中断，已经完成的内容会保留。`, '停止', true);
+          if (!ok) return;
           await api(`/api/jobs/${enc(id)}/stop`, { method: 'POST' });
           renderJobDetail();
         },
@@ -1858,7 +2116,7 @@ async function renderJobDetail() {
   const busyJob = (busyId) =>
     S.jobs.find((x) => (x.status === 'running' || x.status === 'queued' || (x.retrying && x.netRetryAt)) && x.id !== j.id && (x.id === busyId || x.id === j.retriedBy || sessions.some((s) => x.sessionId === s || x.resumeSession === s) || (j.worktree && x.worktree === j.worktree)));
   const busyNote = (b, id) =>
-    h('div', { class: 'warn' }, `另一项外派任务（${b?.id || id}）还在进行中，等它结束后再补充要求。`, h('button', { class: 'link', type: 'button', text: '查看正在进行的那一项', onclick: () => openJob(b?.id || id) }));
+    h('div', { class: 'warn' }, '还有一项外派任务正在进行，等它结束后再补充要求。', h('button', { class: 'link', type: 'button', text: '看进行中任务', title: `编号：${b?.id || id}`, onclick: () => openJob(b?.id || id) }));
   let resumeBox = null;
   // 被还开着的紧急会议暂停的：开会期间不能手动接着做（后台也会拒绝），散会后自动接着做
   const meetingHold = !active && !!j.pausedByMeeting && (views.meeting?.openList() || []).some((x) => x.id === j.pausedByMeeting);
@@ -1903,9 +2161,9 @@ async function renderJobDetail() {
       ),
     );
   }
-  // 中途卡住、进度监控自动重来了：指向重来的那一项
+  // 中途卡住、进度监控自动重来了：指向重来的那一项（编号放在悬停提示里）
   const retryNote = j.retriedBy
-    ? h('div', { class: 'warn' }, j.netRetryAt ? '网络重试已派出。' : `中途卡住，进度监控已自动重来（${j.retriedBy}）。`, h('button', { class: 'link', type: 'button', text: '查看重来的那一项', onclick: () => openJob(j.retriedBy) }))
+    ? h('div', { class: 'warn' }, j.netRetryAt ? '网络重试已派出。' : '中途卡住，已自动重新派出。', h('button', { class: 'link', type: 'button', text: '看重试任务', title: `编号：${j.retriedBy}`, onclick: () => openJob(j.retriedBy) }))
     : null;
 
   fill(
@@ -1919,8 +2177,8 @@ async function renderJobDetail() {
         { style: { flex: '1', minWidth: '0' } },
         h('h3', {}, name ? [name, nowrap('的外派任务')] : '外派任务'),
         hand ? h('small', { text: hand, title: hand }) : null,
-        h('small', { text: `${prettyModel(j.model)}${j.effort ? ' · 思考强度' + effortText(j.effort) : ''} · ${queued ? '排队中 · 已等待 ' + dur(j.queuedAt || j.started) : running ? '已耗时 ' + dur(j.started) : '用时 ' + dur(j.started, j.ended)}` }),
-        h('button', { class: 'link sh-hist', type: 'button', text: '在历史里看', title: '打开历史页，查看这项外派任务的运行信息、每一步和用量', onclick: () => (closeJob(), views.history?.open({ call: { kind: 'job', id } })) }),
+        h('small', { text: `${prettyModel(j.model)}${j.effort ? ' · 思考强度：' + effortText(j.effort) : ''} · ${queued ? '排队中 · 已等待 ' + dur(j.queuedAt || j.started) : running ? '已耗时 ' + dur(j.started) : '用时 ' + dur(j.started, j.ended)}` }),
+        h('button', { class: 'link sh-hist', type: 'button', text: '在记录里看', title: '打开「记录」页的执行记录，查看这项外派任务的运行信息、每一步和用量', onclick: () => (closeJob(), views.history?.open({ call: { kind: 'job', id } })) }),
       ),
       h('span', { class: `js ${st.cls}`, text: st.text }),
       h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeJob }),
@@ -1974,7 +2232,7 @@ async function renderJobDetail() {
   if (active) detailTimer = setTimeout(renderJobDetail, 1500);
 }
 async function showDiff(j) {
-  $('diffTitle').textContent = `${jobWorkerName(j)} 的改动`;
+  $('diffTitle').textContent = `${jobWorkerName(j)}的改动`;
   const body = $('diffBody');
   body.textContent = '读取中…';
   $('diffDlg').showModal();
@@ -2016,17 +2274,13 @@ function flashTarget(el) {
   );
 }
 
-let inboxFocus = null; // { id, at, flash }：从通知点进来要看的那条待处理
+let inboxFocus = null; // { id, at, flash }：从通知或链接点进来要看的那条待处理
 let inboxFocusTimer = null;
-function inboxItemAttrs(it) {
-  const attrs = { class: 'inbox-item', 'data-id': it.id };
+// 那一条在「等你处理」里闪 2.5 秒（总览、当前进展都用，挂在带 inbox-item 的那一行上）：
+// 页面会重画，闪烁接着上次的进度放，不从头来
+function inboxFlash(it) {
   const t = inboxFocus?.id === it.id && inboxFocus.flash ? Date.now() - inboxFocus.at : Infinity;
-  if (t < FLASH_MS) {
-    attrs.class += ' notify-flash';
-    // 待处理每 2 秒重画一次，闪烁接着上次的进度放，不从头来
-    attrs.style = { animationDelay: `-${t}ms` };
-  }
-  return attrs;
+  return t < FLASH_MS ? { cls: ' notify-flash', style: { animationDelay: `-${t}ms` } } : null;
 }
 // 总览页和直达链接（followLink）共用：按参数跳到外派任务、待处理、项目视图、报表、会议室或决定记录
 async function goTo(target = {}) {
@@ -2046,17 +2300,18 @@ async function goTo(target = {}) {
     await openJob(id);
     if (shouldFlash) flashTarget($('jobDetail'));
   } else if (target.inbox) {
+    // 待处理的那一条：到总览的「等你处理」，展开全文、滚到眼前、闪一下
     const id = target.inbox;
-    if (!S.inbox.some((it) => it.id === id)) return toast('这一条已经处理过了');
+    if (!openInbox().some((it) => it.id === id)) return toast('这一条已经处理过了');
     clearTimeout(inboxFocusTimer);
     inboxFocus = { id, at: Date.now(), flash: shouldFlash };
-    $('inboxPanel').hidden = false;
-    renderInbox();
-    $('inboxPanel').querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    inboxOpen.add(id);
+    if (page !== 'overview') showPage('overview');
+    views.overview?.reveal?.(id);
     if (shouldFlash) {
       inboxFocusTimer = setTimeout(() => {
         if (inboxFocus?.id === id) inboxFocus.flash = false;
-        $('inboxPanel').querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.remove('notify-flash');
+        document.querySelectorAll('[data-inbox-id]').forEach((el) => el.dataset.inboxId === id && el.classList.remove('notify-flash'));
       }, FLASH_MS);
     }
   } else if (target.project) {
@@ -2108,7 +2363,8 @@ window.addEventListener('hashchange', followLink);
 
 // ---------- 启动 ----------
 window.addEventListener('DOMContentLoaded', () => {
-  // 中控后台重启、页面重新载入过：放回待处理里没发出去的回复、会议室发言框里的字，回到刚才那一页
+  // 中控后台重启、页面重新载入过：放回待处理里没发出去的回复、会议室发言框里的字，回到刚才那一页（「记录」页回到刚才的分页），
+  // 设置窗口刚才开着就再打开、回到刚才的分页
   const resume = takeResume();
   if (resume) {
     for (const entry of Array.isArray(resume.drafts) ? resume.drafts : []) {
@@ -2117,8 +2373,10 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     views.meeting?.restore?.(resume.meeting);
   }
-  if (RESUME_PAGES.includes(resume?.page)) showPage(resume.page);
+  if (resume?.page === 'history' && ['calls', 'events', 'skills'].includes(resume.tab)) views.history?.open({ view: resume.tab });
+  else if (RESUME_PAGES.includes(resume?.page)) showPage(resume.page);
   else showPage('overview');
+  if (resume?.settings) views.settings?.restore?.(resume.settings);
   if (location.hash.slice(1)) followLink();
   else refresh();
   setInterval(() => {

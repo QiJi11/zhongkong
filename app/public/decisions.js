@@ -1,5 +1,5 @@
 'use strict';
-// 决定记录页：按时间倒序列出小决定与大决定，支持搜索、按级别筛选、从通知直达高亮，以及大决定确认后撤回。
+// 决定记录（「记录」页的第一个分页）：按时间倒序列出小决定与大决定，支持搜索、按级别筛选、从通知直达高亮，以及大决定确认后撤回。
 // 所有来自后台和文件的文字一律使用 textContent（h() 的 text），不拼 innerHTML。
 (() => {
   const DAY = 86400000;
@@ -48,7 +48,7 @@
     const input = h('input', {
       id: 'decSearchInput',
       type: 'search',
-      placeholder: '搜索决定内容、理由、项目、决定人、编号或提交号',
+      placeholder: '搜索决定内容、理由、项目、决定人或编号',
       autocomplete: 'off',
       value: st.q,
       oninput: (e) => {
@@ -119,7 +119,7 @@
   async function doRevert(d) {
     const isMerge = d.kind === 'merge' || !!d.commit;
     const desc = isMerge
-      ? `「${d.what}」\n会在主目录撤回这次合并并生成新提交（不改写历史）；如果遇到冲突会自动退回，不会弄乱主目录。`
+      ? `「${d.what}」\n会安全撤回这次代码改动，并保留完整的修改记录；如果与后续改动冲突会自动取消，不会弄乱项目文件。`
       : `「${d.what}」\n会把这项决定标为已撤回，并通知发起这项决定的对话。`;
     const ok = await confirmDlg('撤回这项大决定？', desc, '确认撤回', true);
     if (!ok) return;
@@ -159,14 +159,14 @@
         ),
       );
     }
-    if (d.commit) refs.push(h('span', { title: d.commit }, '合并提交 ', h('code', { text: d.commit.slice(0, 7) })));
-    if (d.revertPoint) refs.push(h('span', { title: d.revertPoint }, '撤回点 ', h('code', { text: d.revertPoint.slice(0, 7) })));
-    if (d.revertCommit) refs.push(h('span', { title: d.revertCommit }, '撤回提交 ', h('code', { text: d.revertCommit.slice(0, 7) })));
+    if (d.commit) refs.push(h('span', { title: d.commit }, '改动版本 ', h('code', { text: d.commit.slice(0, 7) })));
+    if (d.revertPoint) refs.push(h('span', { title: d.revertPoint }, '撤回前版本 ', h('code', { text: d.revertPoint.slice(0, 7) })));
+    if (d.revertCommit) refs.push(h('span', { title: d.revertCommit }, '撤回版本 ', h('code', { text: d.revertCommit.slice(0, 7) })));
 
     const actBtn =
       d.level === 'big' && !reverted
         ? h('button', {
-            class: 'btn small danger',
+            class: 'link dec-revert',
             type: 'button',
             disabled: busy,
             text: busy ? '撤回中…' : '撤回',
@@ -235,7 +235,7 @@
           h('span', {
             text: filtering
               ? '换个关键词试试，或切回「全部」查看。'
-              : '主控对话记下的小决定、大决定，以及采纳合并记录都会集中显示在这里。',
+              : '主控对话记下的小决定、大决定，以及采纳改动的记录都会集中显示在这里。',
           }),
         ),
       );
@@ -318,7 +318,7 @@
     }
   }
 
-  $('decisionsBtn').addEventListener('click', () => showPage('decisions'));
+  // 左栏入口是「记录」（app.js 的 recordsBtn、recTabs），决定记录是它的第一个分页
   buildBar();
   views.decisions = { enter, open, reload };
 })();

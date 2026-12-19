@@ -57,7 +57,7 @@ const coverText = (j) => (isCover(j) ? `接替${seatName(j, j.coveringFor)}` : '
 const coverSuffix = (j) => (isCover(j) ? `（${coverText(j)}）` : '');
 function handText(j) {
   if (!isCover(j)) return '';
-  const hand = `${seatName(j, j.coveringFor)}的活外派给${jobWorkerName(j)}`;
+  const hand = `${seatName(j, j.coveringFor)}的任务由${jobWorkerName(j)}接替`;
   const prev = jobById(j.substituteFor);
   return prev?.quota?.reason ? `${hand}（${engineText(prev.kind)} ${prev.quota.reason}，换${standIn(j.kind)}接着做）` : hand;
 }
@@ -80,8 +80,16 @@ const ANSWER_DELIVERY = {
   offline: '发问的对话已经关了，没送到',
 };
 
-// 一条动态 → { who: 职位对象 | 'user' | 'main', to?, text, cls }。不想显示的返回 null
+// 句子里已经写了任务号（比如派活单开头就是「t82：…」）：句尾不再重复写「（t82）」
+const hasTaskId = (text, id) => !!id && new RegExp(`(^|[^A-Za-z0-9])${id}(?![0-9])`).test(String(text || ''));
+// 一条动态 → { who: 职位对象 | 'user' | 'main', to?, text, cls }。不想显示的返回 null。
+// 文字里模型和后台写的 Markdown 记号（**、反引号、行首 #）在这里去掉，动态、时间轴、主控最近在做的都用它
 function eventLine(e, mainRecent = false) {
+  const line = eventLineRaw(e, mainRecent);
+  if (line?.text) line.text = plainText(line.text);
+  return line;
+}
+function eventLineRaw(e, mainRecent) {
   const main = mainRole();
   const tid = e.taskId ? `（${e.taskId}）` : '';
   switch (e.event) {
@@ -98,7 +106,7 @@ function eventLine(e, mainRecent = false) {
     case 'resume':
       // 等你批准之后接着往下做：让「等你批准」那一条有个下文。
       // relay：这一轮本来要结束了，中控把你在中控的回复递过去（Stop 钩子拦下），主控接着做
-      return { who: main, text: e.relay === 'inbox' ? '收到了中控递过去的回复，接着做了' : '继续工作了' };
+      return { who: main, text: e.relay === 'inbox' ? '收到你在中控的回复，继续工作' : '继续工作了' };
     case 'permission':
       return { who: main, text: `等你批准${e.message ? '：' + firstLine(e.message, 60) : ''}`, cls: 'ask' };
     case 'notification':
@@ -109,16 +117,18 @@ function eventLine(e, mainRecent = false) {
       const text = j?.title || e.text || '';
       const task = e.round ? `第 ${e.round} 轮审查` : mainRecent ? text : firstLine(text, 70);
       const qTag = e.queued ? `（${queueText(e.queueReason ? e : j)}）` : '';
-      if (mainRecent) return { who: main, text: `→ ${whoName(to)}${coverSuffix(j)}：${task}${qTag}${tid}` };
-      return { who: main, to, text: `${isCover(j) ? coverText(j) + ' · ' : ''}${task}${qTag}${tid}` };
+      const tag = hasTaskId(task, e.taskId) ? '' : tid;
+      if (mainRecent) return { who: main, text: `→ ${whoName(to)}${coverSuffix(j)}：${task}${qTag}${tag}` };
+      return { who: main, to, text: `${isCover(j) ? coverText(j) + ' · ' : ''}${task}${qTag}${tag}` };
     }
     case 'return': {
       const r = evWorker(e);
       if (e.netRetryNote) return { who: r, text: e.netRetryNote + tid, cls: 'ask' };
       if (jobById(e.job)?.needsHuman) return { who: r, text: `需要人工干预${tid}`, cls: 'bad' };
       if (e.status === 'failed' && jobById(e.job)?.quota) {
+        // 主语写原职位（顶班单本身额度用完时也写被顶的职位），额度是哪一家的放在后面
         const j = jobById(e.job);
-        return { who: r, text: `${r?.name || seatName(j, j.kind)}的 ${engineText(j.kind)} ${j.quota.reason}，没做完${tid}`, cls: 'bad' };
+        return { who: r, text: `${seatName(j, j.coveringFor || j.kind)}的 ${engineText(j.kind)} ${j.quota.reason}，没做完${tid}`, cls: 'bad' };
       }
       if (e.status === 'failed') return { who: r, text: `已失败${tid}`, cls: 'bad' };
       if (e.status === 'lost') return { who: r, text: `已中断${tid}`, cls: 'bad' };
@@ -127,7 +137,7 @@ function eventLine(e, mainRecent = false) {
       if (e.mustFix != null) bits.push(e.mustFix ? `${e.mustFix} 项必改` : '没有必改项');
       if (e.suggestions) bits.push(`${e.suggestions} 条建议`);
       if (e.changes) bits.push(`改了 ${e.changes} 个文件`);
-      const res = bits.length ? bits.join('，') : firstLine(e.summary || '', 70);
+      const res = bits.length ? bits.join('，') : firstLine(plainText(e.summary || ''), 70);
       return { who: r, text: `提交了结果${tid}${res ? '：' + res : ''}`, cls: e.mustFix ? 'bad' : 'good' };
     }
     case 'failover':
@@ -141,7 +151,7 @@ function eventLine(e, mainRecent = false) {
       const down = `${seat || engineText(e.from)}的 ${engineText(e.from)} ${e.reason || '额度用完了'}`;
       return e.to
         ? { who: r, text: `${down}，换${standIn(e.to)}接着做${tid}`, cls: 'ask' }
-        : { who: r, text: `${down}，别家也接不了，先停下${tid}`, cls: 'bad' };
+        : { who: r, text: `${down}，其他工具均不可用，已暂停等待${tid}`, cls: 'bad' };
     }
     case 'adopt':
     case 'discard': {
@@ -186,7 +196,7 @@ function eventLine(e, mainRecent = false) {
       return { who: main, text: `做了${lv}：${what}`, cls: e.level === 'big' ? 'ask' : '' };
     }
     case 'project':
-      if (e.action === 'register') return { who: { name: '中控' }, text: e.text || `新项目接上了：${e.project || ''}`, cls: 'good' };
+      if (e.action === 'register') return { who: { name: '中控' }, text: e.text || `已自动接入项目：${e.project || ''}`, cls: 'good' };
       return null;
     case 'watchdog': {
       // 进度监控（代码里叫 watchdog）：外派任务的事件带着那一项的职位；主控对话、进程退出的没有，算在「进度监控」名下
@@ -199,7 +209,7 @@ function eventLine(e, mainRecent = false) {
       return null;
     }
     case 'report': {
-      // 首席财务官出的日报、最近 7 天报告、旧周报（不属于哪个项目，只在「历史 → 事件」里看得到）。id 是那一天或起始日的 YYYY-MM-DD
+      // 首席财务官出的日报、最近 7 天报告、旧周报（不属于哪个项目，只在「记录 → 事件日志」里看得到）。id 是那一天或起始日的 YYYY-MM-DD
       const who = roleById('cfo') || main;
       const [y, m, d] = String(e.id || '').split('-').map(Number);
       if (!d) return null;
@@ -235,7 +245,7 @@ const whoAv = (who, cls = '') => (who === 'user' ? avatar('user', cls) : avatar(
 const whoName = (who) => (who === 'user' ? '你' : who?.main ? '主控' : who?.name || '');
 const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 
-function feedList(items, { empty = '暂无动态。' } = {}) {
+function feedList(items, { empty = '暂无动态' } = {}) {
   if (!items.length) return h('div', { class: 'hud-empty', text: empty });
   return h(
     'ul',
@@ -402,7 +412,7 @@ function processSteps(t) {
     const start = new Date(j.started).getTime();
     steps.push({ t: start, cls: 'done', what: `${j.parent ? '接着让' : '派给'}${name}${coverSuffix(j)}：${jobKindBase(j)}` });
     if (j.status === 'queued') {
-      steps.push({ t: start, cls: 'warn', what: `${name}${queueText(j)}`, job: j });
+      steps.push({ t: start, cls: 'warn', what: `${name} · ${queueText(j)}`, job: j });
       continue;
     }
     if (j.status === 'running') {
@@ -422,9 +432,9 @@ function processSteps(t) {
     steps.push({
       t: end,
       cls: bad || j.mustFix ? 'warn' : 'done',
-      what: j.needsHuman ? `${name}的外派任务需要人工干预` : j.quota ? `${name || seatName(j, j.kind)}的 ${engineText(j.kind)} ${j.quota.reason}，${j.substitutedBy ? `换${standIn(jobById(j.substitutedBy)?.kind)}接着做` : '没人能接，先停下'}` : j.status === 'failed' ? `${name}的外派任务已失败` : j.status === 'lost' ? `${name}的外派任务已中断` : j.status === 'stopped' ? `${name}已停止` : `${name}提交了结果`,
+      what: j.needsHuman ? `${name}的外派任务需要人工干预` : j.quota ? `${seatName(j, j.coveringFor || j.kind)}的 ${engineText(j.kind)} ${j.quota.reason}，${j.substitutedBy ? `换${standIn(jobById(j.substitutedBy)?.kind)}接着做` : '其他工具均不可用，已暂停等待'}` : j.status === 'failed' ? `${name}的外派任务已失败` : j.status === 'lost' ? `${name}的外派任务已中断` : j.status === 'stopped' ? `${name}已停止` : `${name}提交了结果`,
       span: [start, end],
-      res: bits.length ? bits.join('，') : j.summary ? firstLine(j.summary, 90) : '',
+      res: bits.length ? bits.join('，') : j.summary ? firstLine(plainText(j.summary), 90) : '',
       bad: bad || !!j.mustFix,
       job: j,
     });
@@ -465,7 +475,7 @@ function processSteps(t) {
 
 function processView(t) {
   const steps = processSteps(t);
-  if (!steps.length) return h('div', { class: 'hud-empty', text: '还没开始。' });
+  if (!steps.length) return h('div', { class: 'hud-empty', text: '还没开始' });
   return h(
     'ul',
     { class: 'proc' },

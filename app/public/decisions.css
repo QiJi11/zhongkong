@@ -1,4 +1,4 @@
-/* 决定记录页：搜索条、按天分组的倒序列表、级别与状态徽章、撤回操作和高亮闪烁。
+/* 决定记录（「记录」页的第一个分页，页头在 history.css）：搜索条、按天分组的倒序列表、级别与状态徽章、撤回操作和高亮闪烁。
    颜色一律用 style.css 开头 :root 里的变量，自动适配浅色与深色模式。 */
 
 .dec-bar {
@@ -243,6 +243,22 @@
   align-items: center;
   gap: 6px;
   padding-top: 1px;
+}
+/* 撤回：平时是灰色文字，鼠标移上去（或者键盘选中）才变红，免得一屏都是红字 */
+.dec-revert {
+  padding: 2px 6px;
+  border-radius: 7px;
+  color: var(--ink3);
+}
+.dec-revert:hover,
+.dec-revert:focus-visible {
+  color: var(--st-blocked);
+}
+.dec-revert:disabled {
+  color: var(--ink3);
+  opacity: 0.6;
+  text-decoration: none;
+  cursor: default;
 }
 
 @media (prefers-reduced-motion: reduce) {

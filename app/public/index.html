@@ -25,36 +25,34 @@
 <body>
   <div class="app">
     <!-- 左边：玻璃侧栏 -->
+    <!-- 左栏三块：上面 4 个全局页；中间项目（标题行带搜索、新建）；底部固定「记录」「设置」 -->
     <nav class="side glass" aria-label="导航">
       <div class="drag-strip"></div>
       <div class="side-actions">
-        <button class="side-item on" id="overviewBtn" type="button"><svg class="i"><use href="#i-overview" /></svg><span>总览</span></button>
-        <button class="side-item" id="newProjectBtn" type="button"><svg class="i"><use href="#i-plus" /></svg><span>新建项目</span></button>
-        <button class="side-item" id="searchBtn" type="button"><svg class="i"><use href="#i-search" /></svg><span>搜索</span></button>
+        <button class="side-item on" id="overviewBtn" type="button"><svg class="i"><use href="#i-overview" /></svg><span>总览</span><span class="count" id="inboxCount" hidden>0</span></button>
+        <button class="side-item" id="rolesBtn" type="button"><svg class="i"><use href="#i-badge" /></svg><span>团队</span></button>
+        <button class="side-item" id="meetingBtn" type="button" title="发起或进入紧急会议"><svg class="i"><use href="#i-meet" /></svg><span>会议室</span><span class="meet-dot" id="meetingDot" hidden></span></button>
+        <button class="side-item" id="reportBtn" type="button"><svg class="i"><use href="#i-chart" /></svg><span>用量报表</span></button>
+      </div>
+
+      <div class="side-scroll">
+        <div class="side-label side-proj-head">
+          <span class="side-proj-name">项目</span>
+          <button class="side-icon" id="searchBtn" type="button" title="搜索项目" aria-label="搜索项目" aria-expanded="false" aria-controls="searchBox"><svg class="i"><use href="#i-search" /></svg></button>
+          <button class="side-icon" id="newProjectBtn" type="button" title="新建项目" aria-label="新建项目"><svg class="i"><use href="#i-plus" /></svg></button>
+        </div>
         <label class="side-search" id="searchBox" hidden>
           <svg class="i"><use href="#i-search" /></svg>
           <input id="searchInput" type="search" placeholder="搜索项目" autocomplete="off" />
         </label>
-        <button class="side-item" id="rolesBtn" type="button"><svg class="i"><use href="#i-badge" /></svg><span>职位</span></button>
-        <button class="side-item" id="historyBtn" type="button"><svg class="i"><use href="#i-clock" /></svg><span>历史</span></button>
-        <button class="side-item" id="decisionsBtn" type="button"><svg class="i"><use href="#i-decide" /></svg><span>决定记录</span></button>
-        <button class="side-item" id="reportBtn" type="button"><svg class="i"><use href="#i-chart" /></svg><span>报表</span></button>
-        <button class="side-item" id="meetingBtn" type="button" title="发起或进入紧急会议"><svg class="i"><use href="#i-meet" /></svg><span>紧急会议</span><span class="meet-dot" id="meetingDot" hidden></span></button>
-        <div class="inbox-wrap">
-          <button class="side-item" id="inboxBtn" type="button" aria-haspopup="true"><svg class="i"><use href="#i-bell" /></svg><span>待处理</span><span class="count" id="inboxCount" hidden>0</span></button>
-          <div class="popover glass" id="inboxPanel" hidden></div>
-        </div>
-      </div>
-
-      <div class="side-scroll">
-        <div class="side-label">项目</div>
         <ul class="project-list" id="projectList"></ul>
         <button class="side-label fold" id="archiveFold" type="button" aria-expanded="false"><svg class="i"><use href="#i-chev" /></svg>归档 <span id="archiveCount"></span></button>
         <ul class="project-list archived" id="archiveList" hidden></ul>
       </div>
 
       <div class="side-foot">
-        <button class="side-item" id="settingsBtn" type="button"><svg class="i"><use href="#i-gear" /></svg><span>设置</span></button>
+        <button class="side-item" id="recordsBtn" type="button"><svg class="i"><use href="#i-clock" /></svg><span>记录</span></button>
+        <button class="side-item" id="settingsBtn" type="button"><svg class="i"><use href="#i-gear" /></svg><span>设置</span><span class="side-dot" id="settingsDot" hidden></span></button>
       </div>
     </nav>
 
@@ -111,49 +109,46 @@
 
       <section class="card roles-page" id="rolesView" hidden>
         <header class="card-head">
-          <div class="head-title"><h1>职位</h1><span class="sub" id="rolesSub">为不同工作安排合适的 AI 模型和权限。在 Claude 对话中输入 @职位名，即可指定由它处理。</span></div>
+          <div class="head-title"><h1>团队</h1><span class="sub" id="rolesSub">给不同工作分配合适的 AI 模型；在对话里输入 @职位名 即可点名处理。</span></div>
           <div class="seg" role="tablist" id="rolesTabs">
             <button role="tab" type="button" data-tab="roles" class="on" aria-selected="true">职位</button>
             <button role="tab" type="button" data-tab="skills" aria-selected="false">技能库</button>
           </div>
-          <div class="head-acts"><button class="btn primary" id="newRoleBtn" type="button">新建职位</button><button class="btn primary" id="openSkillsBtn" type="button" hidden>打开技能库文件夹</button></div>
+          <div class="head-acts"><button class="btn primary" id="newRoleBtn" type="button">新建职位</button><button class="btn primary" id="openSkillsBtn" type="button" hidden>打开技能目录</button></div>
         </header>
         <div class="ts-bar" id="teamSwitchBar"></div>
         <div class="roles-scroll"><div class="badge-grid" id="badgeGrid"></div><div class="skill-lib" id="skillLib" hidden></div></div>
       </section>
 
-      <section class="card hist-page" id="historyView" hidden>
+      <!-- 记录：决定记录（decisions.js，page 是 decisions）和执行记录、事件日志、技能记录（history.js，page 是 history）合成一页 -->
+      <section class="card rec-page" id="recordsView" hidden>
         <header class="card-head">
-          <div class="head-title"><h1>历史</h1></div>
-          <div class="seg" role="tablist" id="histTabs">
-            <button role="tab" type="button" data-hv="calls" class="on" aria-selected="true">调用记录</button>
-            <button role="tab" type="button" data-hv="skills" aria-selected="false">技能记录</button>
-            <button role="tab" type="button" data-hv="events" aria-selected="false">事件</button>
-            <button role="tab" type="button" data-hv="contexts" aria-selected="false">上下文</button>
+          <div class="head-title"><h1>记录</h1><span class="sub" id="recSub"></span></div>
+          <div class="seg" role="tablist" id="recTabs" aria-label="记录">
+            <button role="tab" type="button" data-rv="decisions" class="on" aria-selected="true">决定记录</button>
+            <button role="tab" type="button" data-rv="calls" aria-selected="false">执行记录</button>
+            <button role="tab" type="button" data-rv="events" aria-selected="false">事件日志</button>
+            <button role="tab" type="button" data-rv="skills" aria-selected="false">技能记录</button>
           </div>
-          <div class="head-acts"><button class="btn" id="healthBtn" type="button" aria-haspopup="true" aria-expanded="false">系统检查<span class="hdot" id="healthDot" hidden></span></button></div>
-        </header>
-        <div class="hs-filters" id="histFilters"></div>
-        <div class="hs-sum" id="histSum" hidden></div>
-        <div class="hs-main">
-          <div class="hs-body" id="histBody"></div>
-          <aside class="hs-drawer" id="histDrawer" aria-label="详情" hidden></aside>
-        </div>
-        <div class="hs-health" id="healthPanel" hidden></div>
-      </section>
-
-      <section class="card dec-page" id="decisionsView" hidden>
-        <header class="card-head">
-          <div class="head-title"><h1>决定记录</h1><span class="sub" id="decSub">主控对话替你做出的决定，随时可以查找和撤回。</span></div>
           <div class="head-acts" id="decActs"></div>
         </header>
-        <div class="dec-bar" id="decBar"></div>
-        <div class="dec-scroll" id="decBody"></div>
+        <div class="rec-pane dec-page" id="decisionsView" hidden>
+          <div class="dec-bar" id="decBar"></div>
+          <div class="dec-scroll" id="decBody"></div>
+        </div>
+        <div class="rec-pane hist-page" id="historyView" hidden>
+          <div class="hs-filters" id="histFilters"></div>
+          <div class="hs-sum" id="histSum" hidden></div>
+          <div class="hs-main">
+            <div class="hs-body" id="histBody"></div>
+            <aside class="hs-drawer" id="histDrawer" aria-label="详情" hidden></aside>
+          </div>
+        </div>
       </section>
 
       <section class="card rp-page" id="reportView" hidden>
         <header class="card-head">
-          <div class="head-title"><h1>报表</h1></div>
+          <div class="head-title"><h1>用量报表</h1></div>
           <div class="seg" role="tablist" id="rpTabs">
             <button role="tab" type="button" data-kind="daily" class="on" aria-selected="true">日报</button>
             <button role="tab" type="button" data-kind="7d" aria-selected="false">最近 7 天</button>
@@ -180,7 +175,7 @@
             <button class="meet-newmsg" id="meetNewMsg" type="button" hidden>有新消息</button>
           </div>
           <div class="meet-compose" id="meetCompose" hidden></div>
-          <div class="meet-drop" id="meetDrop" hidden><div>松手即可把截图放进这次发言</div></div>
+          <div class="meet-drop" id="meetDrop" hidden><div>松手添加截图</div></div>
         </div>
       </section>
     </main>
@@ -197,6 +192,7 @@
           <div class="hud-title"><span>成员</span><span class="hud-note"><span id="teamNote"></span><button class="link team-edit" id="teamEditBtn" type="button" title="拖动成员调整顺序，或者建分组把成员放进去">整理</button></span></div>
           <ul class="team" id="team"></ul>
         </section>
+        <!-- 全局页（总览、团队、会议室、用量报表、记录）按全部项目算、只看「全部」，项目信息和对话容量隐藏；项目页只算这个项目 -->
         <section class="hud-sec">
           <div class="hud-title"><span>外派记录</span>
             <div class="seg tiny" id="scopeSeg"><button type="button" data-scope="project" class="on">本项目</button><button type="button" data-scope="all">全部</button></div>
@@ -208,7 +204,7 @@
           <dl class="env" id="env"></dl>
         </section>
         <section class="hud-sec" id="ctxSec">
-          <div class="hud-title"><span>上下文</span></div>
+          <div class="hud-title"><span>对话容量</span></div>
           <div id="ctx"></div>
         </section>
       </div>
@@ -236,10 +232,10 @@
       <div class="field" id="npFolderRow" hidden>
         <span>项目文件夹</span>
         <div class="np-folder"><input name="folder" placeholder="点右边的按钮选，或粘贴完整路径" autocomplete="off" spellcheck="false" /><button type="button" class="btn" id="npPick">选择文件夹…</button></div>
-        <small class="np-hint">文件夹留在原地，不会被搬走。中控只在里面加一份 .claude/settings.local.json 接上主控，别的文件不动；以后移出中控也不会删它。</small>
+        <small class="np-hint">文件夹留在原地，不会被搬走。中控只在里面写入一份连接设置，不会动你的其他文件；以后移出中控也不会删你的文件夹。</small>
       </div>
       <label class="field"><span>项目名称</span><input name="name" required maxlength="60" placeholder="比如：产品宣传视频、个人记账软件" autocomplete="off" /></label>
-      <label class="field"><span>项目想法（选填）</span><textarea name="idea" maxlength="4000" placeholder="简单描述想做成什么样、给谁用，或你已有的想法。主控会据此为你规划步骤；也可以先空着，之后在 Claude 对话里再说。"></textarea></label>
+      <label class="field"><span>项目想法（选填）</span><textarea name="idea" rows="4" maxlength="4000" placeholder="简单描述想做成什么样、给谁用，或你已有的想法。主控会据此为你规划步骤；也可以先空着，之后在 Claude 对话里再说。"></textarea></label>
       <p class="form-error" id="newProjectError"></p>
       <div class="dlg-actions"><button type="button" class="btn" data-close>取消</button><button type="submit" class="btn primary" id="newProjectSubmit">创建项目</button></div>
     </form>

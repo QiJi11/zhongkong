@@ -1,11 +1,15 @@
-/* 历史页：调用记录、技能记录、事件、上下文，系统检查面板，排错详情抽屉。
+/* 「记录」页：页头（四个分页共用），执行记录、事件日志、技能记录，排错详情抽屉；决定记录那一页的在 decisions.css。
+   系统检查和对话容量的条目（hk、cx）也在这里，显示在设置窗口的「系统检查」分页里。
    颜色一律用 style.css 开头 :root 里的变量，深浅色跟着走。 */
 
+.rec-page { container: rec / inline-size; }
+.rec-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .hist-page { container: hist / inline-size; }
-
-/* 顶栏里的「系统检查」：有问题时带一个小黄点 */
-#healthBtn { position: relative; }
-.hdot { width: 7px; height: 7px; border-radius: 50%; background: var(--q-warn); box-shadow: 0 0 0 2px var(--sunk); }
+/* 说明放不下时换行，不截断 */
+.rec-page .head-title { align-items: center; }
+.rec-page .head-title .sub { white-space: normal; line-height: 1.4; }
+/* 右上角的「刷新」只有决定记录有：换到别的分页时留着位置，页顶的分页按钮不左右跳 */
+#decActs[hidden] { display: flex !important; visibility: hidden; }
 
 /* ---------- 筛选条 ---------- */
 .hs-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 18px; border-bottom: 1px solid var(--line); }
@@ -151,6 +155,8 @@
 .ptag.s-warn { color: color-mix(in srgb, var(--st-review) 88%, var(--ink)); background: color-mix(in srgb, var(--q-warn) 17%, transparent); }
 .ptag.s-ok { color: var(--st-done); background: color-mix(in srgb, var(--st-done) 12%, transparent); }
 .ptag.s-plain { color: var(--ink2); background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line); }
+/* 只是其中几步没成功（活还在做，或者已经做完了）：灰色小字，不标红 */
+.hc-note { font-size: 11.5px; line-height: 18px; color: var(--ink3); }
 
 /* ---------- 技能记录 ---------- */
 .sk-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; padding: 14px 4px 10px; }
@@ -184,7 +190,7 @@
 .skc-last { font-size: 11.5px; color: var(--ink3); }
 .su-who { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 2px; font-size: 12px; color: var(--ink2); flex-wrap: wrap; }
 .su-who .av { width: 18px; height: 18px; }
-.su-who .link.mono { font-family: var(--mono); font-size: 11.5px; }
+.su-who .link { font-size: 12px; }
 .su-ev { margin-top: 3px; font-family: var(--mono); font-size: 11px; color: var(--ink3); word-break: break-all; line-height: 1.5; }
 
 /* ---------- 事件 ---------- */
@@ -198,8 +204,8 @@
 .ev-side code { font-size: 11px; color: var(--ink3); }
 .ev.clickable:hover .ev-txt { color: var(--accent); }
 
-/* ---------- 上下文 ---------- */
-.cx-list { padding-top: 8px; }
+/* ---------- 对话容量（设置窗口的「系统检查」分页） ---------- */
+.cx-list { list-style: none; margin: 0; padding: 0; }
 .cx { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 1.15fr); gap: 8px 22px; align-items: center; padding: 11px 10px; border-radius: 12px; }
 .cx + .cx::after { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--line); }
 .cx.clickable { cursor: pointer; }
@@ -215,27 +221,9 @@
 .cx.s-bad .cx-word { color: var(--st-blocked); font-weight: 600; }
 .cx .meter, .hd-ctx .meter { height: 7px; }
 
-/* ---------- 系统检查面板 ---------- */
-.hs-health {
-  position: absolute;
-  top: 54px;
-  right: 14px;
-  z-index: 12;
-  width: min(400px, calc(100% - 28px));
-  max-height: calc(100% - 70px);
-  overflow-y: auto;
-  padding: 14px;
-  border-radius: 16px;
-  background: var(--card);
-  box-shadow: 0 0 0 1px var(--line2), 0 20px 50px rgba(20, 24, 60, 0.22);
-  animation: sheet-in 0.16s ease-out;
-}
-.hk-head { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 10px; }
-.hk-head > div { flex: 1; min-width: 0; }
-.hk-head h3 { margin: 0; font-size: 14px; }
-.hk-head small { font-size: 12px; color: var(--ink3); }
+/* ---------- 检查清单（设置窗口的「系统检查」分页） ---------- */
 .hk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.hk { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding: 9px 10px; border-radius: 11px; background: var(--sunk); font-size: 12.5px; }
+.hk { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding: 9px 10px; border-radius: 11px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); font-size: 12.5px; }
 .hk.bad { background: color-mix(in srgb, var(--q-warn) 11%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--q-warn) 40%, transparent); }
 .hk-ic { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; background: var(--st-done); margin-top: 1px; }
 .hk.bad .hk-ic { background: var(--q-warn); }
@@ -333,15 +321,20 @@
 .hd-u b { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .hd-ctx { margin-top: 10px; }
 
-/* 右边团队面板：工单详情顶上的「在历史里看」，「最近派出的活」下面的「看全部历史」 */
+/* 右边团队面板：工单详情顶上的「在记录里看」，外派记录下面的「看全部记录」 */
 .job-sheet .sh .sh-hist { display: block; margin-top: 1px; font-size: 11.5px; }
 .jobs-more { list-style: none; padding: 4px 6px 0; }
 .engine .eq.old { margin-top: 1px; font-size: 10.5px; color: var(--ink3); opacity: 0.85; }
 
 /* ---------- 窄的时候 ---------- */
+/* 页头：「记录」两个字和四个分页排成一行，说明收起 */
+@container rec (max-width: 640px) {
+  .rec-page .card-head { gap: 8px; padding-left: 16px; }
+  .rec-page .card-head .seg button { padding: 4px 9px; }
+  .rec-page .head-title h1 { max-width: none; overflow: visible; }
+  .rec-page .head-title .sub { display: none; }
+}
 @container hist (max-width: 640px) {
-  .hist-page .card-head { gap: 8px; padding-left: 16px; }
-  .hist-page .card-head .seg button { padding: 4px 9px; }
   .hs-filters, .hs-sum { padding-left: 14px; padding-right: 14px; }
   .hs-pick select { max-width: 120px; }
   .hs-prob { margin-left: 0; }
@@ -353,13 +346,14 @@
   .su .hc-side { grid-column: 2; }
   .ev { grid-template-columns: 36px 22px minmax(0, 1fr); }
   .ev-side { grid-column: 3; }
-  .cx { grid-template-columns: minmax(0, 1fr); }
   .hd-usage { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@container hist (max-width: 520px) {
-  .hist-page .head-title h1 { font-size: 15px; }
-  .hist-page .card-head .seg button { padding: 4px 7px; font-size: 12.5px; }
-  #healthBtn { padding: 5px 9px; }
+@container rec (max-width: 440px) {
+  .rec-page .head-title h1 { font-size: 15px; }
+  .rec-page .card-head .seg button { padding: 4px 7px; font-size: 12.5px; }
+}
+@media (max-width: 600px) {
+  .cx { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* 「需要人工干预」跟在状态旁边，和失败一样用红色 */

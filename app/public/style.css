@@ -135,11 +135,10 @@ html.is-app .drag-strip { height: 40px; -webkit-app-region: drag; }
   flex-direction: column;
   min-height: 0;
   padding: 0 8px 8px;
-  /* 玻璃效果让侧栏自成一层；不抬高的话「待处理」弹出框会被中间的卡片盖住 */
   position: relative;
   z-index: 20;
 }
-.side-actions { display: flex; flex-direction: column; gap: 1px; padding-bottom: 8px; }
+.side-actions { display: flex; flex-direction: column; gap: 1px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .side-item {
   display: flex;
   align-items: center;
@@ -166,11 +165,19 @@ html.is-app .drag-strip { height: 40px; -webkit-app-region: drag; }
   font-weight: 600;
   text-align: center;
 }
+.side-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--st-blocked);
+  flex: none;
+}
+.side-item .side-dot { margin-left: auto; }
 .side-search {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin: 2px 0;
+  margin: 2px 0 6px;
   padding: 6px 10px;
   border-radius: 9px;
   background: var(--glass-strong);
@@ -189,6 +196,21 @@ html.is-app .drag-strip { height: 40px; -webkit-app-region: drag; }
   font-weight: 600;
   color: var(--ink3);
 }
+.side-proj-head { padding: 10px 4px 5px 10px; gap: 2px; }
+.side-proj-name { margin-right: auto; }
+.side-icon {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink3);
+}
+.side-icon .i { width: 15px; height: 15px; }
+.side-icon:hover { background: var(--hover); color: var(--ink); }
+.side-icon.on { background: var(--glass-strong); color: var(--accent); box-shadow: 0 1px 2px rgba(20, 24, 60, 0.08); }
 button.side-label { width: 100%; border: 0; background: none; text-align: left; }
 .side-label.fold .i { width: 13px; height: 13px; transition: transform 0.15s; }
 .side-label.fold[aria-expanded="true"] .i { transform: rotate(90deg); }
@@ -225,7 +247,7 @@ button.side-label { width: 100%; border: 0; background: none; text-align: left; 
 .project-item .more:hover { background: var(--hover); color: var(--ink); }
 .archived .project-item { opacity: 0.8; }
 .side-empty { padding: 6px 10px; font-size: 12.5px; color: var(--ink3); }
-.side-foot { padding-top: 6px; border-top: 1px solid var(--line); }
+.side-foot { display: flex; flex-direction: column; gap: 1px; padding-top: 6px; border-top: 1px solid var(--line); }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--st-todo); opacity: 0.45; }
 .dot.idle { background: var(--st-done); opacity: 1; }
@@ -236,27 +258,11 @@ button.side-label { width: 100%; border: 0; background: none; text-align: left; 
 .pill .appr-tag { margin: 0 0 0 4px; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(10, 124, 255, 0.16); } }
 
-.inbox-wrap { position: relative; }
-.popover {
-  position: absolute;
-  left: calc(100% + 14px);
-  top: -8px;
-  z-index: 30;
-  width: 340px;
-  max-height: 70vh;
-  overflow-y: auto;
-  padding: 8px;
-  border-radius: 14px;
-}
-/* 侧栏本身已经是玻璃，里面再套玻璃模糊不起作用，后面的字会透上来，所以用实底 */
-.popover.glass { background: var(--card); }
-.inbox-item { padding: 10px; border-radius: 10px; }
-.inbox-item + .inbox-item { border-top: 1px solid var(--line); }
-.inbox-item .meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink3); }
-.inbox-item .title { font-weight: 600; margin: 2px 0; }
-.inbox-item .detail { font-size: 12.5px; color: var(--ink2); white-space: pre-wrap; max-height: 5.5em; overflow: hidden; }
-.inbox-item .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-/* 待处理里直接回复：快捷回复按钮 + 输入框和「回复」（待处理面板、总览页共用） */
+/* 待处理长说明展开全文（总览页、当前进展共用） */
+.inbox-detail { white-space: pre-wrap; word-break: break-word; }
+.inbox-more { margin-left: 6px; font-size: 12px; white-space: nowrap; }
+.inbox-detail.open .inbox-more { display: inline-block; margin-top: 2px; }
+/* 待处理里直接回复：快捷回复按钮 + 输入框和「发送」（总览页、当前进展共用） */
 .inbox-reply { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; cursor: auto; }
 .inbox-reply .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .inbox-reply .opts .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
@@ -305,6 +311,33 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 }
 .pill .dot { width: 6px; height: 6px; }
 .head-title .pill { flex: none; } /* 窄的时候先缩项目名，状态和「待批准」不被挡住 */
+/* 项目页：窄窗（980 宽）时保证项目名至少看得到 6 个字，「开会」缩成图标，放不下时标签换到第二行；1440 宽不变 */
+#projectView { container: proj / inline-size; }
+#projectView .head-title h1 { max-width: none; }
+@container proj (max-width: 700px) {
+  #projectView .card-head { gap: 10px; padding-left: 16px; }
+  #projectView .head-acts { flex: 0 0 auto; }
+  #projectView .meet-entry { padding: 4px 8px; }
+  #projectView .meet-entry .i { margin-left: 0; }
+  #projectView .meet-entry .meet-label { display: none; }
+}
+@container proj (max-width: 600px) {
+  #projectView .card-head { flex-wrap: wrap; row-gap: 8px; }
+  /* 标题和右边按钮占满第一行，标签才会折下去（基准写 0 时三样挤得下，就不折行，项目名被压成几个字） */
+  #projectView .head-title { flex: 1 1 calc(100% - 120px); min-width: 0; }
+  #projectView #tabs { order: 3; flex: 0 0 auto; }
+}
+
+/* 团队页：页顶说明完整显示，不截断 */
+.roles-page { container: roles / inline-size; }
+.roles-page .head-title { align-items: center; }
+.roles-page .head-title .sub { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
+.roles-page .head-acts { flex: 0 0 auto; }
+@container roles (max-width: 620px) {
+  .roles-page .card-head { flex-wrap: wrap; row-gap: 8px; padding-left: 16px; }
+  .roles-page .head-title { flex: 1 1 100%; }
+  .roles-page .head-acts { margin-left: auto; }
+}
 
 .seg {
   display: inline-flex;
@@ -340,9 +373,12 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .btn:hover { background: var(--hover); }
 .btn.primary { background: var(--accent); color: #fff; box-shadow: none; font-weight: 500; }
 .btn.primary:hover { filter: brightness(1.06); }
+.btn.secondary { background: transparent; color: var(--ink2); box-shadow: inset 0 0 0 1px var(--line2); }
+.btn.secondary:hover { background: var(--hover); color: var(--ink); }
 .btn.danger { color: var(--st-blocked); }
 .btn.small { padding: 3px 10px; font-size: 12.5px; }
 .btn:disabled { opacity: 0.5; cursor: default; }
+.acts-break { flex-basis: 100%; height: 0; margin: -2px 0; }
 .link { border: 0; background: none; padding: 0; color: var(--accent); font-size: 12.5px; }
 .link:hover { text-decoration: underline; }
 .icon-btn {

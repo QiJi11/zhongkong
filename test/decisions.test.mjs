@@ -359,7 +359,9 @@ test('页面与链接接线：决定记录视图、侧栏入口、pageLink 与�
 
   assert.match(indexHtml, /href="\/decisions\.css"/);
   assert.match(indexHtml, /src="\/decisions\.js"/);
-  assert.match(indexHtml, /id="decisionsBtn"/);
+  // 左栏入口是「记录」（决定记录是它的第一个分页）
+  assert.match(indexHtml, /id="recordsBtn"/);
+  assert.match(indexHtml, /data-rv="decisions"/);
   assert.match(indexHtml, /id="decisionsView"/);
   assert.match(appJs, /q\.has\('decision'\)/);
   assert.match(appJs, /decision-revert/);

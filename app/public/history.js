@@ -1,6 +1,7 @@
 'use strict';
-// 历史页：调用记录、技能记录、事件、上下文四个视图，加系统检查和排错详情抽屉。
-// 只在打开历史页、改筛选、翻页、点开详情时请求接口，不进每 2 秒一次的刷新。
+// 「记录」页的三个分页：执行记录（calls）、事件日志（events）、技能记录（skills），加排错详情抽屉；决定记录那个分页在 decisions.js。
+// 只在打开这一页、改筛选、翻页、点开详情时请求接口，不进每 2 秒一次的刷新。
+// 系统检查和各项目的对话容量也在这里读和画，显示在设置窗口的「系统检查」分页里（settings.js 调 systemCheck）。
 // 来自文件、模型、工单的文字一律用 textContent（h() 的 text）放进页面。
 (() => {
   const DAY = 86400000;
@@ -26,8 +27,8 @@
     ['report', '报表'],
   ];
   const SEARCH_HINT = {
-    calls: '搜任务、原话、编号、报错、技能、文件名',
-    skills: '搜技能、依据、编号',
+    calls: '搜任务、报错、技能或编号',
+    skills: '搜技能、依据或编号',
     events: '搜事件',
   };
   // 问题代号 → [说法, 红 bad / 黄 warn]
@@ -35,7 +36,7 @@
     failed: ['已失败', 'bad'],
     lost: ['已中断', 'bad'],
     'needs-human': ['需要人工干预', 'bad'],
-    exit: ['运行异常退出', 'bad'],
+    exit: ['异常退出', 'bad'],
     'tool-error': ['有步骤出错', 'bad'],
     'skill-failed': ['技能读取出错', 'bad'],
     'gemini-wrote': ['Gemini 动了文件', 'bad'],
@@ -64,15 +65,14 @@
   // 外派任务的文件权限（派 Codex 时的沙箱）
   const SANDBOX = { 'read-only': '仅查看（只读）', 'workspace-write': '可修改当前目录文件', 'danger-full-access': '完全访问权限' };
 
+  const VIEWS = ['calls', 'events', 'skills'];
   const st = {
     view: 'calls',
     f: { project: '', role: '', engine: '', range: '7d', q: '', problems: false, types: '', skill: null },
-    data: { calls: null, skills: null, events: null, contexts: null },
-    health: null,
-    healthOpen: false,
+    data: { calls: null, skills: null, events: null },
     drawer: null, // { stack: [ref], d, err, onlyErr }
   };
-  const seqs = { calls: 0, skills: 0, events: 0, contexts: 0 };
+  const seqs = { calls: 0, skills: 0, events: 0 };
   const loadedKey = {};
   let drawerSeq = 0;
   let pendingCall = null;
@@ -127,20 +127,23 @@
     if (r === '30d') return Date.now() - 30 * DAY;
     return null;
   }
+  // 复制成了返回 true
   async function copy(text, okMsg) {
     try {
       await navigator.clipboard.writeText(text);
-      return toast(okMsg);
+      toast(okMsg);
+      return true;
     } catch {}
-    // 有的内嵌浏览器不让网页用新的剪贴板接口（测试时遇到过），退回老办法
+    // 有的内嵌浏览器不让网页用新的剪贴板接口（测试时遇到过），退回老办法；开着弹窗时弹窗外面的框选不中，放进弹窗里
     const ta = h('textarea', { 'aria-hidden': 'true', style: { position: 'fixed', top: '-1000px', opacity: '0' } });
     ta.value = text;
-    document.body.append(ta);
+    (document.querySelector('dialog[open]') || document.body).append(ta);
     ta.select();
     const ok = document.execCommand('copy');
     ta.remove();
     if (ok) toast(okMsg);
     else toast('复制失败，当前窗口不允许写入剪贴板', true);
+    return ok;
   }
   function clickable(el, run) {
     el.setAttribute('tabindex', '0');
@@ -165,15 +168,21 @@
     if (c.kind === 'turn') return c.ended ? { cls: 'done', text: '已完成' } : { cls: 'running', text: '进行中' };
     return jobStatus(c);
   }
+  // 最后没做成：失败、中断、异常退出、需要人工干预。只是其中几步工具没成功，人还在做或者已经做完了，不算：
+  // 不标红，只写一句灰色小字「有 N 步没成功」，报错原文在详情里看
+  const isFailed = (c) => (c.problems || []).some((p) => ['failed', 'lost', 'exit', 'needs-human'].includes(p));
+  const stepsOnly = (p, c) => p === 'tool-error' && !isFailed(c);
+  const problemsOf = (c) => (c.problems || []).filter((p) => !stepsOnly(p, c));
   // 行的颜色等级（类名带 s- 前缀，免得和全局的 .warn 撞上）
   const sevOf = (codes) => ((codes || []).some((p) => PROBLEM[p]?.[1] === 'bad') ? 's-bad' : (codes || []).length ? 's-warn' : '');
   function problemText(code, c) {
-    if (code === 'exit' && c.exitCode != null) return `异常退出（代码 ${c.exitCode}）`;
     if (code === 'mustfix' && c.mustFix) return `${c.mustFix} 项必改`;
     if (code === 'tool-error' && c.errorCount) return `${c.errorCount} 步出错`;
     if (code === 'ctx-high' && pctOf(c.context) != null) return `上下文已用 ${pctOf(c.context)}%`;
     return PROBLEM[code]?.[0] || code;
   }
+  // 退出代码只放在悬停提示里
+  const problemTip = (code, c) => (code === 'exit' && c.exitCode != null ? `退出代码 ${c.exitCode}` : null);
   // 状态旁边写的：状态；需要人工干预的，状态处没写（比如已采纳）就再跟一个
   function statusTexts(c) {
     const s = callStatus(c);
@@ -181,10 +190,14 @@
     return c.needsHuman && s.text !== human ? [s, { cls: 'needs-human', text: human }] : [s];
   }
   const statusEls = (c) => statusTexts(c).map((s) => h('span', { class: `js ${s.cls}`, text: s.text }));
-  // 问题标签不重复状态旁已经写了的（已失败、已中断、已停止、需要人工干预）
+  // 问题标签不重复状态旁已经写了的（已失败、已中断、已停止、需要人工干预）；几步没成功的灰色小字排在最后
   function ptags(c) {
     const shown = statusTexts(c).map((s) => s.text);
-    return (c.problems || []).filter((p) => !shown.includes(problemText(p, c))).map((p) => h('span', { class: `ptag s-${PROBLEM[p]?.[1] || 'warn'}`, text: problemText(p, c) }));
+    const tags = problemsOf(c)
+      .filter((p) => !shown.includes(problemText(p, c)))
+      .map((p) => h('span', { class: `ptag s-${PROBLEM[p]?.[1] || 'warn'}`, text: problemText(p, c), title: problemTip(p, c) }));
+    if ((c.problems || []).some((p) => stepsOnly(p, c))) tags.push(h('span', { class: 'hc-note', text: `有 ${c.errorCount || 1} 步没成功` }));
+    return tags;
   }
   const refOf = (c) => ({ kind: c.kind, id: c.id, session: c.session, turn: c.turn });
   const turnRef = (session, turn) => ({ kind: 'turn', id: `cl-${String(session).slice(0, 8)}-${turn}`, session, turn });
@@ -218,14 +231,10 @@
     return kindText(c);
   }
   function resultLine(c) {
-    if (c.kind === 'turn') {
-      if (c.firstError) return { text: `出错：${firstLine(c.firstError, 120)}`, err: true };
-      if (c.dispatched?.length) return { text: `派出 ${c.dispatched.join('、')}` };
-      return null;
-    }
+    const error = c.firstError && isFailed(c) ? { text: `出错：${firstLine(c.firstError, 120)}`, err: true } : null;
+    if (c.kind === 'turn') return error || (c.dispatched?.length ? { text: `派出 ${c.dispatched.join('、')}` } : null);
     if (c.summary) return { text: firstLine(c.summary, 140) };
-    if (c.firstError) return { text: `出错：${firstLine(c.firstError, 120)}`, err: true };
-    return null;
+    return error;
   }
 
   // 外派任务写的是派给它的任务；主控那一轮写的是你那句话的第一行（没有文字的那一轮是 null）
@@ -237,7 +246,7 @@
     const tags = ptags(c);
     const li = h(
       'li',
-      { class: `hc ${sevOf(c.problems)}`, 'data-id': c.id, title: new Date(c.started).toLocaleString('zh-CN') },
+      { class: `hc ${sevOf(problemsOf(c))}`, 'data-id': c.id, title: new Date(c.started).toLocaleString('zh-CN') },
       h('span', { class: 'hc-when', text: clock(c.started) }),
       avatar(callRole(c)),
       h(
@@ -279,17 +288,17 @@
         'div',
         { class: 'hs-empty' },
         h('div', { class: 'warn', text: `${what}读取失败：${d.err}` }),
-        h('button', { class: 'btn small', type: 'button', text: '再试一次', onclick: () => load(view) }),
+        h('button', { class: 'btn small', type: 'button', text: '重试', onclick: () => load(view) }),
       );
     return null;
   }
 
-  // ---------- 调用记录 ----------
+  // ---------- 执行记录 ----------
   function callsView() {
-    const box = stateBox('calls', '调用记录');
+    const box = stateBox('calls', '执行记录');
     if (box) return box;
     const items = st.data.calls.items;
-    if (!items.length) return h('div', { class: 'hs-empty', text: st.f.problems ? '这段时间没有出问题的调用。' : '这段时间没有调用记录。' });
+    if (!items.length) return h('div', { class: 'hs-empty', text: st.f.problems ? '这段时间没有出问题的调用' : '这段时间没有执行记录' });
     return [dayList(items, (c) => c.started, callRow), moreBtn('calls')];
   }
   function callsSummary() {
@@ -370,7 +379,7 @@
           avatar(r),
           h('span', { text: isTurn ? '主控' : callName(u) }),
           h('span', { class: 'hc-meta', text: u.project || '未归属项目' }),
-          u.callId ? h('button', { class: 'link mono', type: 'button', text: u.callId, title: '在调用记录里打开这条记录', onclick: () => gotoCall(u.callId) }) : null,
+          u.callId ? h('button', { class: 'link', type: 'button', text: '查看该次调用', title: `编号：${u.callId}，点击查看详情`, onclick: () => gotoCall(u.callId) }) : null,
         ),
         u.evidence ? h('div', { class: 'su-ev', text: `依据：${homeShort(u.evidence)}` }) : null,
       ),
@@ -388,7 +397,7 @@
     const uses = filteredUses();
     const picked = st.f.skill ? cards.find((s) => skillKey(s) === st.f.skill) : null;
     return [
-      cards.length ? h('div', { class: 'sk-cards' }, cards.map(skillCard)) : h('div', { class: 'hs-empty', text: '这段时间没有用到技能。' }),
+      cards.length ? h('div', { class: 'sk-cards' }, cards.map(skillCard)) : h('div', { class: 'hs-empty', text: '这段时间没有用到技能' }),
       cards.length
         ? h(
             'div',
@@ -397,7 +406,7 @@
             picked ? h('button', { class: 'link', type: 'button', text: '看全部技能', onclick: () => setF({ skill: null }) }) : h('span', { class: 'hint', text: '点技能卡只看该技能' }),
           )
         : null,
-      cards.length ? (uses.length ? dayList([...uses].sort((a, b) => (b.t || 0) - (a.t || 0)), (u) => u.t || 0, useRow) : h('div', { class: 'hs-empty', text: '没有符合筛选的记录。' })) : null,
+      cards.length ? (uses.length ? dayList([...uses].sort((a, b) => (b.t || 0) - (a.t || 0)), (u) => u.t || 0, useRow) : h('div', { class: 'hs-empty', text: '没有符合筛选的记录' })) : null,
     ];
   }
   function skillsSummary() {
@@ -409,7 +418,7 @@
     return { text: `技能用了 ${uses.length - unused} 次 · 指定未用 ${unused} 次 · 读取出错 ${n('read-failed')} 次 · 未分配使用 ${n('unauthorized')} 次`, problems: bad, more: false };
   }
 
-  // ---------- 事件 ----------
+  // ---------- 事件日志 ----------
   function evLine(e) {
     if (e.event === 'watchdog') {
       // 卡住的是派出去的活就挂在那个职位名下，是主控就挂在主控名下
@@ -426,7 +435,8 @@
     if (l) return l;
     if (e.event === 'idle') return { who: mainRole(), text: '已暂停，等待你的消息' };
     if (e.event === 'notification') return { who: mainRole(), text: e.message ? firstLine(e.message, 80) : '发了一条提醒' };
-    return { who: mainRole(), text: `系统记录（${e.event}）` };
+    // 没有中文说法的：英文事件名只放在悬停提示里
+    return { who: mainRole(), text: '其他系统记录', tip: e.event };
   }
   // 和后台「仅看异常」的判断一致（history.mjs 的 eventBad）
   const isBadEvent = (e, l) => l.cls === 'bad' || e.event === 'watchdog';
@@ -436,7 +446,7 @@
     const t = evTime(e);
     const li = h(
       'li',
-      { class: `ev ${l.cls || ''}`, title: new Date(t).toLocaleString('zh-CN') },
+      { class: `ev ${l.cls || ''}`, title: [new Date(t).toLocaleString('zh-CN'), l.tip].filter(Boolean).join(' · ') },
       h('span', { class: 'hc-when', text: clock(t) }),
       whoAv(l.who),
       h('span', { class: 'ev-txt' }, h('b', { text: whoName(l.who) }), l.to ? h('span', { class: 'arrow', text: ' → ' }) : null, l.to ? h('b', { text: whoName(l.to) }) : null, '：', l.text),
@@ -448,12 +458,12 @@
     return clickable(li, () => openCall({ kind: 'job', id: e.job }));
   }
   function eventsView() {
-    const box = stateBox('events', '事件');
+    const box = stateBox('events', '事件日志');
     if (box) return box;
     const list = eventItems();
     const f = st.f;
     const narrowed = f.role || f.engine || f.problems || f.types || f.q.trim();
-    if (!list.length) return h('div', { class: 'hs-empty', text: narrowed ? '没有符合筛选的事件。' : '这段时间没有事件。' });
+    if (!list.length) return h('div', { class: 'hs-empty', text: narrowed ? '没有符合筛选的事件' : '这段时间没有事件' });
     return [dayList(list, ({ e }) => evTime(e), eventRow), moreBtn('events')];
   }
   function eventsSummary() {
@@ -466,74 +476,22 @@
     return { text: d.next ? `已列出 ${n} 条事件，还有更早的 · ${bad} 条出问题` : `共 ${n} 条事件 · ${bad} 条出问题`, problems: bad, more: !!d.next };
   }
 
-  // ---------- 上下文 ----------
-  function ctxRow(x) {
-    const p = pctOf(x) ?? x.pct;
-    const r = x.kind === 'job' ? callRole(x) : mainRole();
-    const word = ctxWord(p);
-    const li = h(
-      'li',
-      { class: 'cx' + (p >= 90 ? ' s-bad' : p >= 80 ? ' s-warn' : '') },
-      h(
-        'div',
-        { class: 'cx-who' },
-        avatar(r),
-        h(
-          'div',
-          {},
-          h('b', { text: x.kind === 'session' ? '主控对话' : `${callName(x)}的外派任务` }),
-          h('small', { text: [x.project || '未归属项目', x.kind === 'job' ? x.id : null, x.t ? `${ago(x.t)}的数据` : null].filter(Boolean).join(' · ') }),
-        ),
-      ),
-      h(
-        'div',
-        { class: 'cx-bar' },
-        p == null
-          ? h('div', { class: 'hd-none', text: '暂无上下文记录' })
-          : [
-              h('div', { class: 'meter', role: 'img', 'aria-label': `已用 ${p}%` }, h('i', { style: { width: Math.min(100, p) + '%', background: ctxColor(p) } })),
-              h('div', { class: 'cx-num' }, h('span', {}, '已用 ', h('b', { text: `${p}%` }), word ? h('span', { class: 'cx-word', text: ` · ${word}` }) : null), h('span', { text: `${tok(x.used)} / ${tok(x.window)}` })),
-            ],
-      ),
-    );
-    if (x.kind !== 'job') return li;
-    li.classList.add('clickable');
-    return clickable(li, () => openCall({ kind: 'job', id: x.id }));
-  }
-  function contextsView() {
-    const box = stateBox('contexts', '上下文');
-    if (box) return box;
-    // 没记录的排在最后
-    const items = [...st.data.contexts.items].sort((a, b) => (pctOf(b) ?? -1) - (pctOf(a) ?? -1));
-    if (!items.length) return h('div', { class: 'hs-empty', text: '现在没有开着的对话，也没有进行中的外派任务。' });
-    return h('ul', { class: 'hs-list cx-list' }, items.map(ctxRow));
-  }
-  function contextsSummary() {
-    const items = st.data.contexts?.items;
-    if (!items) return null;
-    const hi = items.filter((x) => pctOf(x) >= 80).length;
-    // 后台列的是每个项目最近的一个主控对话（不管还开没开着）和进行中的外派任务
-    return { text: `各项目最近的对话和进行中的外派任务，共 ${items.length} 个 · ${hi} 个用量偏高（≥ 80%）`, problems: hi, more: false };
-  }
-
   // ---------- 读接口 ----------
   // 筛选条件都传给后台（后台筛完再分页）；技能记录的搜索和点中的技能卡在页面上筛
   function keyOf(view) {
     const f = st.f;
     const common = [f.project, f.role, f.engine, f.range, f.problems];
-    if (view === 'calls') return JSON.stringify([...common, f.q.trim()]);
     if (view === 'skills') return JSON.stringify(common);
     if (view === 'events') return JSON.stringify([...common, f.q.trim(), f.types]);
-    return 'contexts';
+    return JSON.stringify([...common, f.q.trim()]);
   }
   function urlFor(view, before) {
     const f = st.f;
     const q = f.q.trim();
     const common = { project: f.project, role: f.role, engine: f.engine, since: since(), problems: f.problems ? 1 : '' };
-    if (view === 'calls') return '/api/history/calls' + qs({ ...common, q, limit: 100, before });
     if (view === 'skills') return '/api/history/skills' + qs(common);
     if (view === 'events') return '/api/history/events' + qs({ ...common, type: f.types, q, limit: 200, before });
-    return '/api/history/contexts';
+    return '/api/history/calls' + qs({ ...common, q, limit: 100, before });
   }
   async function load(view, more = false) {
     const my = ++seqs[view];
@@ -547,10 +505,8 @@
     try {
       const d = await api(urlFor(view, more ? prev.next : null));
       if (my !== seqs[view]) return;
-      if (view === 'calls') st.data.calls = { items: [...(more ? prev.items : []), ...(d.items || [])], next: d.next ?? null };
-      else if (view === 'events') st.data.events = { items: [...(more ? prev.items : []), ...(d.events || [])], next: d.next ?? null };
-      else if (view === 'skills') st.data.skills = { skills: d.skills || [], uses: d.uses || [], items: d.uses || [] };
-      else st.data.contexts = { items: d.items || [] };
+      if (view === 'skills') st.data.skills = { skills: d.skills || [], uses: d.uses || [], items: d.uses || [] };
+      else st.data[view] = { items: [...(more ? prev.items : []), ...((view === 'events' ? d.events : d.items) || [])], next: d.next ?? null };
     } catch (e) {
       if (my !== seqs[view]) return;
       if (more) {
@@ -569,13 +525,13 @@
     const v = st.view;
     const d = st.data[v];
     body.classList.toggle('loading', !!d?.loading && !!d?.items);
-    fill(body, v === 'calls' ? callsView() : v === 'skills' ? skillsView() : v === 'events' ? eventsView() : contextsView());
+    fill(body, v === 'skills' ? skillsView() : v === 'events' ? eventsView() : callsView());
     if (toTop) body.scrollTop = 0;
-    const sum = v === 'calls' ? callsSummary() : v === 'skills' ? skillsSummary() : v === 'events' ? eventsSummary() : contextsSummary();
+    const sum = v === 'skills' ? skillsSummary() : v === 'events' ? eventsSummary() : callsSummary();
     $('histSum').textContent = sum ? sum.text : '';
     $('histSum').hidden = !sum;
     const n = ui.probN;
-    n.hidden = !sum || v === 'contexts';
+    n.hidden = !sum;
     if (sum) n.textContent = `${sum.problems}${sum.more ? '+' : ''}`;
     ui.prob.title = sum ? `${sum.more ? '已列出的里面有' : '有'} ${sum.problems} 条出问题` : '';
     markSel();
@@ -636,7 +592,6 @@
   function syncFilters() {
     const f = st.f;
     const v = st.view;
-    $('histFilters').hidden = v === 'contexts';
     ui.project.value = f.project;
     ui.role.value = f.role;
     ui.engine.value = f.engine;
@@ -646,24 +601,21 @@
     ui.q.placeholder = SEARCH_HINT[v] || '搜索';
     ui.range.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.range === f.range));
     ui.prob.setAttribute('aria-pressed', String(f.problems));
-    document.querySelectorAll('#histTabs button').forEach((b) => {
-      b.classList.toggle('on', b.dataset.hv === v);
-      b.setAttribute('aria-selected', String(b.dataset.hv === v));
-    });
   }
   function setF(patch) {
     Object.assign(st.f, patch);
     if (loadedKey[st.view] !== keyOf(st.view)) load(st.view);
     else render(true);
   }
+  // 换分页（页顶的分页按钮在 app.js，两边共用）：条件没变、读过的直接画出来，不重新读
   function setView(v) {
-    if (st.view === v) return;
+    const changed = st.view !== v;
     st.view = v;
-    if (st.drawer) closeDrawer();
+    if (changed && st.drawer) closeDrawer();
+    syncRecTabs();
     if (loadedKey[v] !== keyOf(v)) load(v);
-    else render(true);
+    else if (changed) render(true);
   }
-  document.querySelectorAll('#histTabs button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.hv)));
 
   // ---------- 详情抽屉 ----------
   function markSel() {
@@ -753,14 +705,14 @@
     const rows = [];
     if (c.kind === 'turn') {
       for (const j of d.dispatched || []) rows.push(linkRow('派出', refOf(j), statusEls(j)));
-      return section('这一轮派出的外派任务', rows.length ? h('div', { class: 'hd-links' }, rows) : h('div', { class: 'hd-none', text: '这一轮没有派出外派任务。' }));
+      return section('这一轮派出的外派任务', rows.length ? h('div', { class: 'hd-links' }, rows) : h('div', { class: 'hd-none', text: '这一轮没有派出外派任务' }));
     }
     const ch = d.chain || {};
     if (ch.dispatchedBy) rows.push(linkRow('派发来源', turnRef(ch.dispatchedBy.session, ch.dispatchedBy.turn)));
     if (ch.parent) rows.push(linkRow('上一轮', refOfId(ch.parent)));
     for (const id of ch.children || []) rows.push(linkRow('后续补充', refOfId(id)));
     for (const id of (ch.sameTask || []).filter((x) => x !== c.id && x !== ch.parent && !(ch.children || []).includes(x))) rows.push(linkRow('同一任务', refOfId(id)));
-    return section('关联', rows.length ? h('div', { class: 'hd-links' }, rows) : h('div', { class: 'hd-none', text: '没有关联的外派任务。' }));
+    return section('关联', rows.length ? h('div', { class: 'hd-links' }, rows) : h('div', { class: 'hd-none', text: '没有关联的外派任务' }));
   }
   function stepsBlock(steps, dr) {
     const errs = steps.filter((s) => !s.ok).length;
@@ -785,7 +737,7 @@
       'section',
       { class: 'hd-sec' },
       h('div', { class: 'block-title' }, h('span', { text: `步骤 · 共 ${steps.length} 步${errs ? `，${errs} 步出错` : ''}` }), h('label', { class: 'hd-only' + (errs ? '' : ' off') }, cb, '只看出错的步骤')),
-      shown.length ? h('ul', { class: 'hd-steps' }, shown.map(row)) : h('div', { class: 'hd-none', text: '暂无操作步骤记录。' }),
+      shown.length ? h('ul', { class: 'hd-steps' }, shown.map(row)) : h('div', { class: 'hd-none', text: '暂无操作步骤记录' }),
     );
   }
   function usageBlock(c) {
@@ -793,7 +745,7 @@
     const cell = (k, v) => h('div', { class: 'hd-u' }, h('small', { text: k }), h('b', { text: v }));
     const p = pctOf(c.context);
     return section(
-      '用量（Token）',
+      '用量',
       h('div', { class: 'hd-usage' }, cell('输入', tok(u?.input)), cell('缓存', tok(u?.cached)), cell('输出', tok(u?.output)), cell('思考', tok(u?.thinking))),
       h(
         'div',
@@ -862,7 +814,7 @@
       h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeDrawer }),
     );
     let bodyKids;
-    if (dr.err) bodyKids = [h('div', { class: 'warn', text: `这一条的详情读取失败：${dr.err}` }), h('div', {}, h('button', { class: 'btn small', type: 'button', text: '再试一次', onclick: fetchDrawer }))];
+    if (dr.err) bodyKids = [h('div', { class: 'warn', text: `这一条的详情读取失败：${dr.err}` }), h('div', {}, h('button', { class: 'btn small', type: 'button', text: '重试', onclick: fetchDrawer }))];
     else if (!dr.d) bodyKids = [h('div', { class: 'hd-none', text: '读取中…' })];
     else {
       const d = dr.d;
@@ -870,7 +822,7 @@
       const acts = [h('button', { class: 'btn small primary', type: 'button', text: '复制排错信息', title: '复制排错信息，可直接粘贴发给主控', onclick: () => copy(d.copyText || '', '已复制排错信息，可直接粘贴发给主控') })];
       if (cc.kind === 'job') {
         if (d.hasDiff) acts.push(h('button', { class: 'btn small', type: 'button', text: '看改动', onclick: () => showDiff({ id: cc.id, kind: cc.engine, mode: cc.mode, role: cc.role, coveringFor: cc.coveringFor }) }));
-        acts.push(h('button', { class: 'btn small', type: 'button', text: cc.status === 'running' ? '打开实时记录' : '打开运行记录', title: '在右边面板打开这项外派任务的运行记录', onclick: () => openJob(cc.id) }));
+        acts.push(h('button', { class: 'btn small', type: 'button', text: cc.status === 'running' ? '看实时记录' : '看运行记录', title: '在右边面板打开这项外派任务的运行记录', onclick: () => openJob(cc.id) }));
       }
       const tags = ptags(cc);
       bodyKids = [
@@ -893,118 +845,172 @@
     markSel();
   }
 
-  // 从技能记录点「哪一单」：切到调用记录并打开那一条
+  // 从技能记录点「查看该次调用」：切到执行记录并打开那一条
   function gotoCall(id) {
     const ref = refOfId(id);
-    st.view = 'calls';
-    if (loadedKey.calls !== keyOf('calls')) load('calls');
-    else render(true);
+    setView('calls');
     openCall(ref);
   }
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || page !== 'history' || !st.drawer) return;
+    if (!document.querySelector('dialog[open]')) closeDrawer();
+  });
 
-  // ---------- 系统检查 ----------
-  async function loadHealth() {
+  // ---------- 系统检查、各项目的对话容量（画在设置窗口的「系统检查」分页里） ----------
+  const SYS_URL = { checks: '/api/history/health', contexts: '/api/history/contexts' };
+  const sys = { box: null, leave: null, sig: '', checks: null, contexts: null }; // checks、contexts：{ items, err }，还没读到时 items 是 null
+  // settings.js 点开那个分页时调，每次都重新读一遍。box：画在哪；leave：点了外派任务要去「记录」页时先关掉设置窗口，不想离开就返回 false
+  function systemCheck(box, leave) {
+    sys.box = box;
+    sys.leave = leave;
+    loadSys('checks');
+    loadSys('contexts');
+  }
+  // 那个分页开着时每 2 秒调一次：正在影响使用的问题（S.health）变了才重画，不请求接口
+  function systemSync() {
+    if (sys.sig !== JSON.stringify(S.health || [])) paintSys();
+  }
+  async function loadSys(what) {
+    const mine = (sys[what] = { items: sys[what]?.items || null });
+    paintSys();
+    let next;
     try {
-      st.health = await api('/api/history/health');
+      const d = await api(SYS_URL[what]);
+      next = { items: (what === 'checks' ? d.checks : d.items) || [] };
     } catch (e) {
-      st.health = { err: e.message };
+      next = { items: null, err: e.message };
     }
-    paintHealthBtn();
-    if (st.healthOpen) renderHealth();
+    // 读的途中又重新读过：只认最后那次
+    if (sys[what] !== mine) return;
+    sys[what] = next;
+    paintSys();
   }
-  const badChecks = () => (st.health?.checks || []).filter((c) => !c.ok);
-  function paintHealthBtn() {
-    const n = badChecks().length;
-    $('healthDot').hidden = !n;
-    $('healthBtn').title = n ? `有 ${n} 项需留意` : st.health?.checks ? '全部正常' : '';
-    $('healthBtn').setAttribute('aria-label', n ? `系统检查，有 ${n} 项需留意` : '系统检查');
-  }
+  // 排最前面的是正在影响使用的问题（/api/state 带的 S.health，左栏「设置」上的红点看的就是它），后面是检查清单，需留意的在前
+  const checkItems = () => [...(S.health || []).map((x) => ({ ...x, ok: false })), ...[...(sys.checks?.items || [])].sort((a, b) => a.ok - b.ok)];
   function healthText() {
-    const list = [...(st.health?.checks || [])].sort((a, b) => a.ok - b.ok);
-    return [`中控系统检查（${whenText(Date.now())}）`, ...list.map((c) => `【${c.ok ? '正常' : '需留意'}】${c.title}${c.detail ? '：' + c.detail : ''}`)].join('\n');
+    const line = (c) => [`【${c.ok ? '正常' : '需留意'}】${c.title}${c.detail ? '：' + c.detail : ''}`, c.fix ? `处理办法：${c.fix}` : '', c.cmd].filter(Boolean).join('\n');
+    return [`中控系统检查（${whenText(Date.now())}）`, ...checkItems().map(line)].join('\n');
   }
-  function renderHealth() {
-    const panel = $('healthPanel');
-    const hs = st.health;
-    let body;
-    if (!hs) body = h('div', { class: 'hd-none', text: '检查中…' });
-    else if (hs.err) body = h('div', { class: 'warn', text: `检查失败：${hs.err}` });
-    else {
-      const list = [...hs.checks].sort((a, b) => a.ok - b.ok);
-      body = h(
-        'ul',
-        { class: 'hk-list' },
-        list.map((c) =>
-          h(
-            'li',
-            { class: 'hk ' + (c.ok ? 'ok' : 'bad') },
-            h('span', { class: 'hk-ic', 'aria-hidden': 'true', text: c.ok ? '✓' : '!' }),
-            h('div', {}, h('div', { class: 'hk-t' }, h('b', { text: c.title }), h('span', { class: 'hk-st', text: c.ok ? '正常' : '需留意' })), c.detail ? h('p', { text: c.detail }) : null),
-          ),
-        ),
-      );
-    }
-    const n = badChecks().length;
-    fill(
-      panel,
+  const checkRow = (c) =>
+    h(
+      'li',
+      { class: 'hk ' + (c.ok ? 'ok' : 'bad') },
+      h('span', { class: 'hk-ic', 'aria-hidden': 'true', text: c.ok ? '✓' : '!' }),
       h(
         'div',
-        { class: 'hk-head' },
-        h('div', {}, h('h3', { text: '系统检查' }), h('small', { text: !hs || hs.err ? '' : n ? `${n} 项需留意，其余正常` : '全部正常' })),
-        h('button', { class: 'btn small', type: 'button', text: '复制检查结果', disabled: !hs?.checks, onclick: () => copy(healthText(), '已复制检查结果') }),
-        h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: closeHealth }),
+        {},
+        h('div', { class: 'hk-t' }, h('b', { text: c.title }), h('span', { class: 'hk-st', text: c.ok ? '正常' : '需留意' })),
+        c.detail ? h('p', { text: c.detail }) : null,
+        c.fix ? h('p', { text: c.fix }) : null,
       ),
-      body,
+    );
+  // 一条对话容量：每个项目最近的一个主控对话（不管还开没开着），或者进行中的外派任务
+  function ctxRow(x) {
+    const p = pctOf(x) ?? x.pct;
+    const job = x.kind === 'job';
+    const word = ctxWord(p);
+    const li = h(
+      'li',
+      { class: 'cx' + (p >= 90 ? ' s-bad' : p >= 80 ? ' s-warn' : ''), title: job ? `编号：${x.id}，点击查看详情` : null },
+      h(
+        'div',
+        { class: 'cx-who' },
+        avatar(job ? callRole(x) : mainRole()),
+        h(
+          'div',
+          {},
+          h('b', { text: x.project || '未归属项目' }),
+          h('small', { text: [job ? `${callName(x)}的外派任务` : '主控对话', x.t ? `${ago(x.t)} 更新` : null].filter(Boolean).join(' · ') }),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'cx-bar' },
+        p == null
+          ? h('div', { class: 'hd-none', text: '暂无上下文记录' })
+          : [
+              h('div', { class: 'meter', role: 'img', 'aria-label': `已用 ${p}%` }, h('i', { style: { width: Math.min(100, p) + '%', background: ctxColor(p) } })),
+              h('div', { class: 'cx-num' }, h('span', {}, '已用 ', h('b', { text: `${p}%` }), word ? h('span', { class: 'cx-word', text: ` · ${word}` }) : null), h('span', { text: `${tok(x.used)} / ${tok(x.window)}` })),
+            ],
+      ),
+    );
+    if (!job) return li;
+    li.classList.add('clickable');
+    return clickable(li, async () => {
+      if ((await sys.leave?.()) !== false) open({ call: { kind: 'job', id: x.id } });
+    });
+  }
+  // 分组的样子和偏好设置里的一样（st-sec，见 settings.css）
+  const sysSection = (title, note, act, ...kids) =>
+    h('section', { class: 'st-sec' }, h('div', { class: 'st-sec-head st-sec-bar' }, h('div', {}, h('h4', { text: title }), note ? h('p', { class: 'st-sec-desc', text: note }) : null), act), ...kids);
+  const sysFail = (text, what) => h('div', { class: 'warn st-fail' }, h('span', { text }), h('button', { class: 'btn small', type: 'button', text: '重试', onclick: () => loadSys(what) }));
+  function paintSys() {
+    if (!sys.box?.isConnected) return;
+    sys.sig = JSON.stringify(S.health || []);
+    const { checks, contexts } = sys;
+    const rows = checkItems();
+    const bad = rows.filter((c) => !c.ok).length;
+    // 复制成没成功写在按钮上：提示条在弹窗底下，看不清
+    const copyBtn = h('button', {
+      class: 'btn small',
+      type: 'button',
+      text: '复制检查结果',
+      disabled: !checks?.items,
+      onclick: async () => {
+        copyBtn.textContent = (await copy(healthText(), '已复制检查结果')) ? '已复制' : '复制失败';
+        setTimeout(() => (copyBtn.textContent = '复制检查结果'), 1800);
+      },
+    });
+    // 用得多的在前，没记录的排在最后
+    const list = [...(contexts?.items || [])].sort((a, b) => (pctOf(b) ?? -1) - (pctOf(a) ?? -1));
+    const high = list.filter((x) => pctOf(x) >= 80).length;
+    fill(
+      sys.box,
+      sysSection(
+        '检查清单',
+        checks?.items ? (bad ? `${bad} 项需留意，其余正常` : '全部正常') : '',
+        copyBtn,
+        rows.length ? h('ul', { class: 'hk-list' }, rows.map(checkRow)) : null,
+        checks?.err ? sysFail(`检查失败：${checks.err}`, 'checks') : checks?.items ? null : h('div', { class: 'hd-none', text: '检查中…' }),
+      ),
+      sysSection(
+        '对话容量',
+        contexts?.items ? `各项目最近的对话和进行中的外派任务，共 ${list.length} 个 · ${high} 个用量偏高（≥ 80%）` : '',
+        null,
+        contexts?.err
+          ? sysFail(`读取失败：${contexts.err}`, 'contexts')
+          : !contexts?.items
+            ? h('div', { class: 'hd-none', text: '读取中…' })
+            : list.length
+              ? h('ul', { class: 'cx-list' }, list.map(ctxRow))
+              : h('div', { class: 'hd-none', text: '暂无对话和外派任务的上下文记录' }),
+      ),
     );
   }
-  function closeHealth() {
-    st.healthOpen = false;
-    $('healthPanel').hidden = true;
-    $('healthBtn').setAttribute('aria-expanded', 'false');
-  }
-  $('healthBtn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (st.healthOpen) return closeHealth();
-    st.healthOpen = true;
-    $('healthPanel').hidden = false;
-    $('healthBtn').setAttribute('aria-expanded', 'true');
-    renderHealth();
-    loadHealth();
-  });
-  document.addEventListener('click', (e) => {
-    if (st.healthOpen && !$('healthPanel').contains(e.target)) closeHealth();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || page !== 'history') return;
-    if (document.querySelector('dialog[open]')) return;
-    if (st.healthOpen) closeHealth();
-    else if (st.drawer) closeDrawer();
-  });
 
   // ---------- 进出 ----------
-  // 打开历史页。opts.project：只看这个项目（'' 是全部）；opts.call：顺带打开这一条的详情
+  // 打开「记录」页里的这三个分页。opts.view：哪一个（calls / events / skills，不写就是上次看的那个）；
+  // opts.project：只看这个项目（'' 是全部）；opts.call：到执行记录，顺带打开这一条的详情
   function open(opts = {}) {
     if (opts.project !== undefined) st.f.project = opts.project || '';
-    if (opts.call) {
-      st.view = 'calls';
-      pendingCall = opts.call;
-    }
+    const v = opts.call ? 'calls' : VIEWS.includes(opts.view) ? opts.view : st.view;
+    // 已经在这几个分页里、只是换一个：不用整页重来
+    if (page === 'history' && !opts.call) return setView(v);
+    st.view = v;
+    pendingCall = opts.call || null;
     showPage('history');
   }
   // showPage('history') 调这个：每次进来都按当前筛选重新读
   function enter() {
     buildOptions();
     for (const k of Object.keys(loadedKey)) delete loadedKey[k];
-    closeHealth();
     if (pendingCall) {
       const ref = pendingCall;
       pendingCall = null;
       openCall(ref);
     } else if (st.drawer) closeDrawer();
     load(st.view);
-    loadHealth();
   }
-  $('historyBtn').addEventListener('click', () => open());
   buildFilters();
   // 每 2 秒的刷新只用来更新筛选里的项目和职位，不请求历史接口
   function update() {
@@ -1012,5 +1018,5 @@
     buildOptions();
     syncFilters();
   }
-  views.history = { open, enter, update };
+  views.history = { open, enter, update, tab: () => st.view, systemCheck, systemSync };
 })();
