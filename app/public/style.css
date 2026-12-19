@@ -786,7 +786,7 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .tg-input { width: 100%; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 400; }
 .member.clickable:hover { background: var(--hover); }
 .member .av { width: 34px; height: 34px; grid-row: 1 / span 2; }
-.member .mn { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.member .mn { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; } /* 名字不折行，放不下时先缩模型名 */
 .member .mn small { font-weight: 400; color: var(--ink3); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member .ms { font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .member.busy .ms { color: var(--st-doing); }

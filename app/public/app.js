@@ -1609,7 +1609,8 @@ function renderTeam(force) {
       { class: 'member ' + (team.edit ? 'editing' : 'clickable'), 'data-role': r.id,
         ...(team.edit ? {} : { tabindex: '0', role: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'memberPop' }) },
       h('span', { class: 'member-face' }, face),
-      h('div', { class: 'mn' }, r.name, h('small', { text: prettyModel(r.model) })),
+      // 一行放不下时先去掉模型名后面的「（深度思考）」，完整的名字在弹窗里
+      h('div', { class: 'mn' }, r.name, h('small', { text: prettyModel(r.model).replace(/（[^（）]*）$/, '') })),
       h('div', { class: 'ms' }),
     );
     update(li, r);
