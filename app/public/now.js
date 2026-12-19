@@ -82,13 +82,13 @@ function dispatchCards(jobs) {
     if (running.length) {
       const lines = running.slice(0, 2).map((j) =>
         j.retrying && j.netRetryAt ? `${jobWorkerName(j)}：${j.statusNote}` : j.status === 'queued'
-          ? `${jobWorkerName(j)}${coverText(j)}${queueText(j)}${j.taskId ? `（${j.taskId}）` : ''}`
-          : `${jobWorkerName(j)}${coverText(j)}在${jobKindBase(j)}${j.taskId ? `（${j.taskId}）` : ''}`,
+          ? `${jobWorkerName(j)}${coverSuffix(j)}（${queueText(j)}${j.taskId ? `，${j.taskId}` : ''}）`
+          : `${jobWorkerName(j)}${coverSuffix(j)}正在${jobKindBase(j)}${j.taskId ? `（${j.taskId}）` : ''}`,
       );
       if (running.length > 2) lines.push(`还有 ${running.length - 2} 项外派任务在进行或排队`);
       out.push(h('div', { class: 'say-sub', text: `外派：${lines.join('；')}。` }));
     }
-    if (waitCount) out.push(h('div', { class: 'say-sub wt', text: `有 ${waitCount} 件事待你处理。` }));
+    if (waitCount) out.push(h('div', { class: 'say-sub wt', text: `有 ${waitCount} 件事等你处理。` }));
     if (p.state === 'off') out.push(h('div', { class: 'say-sub', text: '下一步：在 Claude 桌面软件中打开本项目文件夹并开始对话，主控就会自动接入。' }));
     return out;
   }
@@ -111,7 +111,7 @@ function dispatchCards(jobs) {
           class: 'route-fold',
           type: 'button',
           title: done.map((t) => t.id).join('、'),
-          text: showDone ? '收起已完成的任务' : `✓ 已完成 ${done.length} 项 · 点开查看`,
+          text: showDone ? '收起已完成' : `已完成 ${done.length} 项 ▾`,
           onclick: () => {
             showDone = !showDone;
             render();
@@ -206,7 +206,7 @@ function dispatchCards(jobs) {
         'div',
         { class: 'sess-h' },
         h('b', { text: sessionLabel(s, 20), title: sessionLabel(s) }),
-        c ? h('small', { text: `上下文 ${Math.round(c.used)}%` }) : null,
+        c ? h('small', { text: `对话容量 ${Math.round(c.used)}%` }) : null,
         h('span', { class: `pill2 ${s.approval ? 'needs' : s.state}`, text: sessionStateText(s) }),
       ),
       ...list.slice(0, 2).map(taskBtn),
@@ -267,7 +267,7 @@ function dispatchCards(jobs) {
           'div',
           { class: 'acts' },
           h('button', { class: 'btn small', type: 'button', text: '看详情', onclick: () => openJob(j.id) }),
-          t ? h('button', { class: 'btn small', type: 'button', text: '看这件事的进程', onclick: () => openProcess(t.id) }) : null,
+          t ? h('button', { class: 'btn small', type: 'button', text: '看任务进程', onclick: () => openProcess(t.id) }) : null,
         ),
       );
     }
@@ -282,7 +282,7 @@ function dispatchCards(jobs) {
         'div',
         { class: 'acts' },
         h('button', { class: 'btn small', type: 'button', text: '看实时记录', onclick: () => openJob(j.id) }),
-        t ? h('button', { class: 'btn small', type: 'button', text: '看这件事的进程', onclick: () => openProcess(t.id) }) : null,
+        t ? h('button', { class: 'btn small', type: 'button', text: '看任务进程', onclick: () => openProcess(t.id) }) : null,
       ),
     );
   }
@@ -293,13 +293,13 @@ function dispatchCards(jobs) {
     return h(
       'button',
       { class: 'box2 live', type: 'button', onclick: () => openProcess(t.id) },
-      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: `${ago(t.updated)}更新` })), h('span', { class: 'pill2 working', text: '进行中' })),
+      h('div', { class: 'who' }, avatar(r), h('div', {}, h('b', { text: r?.name || '' }), h('small', { text: `${ago(t.updated)} 更新` })), h('span', { class: 'pill2 working', text: '进行中' })),
       h('div', { class: 'ttl static' }, h('span', { class: 'id', text: t.id }), t.title),
     );
   }
 
   function doneCard(j, count) {
-    const meta = cardMeta(j, count, j.taskId, `${ago(j.ended || j.started)}${j.status === 'done' ? '提交' : '结束'}`);
+    const meta = cardMeta(j, count, j.taskId, `${ago(j.ended || j.started)} ${j.status === 'done' ? '提交' : '结束'}`);
     const bits = [];
     if (j.mustFix != null) bits.push(j.mustFix ? `${j.mustFix} 项必改` : '没有必改项');
     if (j.suggestions) bits.push(`${j.suggestions} 条建议`);
@@ -329,7 +329,7 @@ function dispatchCards(jobs) {
       'button',
       { class: 'box2 mini', type: 'button', onclick: () => (j.taskId ? openProcess(j.taskId) : openJob(j.id)) },
       h('div', { class: 'who' }, avatar(jobWorker(j)), h('div', {}, h('b', { text: jobWorkerName(j) }), h('small', { text: meta })), h('span', { class: `pill2 ${st[0]}`, text: st[1] })),
-      bits.length || j.summary ? h('div', { class: 'meta', text: bits.length ? bits.join('，') : firstLine(j.summary, 90) }) : null,
+      bits.length || j.summary ? h('div', { class: 'meta', text: bits.length ? bits.join('，') : firstLine(plainText(j.summary), 90) }) : null,
     );
   }
 
@@ -340,29 +340,18 @@ function dispatchCards(jobs) {
       const s = multiSession(p) ? sessionOf(p, a.session) : null;
       items.push(h('div', { class: 'box2 ask' }, h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: '主控等你批准' }), h('small', { text: `${s ? `「${sessionLabel(s, 16)}」 · ` : ''}在 Claude 桌面软件里批准 · ${ago(a.since)}` }))), a.message ? h('div', { class: 'meta', text: firstLine(a.message, 120) }) : null));
     }
-    // 「主控等你批准」的待处理和上面的待批准是同一件事，不重复列
-    for (const it of S.inbox.filter((i) => i.project === p.name && !String(i.key || '').startsWith('claude-wait:'))) {
+    // 「主控等你批准」的待处理和上面的待批准是同一件事，不重复列；其余复用 app.js 共用部件，项目里也能直接点按钮、回复、展开全文
+    for (const it of openInbox().filter((i) => i.project === p.name && !String(i.key || '').startsWith('claude-wait:'))) {
+      const acts = [...inboxChoiceButtons(it), inboxLinkButton(it, true), inboxResolveButton(it)].filter(Boolean);
       items.push(
         h(
           'div',
-          { class: 'box2 ask' },
+          { class: 'box2 ask inbox-item', 'data-inbox-id': it.id },
           h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: it.source === 'zk' ? '中控提醒你' : '主控问你' }), h('small', { text: ago(it.createdAt || it.created) + (it.relayedAt ? ' · 总秘书已转告' : '') }))),
           h('div', { class: 'ttl static', text: it.title }),
-          it.detail ? h('div', { class: 'meta', text: firstLine(it.detail, 160) }) : null,
-          h(
-            'div',
-            { class: 'acts' },
-            h('button', {
-              class: 'btn small',
-              type: 'button',
-              text: '已处理',
-              onclick: async () => {
-                await api(`/api/inbox/${enc(it.id)}/resolve`, { method: 'POST' });
-                toast('已标为已处理');
-                refresh();
-              },
-            }),
-          ),
+          inboxDetail(it, 'meta'),
+          it.canReply ? inboxReplyBox(it, 'now') : null,
+          acts.length ? h('div', { class: 'acts' }, ...acts) : null,
         ),
       );
     }
@@ -379,23 +368,26 @@ function dispatchCards(jobs) {
     return items;
   }
 
-  // 团队共享上下文：每项外派任务结束记一条，谁接手（包括额度用完换上来的）都从这里接着做
+  // 交接记录（原共享上下文）：每项外派任务结束记一条，谁接手（包括额度用完换上来的）都从这里接着做
   function sharedContext() {
     const rows = (MON.context || []).slice(-6).reverse();
-    if (!rows.length) return h('div', { class: 'hud-empty', text: '外派任务做完一项就记一条，换人接着做时从这里接上。' });
+    if (!rows.length) return h('div', { class: 'hud-empty', text: '外派任务做完一项就记一条，换人接着做时从这里接上' });
     return h(
       'ul',
       { class: 'recent' },
       rows.map((e) => {
         if (e.kind === 'handoff') {
           const who = roleRef(e.role)?.name || e.role?.name || engineText(e.engine);
-          return h('li', { title: e.handoff }, h('span', { class: 'when', text: hhmm(e.t) }), h('span', { text: `${who}写了交接：${firstLine(e.handoff, 60)}` }));
+          const handoff = plainText(e.handoff || '').trim().replace(/。；还剩/g, '；还剩');
+          return h('li', { title: handoff }, h('span', { class: 'when', text: hhmm(e.t) }), h('span', { text: `${who}写了交接：${firstLine(handoff, 60)}` }));
         }
         const j = { ...e, kind: e.engine };
-        const who = isCover(j) ? jobWorkerName(j) + coverText(j) : roleRef(e.role)?.name || e.role?.name || engineText(e.engine);
-        const tail = [e.summary, e.open ? '还剩：' + e.open : ''].filter(Boolean).join('；');
+        const who = isCover(j) ? jobWorkerName(j) + coverSuffix(j) : roleRef(e.role)?.name || e.role?.name || engineText(e.engine);
+        const sum = plainText(e.summary || '').trim().replace(/[。；;]+$/, '');
+        const open = plainText(e.open || '').trim();
+        const tail = [sum, open ? '还剩：' + open : ''].filter(Boolean).join('；').replace(/。；还剩/g, '；还剩');
         return h('li', { title: tail }, h('span', { class: 'when', text: hhmm(e.t) }),
-          h('span', { text: `${who}「${firstLine(e.task, 24)}」${e.status === 'done' ? '完成' : '没做完'}${tail ? '：' + firstLine(tail, 60) : ''}` }));
+          h('span', { text: `${who}「${firstLine(plainText(e.task), 24)}」${e.status === 'done' ? '完成' : '没做完'}${tail ? '：' + firstLine(tail, 60) : ''}` }));
       }),
     );
   }
@@ -424,7 +416,7 @@ function dispatchCards(jobs) {
     const waits = waitCol(p);
     const done = T.tasks.filter((t) => t.status === 'done').length;
     const next = nextList();
-    fill(
+    keepReplyFocus(() => fill(
       root,
       h('div', { class: 'now-banner' }, h('div', { class: 'now-say' }, sentence(p, running.map(({ j }) => j), waits.length)), T.tasks.length ? h('div', { class: 'frac' }, h('b', { text: `${done} / ${T.tasks.length}` }), h('small', { text: '任务已完成' })) : null),
       route(T.tasks),
@@ -436,7 +428,7 @@ function dispatchCards(jobs) {
           {},
           h('div', { class: 'col-h' }, h('span', { text: '主控' })),
           mainBox(p),
-          h('div', { class: 'col-h', style: { marginTop: '14px' } }, h('span', { text: '共享上下文' }), h('span', { text: MON.context?.length ? `最近 ${Math.min(6, MON.context.length)} 件` : '' })),
+          h('div', { class: 'col-h', style: { marginTop: '14px' } }, h('span', { text: '交接记录' }), h('span', { text: MON.context?.length ? `最近 ${Math.min(6, MON.context.length)} 件` : '' })),
           sharedContext(),
         ),
         h(
@@ -448,13 +440,13 @@ function dispatchCards(jobs) {
           ...helpers.map(helperCard),
           recent.length ? h('h3', { class: 'dispatch-heading', text: '最近 6 小时' }) : null,
           ...recent.map(({ j, count }) => doneCard(j, count)),
-          running.length || helpers.length || recent.length ? null : h('div', { class: 'hud-empty', text: '暂无外派任务。' }),
+          running.length || helpers.length || recent.length ? null : h('div', { class: 'hud-empty', text: '暂无外派任务' }),
         ),
         h(
           'section',
           {},
-          h('div', { class: 'col-h' }, h('span', { text: '待你处理' }), h('span', { text: waits.length ? `${waits.length} 件` : '' })),
-          ...(waits.length ? waits : [h('div', { class: 'hud-empty', text: '暂无待处理事项。' })]),
+          h('div', { class: 'col-h' }, h('span', { text: '等你处理' }), h('span', { text: waits.length ? `${waits.length} 件` : '' })),
+          ...(waits.length ? waits : [h('div', { class: 'hud-empty', text: '没有等你处理的事' })]),
           next ? h('div', { class: 'col-h', style: { marginTop: '14px' } }, h('span', { text: '接下来' })) : null,
           next,
         ),
@@ -465,16 +457,18 @@ function dispatchCards(jobs) {
         h('div', { class: 'col-h' }, h('span', { text: '动态' }), h('button', { class: 'link', type: 'button', text: '全部动态', onclick: openFeedPanel })),
         feedList(feedItems(MON.events, 10, importantEvent)),
       ),
-    );
+    ));
   }
 
   let sig = '';
   async function update(force) {
     if (!visible) return;
     await loadFeed();
+    if (replyComposing(root)) return;
     const p = currentProject();
     const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.kind, j.coveringFor, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, j.queueReason, j.statusNote, recentJob(j)]);
-    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, S.inbox.map((i) => [i.id, i.relayedAt]), MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face])]);
+    const waits = openInbox().filter((i) => i.project === p?.name).map((i) => [i.id, i.title, i.detail, i.relayedAt, i.jobId, !!i.canReply, i.options || [], (i.choices || []).map((c) => [c.label, c.action, c.kind, c.engine])]);
+    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, waits, MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face])]);
     if (s !== sig || force) {
       sig = s;
       render();

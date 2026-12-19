@@ -1,5 +1,6 @@
 'use strict';
-// 全局总览首页：打开中控先看所有项目情况，只放三块——等你定的、正在跑或卡住的、刚做完的（24 小时内）。
+// 全局总览首页：打开中控先看所有项目情况，只放三块——等你处理、进行中或已卡住、刚做完的（24 小时内）。
+// 待处理就在「等你处理」里处理完：点选项、回复、看全文、去看看 / 看记录、已处理（部件在 app.js，和项目页「当前进展」共用）。
 // 所有来自后台和文件的文字一律使用 textContent（h() 的 text），不拼 innerHTML。
 (() => {
   const DAY_MS = 24 * 3600000;
@@ -16,6 +17,7 @@
   };
   let loadSeq = 0;
   let lastSig = '';
+  let revealId = null; // 从通知或链接点进来要看的那条待处理：画出来后滚到眼前，只滚一次
 
   // 从 /api/state 里抽和任务图相关的变化信号，有变动时立刻重拉 /api/overview，平时按 10 秒节流
   function taskHint() {
@@ -87,8 +89,7 @@
   }
 
   function collectModel(now) {
-    const waiting = (S.inbox || [])
-      .filter((it) => it && (!it.status || it.status === 'open'))
+    const waiting = openInbox()
       .map((it) => ({ it, ts: inboxTimeMs(it) }))
       .sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
 
@@ -178,8 +179,9 @@
         it.title,
         it.detail,
         it.relayedAt,
+        it.jobId,
         ts != null ? waitTimeText(ts, now) : '',
-        (it.choices || []).map((c) => [c.label, c.action]),
+        (it.choices || []).map((c) => [c.label, c.action, c.kind, c.engine, c.decisionId]),
         !!it.canReply,
         it.options || [],
       ]),
@@ -222,10 +224,10 @@
 
   function renderSummary(counts) {
     const parts = [];
-    if (counts.wait) parts.push(`${counts.wait} 件事等你定`);
-    if (counts.running) parts.push(`${counts.running} 个在跑`);
-    if (counts.queued) parts.push(`${counts.queued} 个排队`);
-    if (counts.blocked) parts.push(`${counts.blocked} 个卡住`);
+    if (counts.wait) parts.push(`${counts.wait} 件事等你处理`);
+    if (counts.running) parts.push(`${counts.running} 件在跑`);
+    if (counts.queued) parts.push(`${counts.queued} 项排队中`);
+    if (counts.blocked) parts.push(`${counts.blocked} 项已卡住`);
 
     const allZero = parts.length === 0;
     const tone = allZero ? 'ok' : counts.blocked ? 'blocked' : counts.wait ? 'wait' : 'running';
@@ -239,26 +241,14 @@
     );
   }
 
+  // 等你处理的一条：选项按钮、直接回复（主控问的、不带按钮的，后台给的 canReply）、去看看 / 看记录、已处理都在这一行里
   function renderWaitRow({ it, ts }, now) {
     const waitTxt = ts != null ? waitTimeText(ts, now) : '';
-    const choices = it.choices?.length ? inboxChoiceButtons(it) : [];
-    // 主控问的、不带按钮的（后台给的 canReply）：快捷回复和输入框，在这里直接回（app.js 的 inboxReplyBox，和待处理面板同一套）
-    const reply = it.canReply ? inboxReplyBox(it, 'ov') : null;
-    const activate = (e) => {
-      e.stopPropagation();
-      goTo({ inbox: it.id, flash: true });
-    };
+    const flash = inboxFlash(it);
+    const acts = [...inboxChoiceButtons(it), inboxLinkButton(it), inboxResolveButton(it)].filter(Boolean);
     return h(
       'li',
-      {
-        class: 'ov-row is-wait clickable',
-        'data-inbox-id': it.id,
-        tabindex: '0',
-        role: 'button',
-        title: '点击打开待处理查看详情',
-        onclick: activate,
-        onkeydown: rowKeyHandler(activate),
-      },
+      { class: `ov-row is-wait inbox-item${flash?.cls || ''}`, style: flash?.style, 'data-inbox-id': it.id },
       h(
         'div',
         { class: 'ov-main' },
@@ -270,9 +260,9 @@
           it.relayedAt ? h('span', { class: 'ov-tag-muted', text: '总秘书已转告' }) : null,
         ),
         h('div', { class: 'ov-title', text: it.title || '待处理事项' }),
-        it.detail ? h('div', { class: 'ov-detail', text: firstLine(it.detail, 140) }) : null,
-        choices.length ? h('div', { class: 'ov-acts' }, ...choices) : null,
-        reply,
+        inboxDetail(it, 'ov-detail'),
+        it.canReply ? inboxReplyBox(it, 'ov') : null,
+        acts.length ? h('div', { class: 'ov-acts' }, acts) : null,
       ),
     );
   }
@@ -346,7 +336,7 @@
           queued
             ? h('span', { class: 'ov-badge is-queued', text: queueText(j) })
             : h('span', { class: 'ov-badge is-running' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), '进行中'),
-          h('span', { class: 'tag', text: j.project || '通用' }),
+          h('span', { class: 'tag', text: j.project || '未归属项目' }),
           h('span', { class: 'ov-who', text: jobWorkerName(j) + coverSuffix(j) }),
         ),
         h('div', { class: 'ov-title' }, j.taskId ? h('span', { class: 'ov-id', text: j.taskId }) : null, titleText),
@@ -416,7 +406,7 @@
           'div',
           { class: 'ov-meta' },
           h('span', { class: 'ov-badge is-done', text: '已采纳' }),
-          h('span', { class: 'tag', text: j.project || '通用' }),
+          h('span', { class: 'tag', text: j.project || '未归属项目' }),
           h('span', { class: 'ov-who', text: jobWorkerName(j) + coverSuffix(j) }),
         ),
         h('div', { class: 'ov-title' }, j.taskId ? h('span', { class: 'ov-id', text: j.taskId }) : null, titleText),
@@ -439,6 +429,22 @@
       items.length
         ? h('ul', { class: 'ov-list' }, ...items)
         : h('div', { class: 'ov-empty', text: empty }),
+    );
+  }
+
+  // 第一次用、一个项目都没有：告诉他下一步做什么（样子同项目页的空卡片）
+  function renderGuide() {
+    return h(
+      'div',
+      { class: 'card-empty' },
+      h(
+        'div',
+        { class: 'empty-card' },
+        h('div', { class: 'empty-faces' }, teamFaces()),
+        h('h2', { text: '还没有项目' }),
+        h('p', { text: '点「新建项目」创建一个，或者直接把已有文件夹加入中控。' }),
+        h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '新建项目', onclick: () => openNewProject() })),
+      ),
     );
   }
 
@@ -502,6 +508,12 @@
     if (!force && sig === lastSig) return;
     lastSig = sig;
 
+    if (!m.projectCount && !m.waiting.length && !m.activeItems.length && !m.recentDone.length) {
+      if (sub) sub.textContent = '';
+      fill(body, renderGuide());
+      return;
+    }
+
     if (sub) sub.textContent = m.projectCount ? `共 ${m.projectCount} 个项目` : '还没有项目';
 
     const prevScroll = body.scrollTop;
@@ -511,14 +523,14 @@
       renderSummary(m.counts),
       renderSection({
         cls: 'ov-sec-wait',
-        title: '等你定的',
+        title: '等你处理',
         count: m.waiting.length,
-        empty: '没有要你定的事',
+        empty: '没有等你处理的事',
         items: m.waiting.map((w) => renderWaitRow(w, now)),
       }),
       renderSection({
         cls: 'ov-sec-active',
-        title: '正在跑或卡住的',
+        title: '进行中或已卡住',
         count: m.activeItems.length,
         empty: '当前没有进行中或已卡住的任务',
         items: m.activeItems.map((x) => renderActiveRow(x, m.taskMap)),
@@ -532,7 +544,18 @@
         items: m.recentDone.map(renderDoneRow),
       }),
     ));
-    body.scrollTop = prevScroll;
+    const target = revealId && [...body.querySelectorAll('[data-inbox-id]')].find((el) => el.dataset.inboxId === revealId);
+    if (target) {
+      revealId = null;
+      target.scrollIntoView({ block: 'center' });
+    } else body.scrollTop = prevScroll;
+  }
+
+  // 从通知或链接点进来（goTo 的 inbox）：重画一遍（展开、闪一下），滚到那一条；总览还没读回来就等画出来再滚
+  function reveal(id) {
+    revealId = id;
+    lastSig = '';
+    render(true);
   }
 
   async function load({ force = false } = {}) {
@@ -547,6 +570,8 @@
       st.offline = false;
       st.fetchedAt = Date.now();
       render();
+      // 右栏的成员也看这份任务（全局页按全部项目算）：读到新的马上跟着画，和这里的「N 件在跑」对得上
+      if (st.seenState && hudAll()) renderTeam();
     } catch (e) {
       if (seq !== loadSeq) return;
       st.err = e.message;
@@ -564,10 +589,11 @@
     return load({ force: true });
   }
 
+  // 别的全局页（团队、会议室、用量报表、记录）也照样读：右栏按全部项目算，要用各项目的任务；项目页用不到，不读
   function update() {
     st.seenState = true;
     st.offline = false;
-    if (page !== 'overview') return;
+    if (!hudAll()) return;
     if (st.data) render();
     const hint = taskHint();
     const hintChanged = st.stateHint !== '' && hint !== st.stateHint;
@@ -584,5 +610,6 @@
 
   $('overviewBtn').addEventListener('click', () => showPage('overview'));
   buildHead();
-  views.overview = { enter, update, offline };
+  // tasks：各项目任务图里进行中、已卡住、24 小时内做完的（还没读到是 null），右栏和成员弹窗在全局页用
+  views.overview = { enter, update, offline, reveal, tasks: () => st.data?.tasks || null };
 })();

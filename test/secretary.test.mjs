@@ -495,9 +495,9 @@ test('带动作按钮的待处理：zk inbox 列出按钮与序号，answer 拒�
   });
   assert.ok(dec.inboxId);
   const inboxOut2 = runZk(f, ['inbox']);
-  assert.match(inboxOut2.stdout, /0:\s*推翻/);
+  assert.match(inboxOut2.stdout, /0:\s*撤回/);
   assert.match(inboxOut2.stdout, /1:\s*知道了/);
-  assert.equal(runZk(f, ['inbox', 'answer', dec.inboxId, '推翻']).status, 1);
+  assert.equal(runZk(f, ['inbox', 'answer', dec.inboxId, '撤回']).status, 1);
   assert.equal(C.getInbox(dec.inboxId).status, 'open');
 
   const chooseRev = runZk(f, ['inbox', 'choose', dec.inboxId, '0']);

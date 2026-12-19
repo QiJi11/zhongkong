@@ -60,7 +60,7 @@ function roleAvatars(roles, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '55';
+export const ZK_VERSION = '56';
 export const STARTED_AT = Date.now();
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
@@ -797,7 +797,7 @@ async function handleApi(req, res, url) {
     }
   }
 
-  // 待处理里点了选项（比如额度快用完时「交给小时工」、7 天额度暂停时「继续」、大决定「推翻」「知道了」）：照选的做，再把这一条标成已处理
+  // 待处理里点了选项（比如额度快用完时「交给小时工」、7 天额度暂停时「继续」、大决定「撤回」「知道了」）：照选的做，再把这一条标成已处理
   if (parts[1] === 'inbox' && parts[2] && parts[3] === 'choose' && method === 'POST') {
     try {
       // expect：页面上点的那个按钮。这一条在后台刚重画过、同一个序号换成了别的按钮，就回 409 不执行

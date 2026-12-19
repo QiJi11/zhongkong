@@ -587,7 +587,7 @@
         ? h(
             'ul',
             { class: 'rp-tips' },
-            tips.map((t) => h('li', {}, h('span', { text: polishCopy(t.text) }), t.ref_id ? h('button', { class: 'link', type: 'button', text: '去历史查看', onclick: () => gotoRef(r, t.ref_id) }) : null)),
+            tips.map((t) => h('li', {}, h('span', { text: polishCopy(t.text) }), t.ref_id ? h('button', { class: 'link', type: 'button', text: '去记录查看', onclick: () => gotoRef(r, t.ref_id) }) : null)),
           )
         : h('p', { class: 'rp-none left', text: r.kind === 'daily' ? '这一天用得很省，没发现明显浪费。' : '这 7 天用得很省，没发现明显浪费。' }),
     );

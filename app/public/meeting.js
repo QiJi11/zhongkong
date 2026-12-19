@@ -389,7 +389,7 @@
       h(
         'details',
         { class: 'mt-brief', open: !m.fallback },
-        h('summary', {}, h('b', { text: '会前简报' }), h('span', { class: 'mt-brief-sub', text: '中控根据主控对话、团队共享上下文和任务图整理，参会代表都看过' })),
+        h('summary', {}, h('b', { text: '会前简报' }), h('span', { class: 'mt-brief-sub', text: '中控根据主控对话、交接记录和任务图整理，参会代表都看过' })),
         notes.map((text) => h('div', { class: 'mt-brief-note', text })),
         h('div', { class: 'mt-text', text: String(m.text || '') }),
       ),
@@ -1009,12 +1009,12 @@
       // 没有开着的会时，空白页中间已经有「发起紧急会议」，顶栏不再放一个
       const hasOpen = (M.list || M.open).some((x) => x.status !== 'ended');
       return patch(ui.head, 'lobby' + hasOpen, () => [
-        h('div', { class: 'head-title' }, h('h1', { text: '紧急会议' })),
+        h('div', { class: 'head-title' }, h('h1', { text: '会议室' })),
         h('div', { class: 'head-acts' }, hasOpen ? h('button', { class: 'btn primary', type: 'button', text: '发起紧急会议', onclick: () => startDialog() }) : null),
       ]);
     }
     const m = R?.meta;
-    if (!m) return patch(ui.head, 'loading', () => [h('div', { class: 'head-title' }, h('h1', { text: '紧急会议' }))]);
+    if (!m) return patch(ui.head, 'loading', () => [h('div', { class: 'head-title' }, h('h1', { text: '会议室' }))]);
     const ph = phase();
     patch(ui.head, JSON.stringify([R.id, ph, m.topic, m.project]), () => headParts(m, ph));
     // 会变的部分原地改，不重画按钮

@@ -683,7 +683,7 @@
       h('div', { class: 'sb-wait-meta', text: metaText }),
     ];
     const stagStyle = stagIdx != null ? { '--i': stagIdx } : undefined;
-    // 带按钮的（顶班、继续、推翻…）照旧点开主窗口去点
+    // 带按钮的（顶班、继续、撤回…）照旧点开主窗口去点
     if (!it.canReply) {
       return h('button', { class: 'sb-wait sb-stag', type: 'button', style: stagStyle, title: tip, onclick: () => openInMain(it.link) }, ...head);
     }

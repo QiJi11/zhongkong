@@ -1,4 +1,4 @@
-/* 全局总览首页：一句话总结 + 三块（等你定的、正在跑或卡住的、刚做完的）。
+/* 全局总览首页：一句话总结 + 三块（等你处理、进行中或已卡住、刚做完的）。
    颜色一律用 style.css 开头 :root 里的变量，自动适配浅色与深色模式。 */
 
 .ov-scroll {
@@ -279,6 +279,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 「等你处理」的说明照原样换行显示，长的由「展开」控制（app.js 的 inboxDetail），不截断 */
+.ov-row.is-wait .ov-detail {
+  overflow: visible;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 
 .ov-acts {
   display: flex;
@@ -286,7 +292,7 @@
   gap: 6px;
   margin-top: 4px;
 }
-/* 「等你定的」里直接回复（样式在 style.css 的 .inbox-reply） */
+/* 「等你处理」里直接回复（样式在 style.css 的 .inbox-reply） */
 .ov-main .inbox-reply {
   margin-top: 4px;
   max-width: 560px;

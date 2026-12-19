@@ -1,5 +1,7 @@
 'use strict';
-// 设置弹窗：通知、免打扰、额度、换人顺序、忽略的项目文件夹、调研网站、提醒间隔与只读默认模型。
+// 设置弹窗，顶上两个分页：
+// 「偏好设置」——通知、免打扰、额度、换人顺序、忽略的项目文件夹、调研网站、提醒间隔与只读默认模型；
+// 「系统检查」——检查清单、各项目的对话容量（读和画都在 history.js 的 systemCheck）。
 // 所有来自后台和用户的文字一律用 textContent（h() 的 text），不拼 innerHTML。
 (() => {
   const FIELDS = [
@@ -24,7 +26,12 @@
   ];
 
   const isEngineOff = (e) => (window.teamSwitch ? window.teamSwitch.isEngineOff(e) : !!S.enginesOff?.[e] || S.pauses?.[e]?.window === 'off');
+  const TABS = [
+    ['prefs', '偏好设置'],
+    ['check', '系统检查'],
+  ];
 
+  let tab = 'prefs'; // 开着哪个分页
   let orig = null;
   let defaults = null;
   let draft = null;
@@ -145,7 +152,7 @@
         unitEl.textContent = `${val}%`;
         unitEl.className = 'st-unit';
       } else {
-        unitEl.textContent = '无效值';
+        unitEl.textContent = '请填 0–100';
         unitEl.className = 'st-unit bad';
       }
     };
@@ -274,7 +281,7 @@
             h('span', { class: 'st-rank', text: String(i + 1) }),
             h('span', { class: 'st-edot', style: { '--eng': ENGINE_COLOR[eng] || 'var(--ink3)' } }),
             h('span', { class: 'st-ename', text: name }),
-            off ? h('span', { class: 'tag off', text: '已停用', title: '这家工具目前已在职位页停用，启用后会按这个顺序顶上' }) : null,
+            off ? h('span', { class: 'tag off', text: '已停用', title: '这家工具目前已在「团队」页停用，启用后会按这个顺序顶上' }) : null,
             h('span', { class: 'st-order-acts' }, upBtn, downBtn),
           );
         }),
@@ -361,7 +368,7 @@
       text: '选择文件夹…',
       onclick: async () => {
         pickBtn.disabled = true;
-        pickBtn.textContent = '在弹出的窗口里选…';
+        pickBtn.textContent = '正在选择…';
         setError('');
         try {
           const r = await api('/api/pick-folder', { method: 'POST', body: { purpose: 'ignore' } });
@@ -408,7 +415,7 @@
         'div',
         { class: 'st-sec-head' },
         h('h4', { text: '默认模型（只读）' }),
-        h('p', { class: 'st-sec-desc', text: '以下为未指定职位时的默认模型。Codex、Gemini 职位的模型可在「职位」页单独修改；主控用的模型在 Claude 桌面软件中切换。' }),
+        h('p', { class: 'st-sec-desc', text: '以下为未指定职位时的默认模型。各职位的模型可在「团队」页单独修改；主控用的模型在 Claude 桌面软件中切换。' }),
       ),
       h(
         'dl',
@@ -427,10 +434,28 @@
     );
   }
 
+  // 免打扰的时间：时、分两个下拉框，固定 24 小时制（浏览器自带的时间框跟着电脑的地区走，会显示成 AM、PM）
+  function clockPick(field, label, fallback, onChange) {
+    const pad = (n) => String(n).padStart(2, '0');
+    const [hh, mm] = String(getPath(draft, field) || fallback).split(':');
+    const pick = (count, cur, unit, attrs) => {
+      const sel = h('select', { class: 'st-time-input', 'aria-label': `${label}（${unit}）`, onchange: () => save(), ...attrs }, Array.from({ length: count }, (_, i) => h('option', { value: pad(i), text: pad(i) })));
+      sel.value = cur;
+      return sel;
+    };
+    // 保存出错时 setError 按 data-field 找到「时」这个框
+    const hour = pick(24, hh, '时', { 'data-field': field });
+    const minute = pick(60, mm, '分');
+    const save = () => {
+      setPath(draft, field, `${hour.value}:${minute.value}`);
+      onChange();
+    };
+    return h('span', { class: 'st-clock' }, hour, h('span', { 'aria-hidden': 'true', text: ':' }), minute);
+  }
+
   function renderForm() {
-    const body = $('settingsBody');
     const jobsRow = switchRow('notify.jobs', '外派任务做完通知', '团队成员做完一项外派任务后弹出系统通知提醒。');
-    const doneRow = switchRow('notify.claudeDone', '主控每轮说完通知', '主控在 Claude 桌面软件里每答完一轮都弹一次通知，嫌吵可以关掉。');
+    const doneRow = switchRow('notify.claudeDone', '主控回复完成通知', '主控在 Claude 桌面软件里每答完一轮都弹一次通知，嫌吵可以关掉。');
     const syncNotifyDim = (macOn) => {
       jobsRow.classList.toggle('dim', !macOn);
       doneRow.classList.toggle('dim', !macOn);
@@ -447,43 +472,20 @@
       quietNote.textContent = info.text;
       quietNote.className = 'st-time-note' + (info.bad ? ' bad' : '');
     };
-    const fromInput = h('input', {
-      type: 'time',
-      class: 'st-time-input',
-      step: '60',
-      value: String(getPath(draft, 'notify.quiet.from') || '22:00'),
-      'data-field': 'notify.quiet.from',
-      'aria-label': '免打扰开始时间',
-      oninput: (e) => {
-        setPath(draft, 'notify.quiet.from', e.target.value);
-        updateQuietNote();
-        setError('');
-        updateDirtyBadge();
-      },
-    });
-    const toInput = h('input', {
-      type: 'time',
-      class: 'st-time-input',
-      step: '60',
-      value: String(getPath(draft, 'notify.quiet.to') || '08:00'),
-      'data-field': 'notify.quiet.to',
-      'aria-label': '免打扰结束时间',
-      oninput: (e) => {
-        setPath(draft, 'notify.quiet.to', e.target.value);
-        updateQuietNote();
-        setError('');
-        updateDirtyBadge();
-      },
-    });
+    const quietChanged = () => {
+      updateQuietNote();
+      setError('');
+      updateDirtyBadge();
+    };
     const quietRangeRow = h(
       'div',
       { class: 'st-row st-row-col' },
       h(
         'div',
         { class: 'st-time-bar' },
-        h('label', { class: 'st-time-field' }, h('span', { text: '开始' }), fromInput),
+        h('div', { class: 'st-time-field' }, h('span', { text: '开始' }), clockPick('notify.quiet.from', '免打扰开始时间', '22:00', quietChanged)),
         h('span', { class: 'st-hint', text: '到' }),
-        h('label', { class: 'st-time-field' }, h('span', { text: '结束' }), toInput),
+        h('div', { class: 'st-time-field' }, h('span', { text: '结束' }), clockPick('notify.quiet.to', '免打扰结束时间', '08:00', quietChanged)),
         quietNote,
       ),
     );
@@ -536,13 +538,6 @@
       },
       h(
         'div',
-        { class: 'st-head' },
-        h('h3', { text: '设置' }),
-        h('span', { class: 'st-dirty', id: 'settingsDirty', text: '未保存', hidden: true }),
-        h('button', { class: 'btn small', type: 'button', text: '关闭', 'data-close': '' }),
-      ),
-      h(
-        'div',
         { class: 'st-body' },
         h(
           'section',
@@ -551,7 +546,7 @@
           macRow,
           jobsRow,
           doneRow,
-          switchRow('sidebar.enabled', '屏幕边缘侧边栏', '在中控 Mac 软件里贴屏幕右边缘显示快捷条，改动后重开中控 Mac 软件生效。'),
+          switchRow('sidebar.enabled', '屏幕边缘侧边栏', '在中控 Mac 软件里贴屏幕右边缘显示侧边栏，改动后重开中控 Mac 软件生效。'),
         ),
         h(
           'section',
@@ -566,8 +561,8 @@
           h('div', { class: 'st-sec-head' }, h('h4', { text: '额度' })),
           pctRow('failover.warnAt', '快用完预警线', '5 小时额度用到这个比例时提前提醒留交接、安排顶班；设成 0 为关闭。', { first: true }),
           pctRow('pause.threshold', '暂停派活线', '5 小时或 7 天额度达到这个比例时暂停给这家派新活；设成 0 为关闭。'),
-          switchRow('failover.enabled', '额度用完自动换人', '某一家额度用完或被限流时，自动换下一家在同一个隔离副本里接着做。'),
-          minutesRow('failover.cooldownMin', '冷却分钟数', '报错里没写多久恢复时，先暂停派给这一家多少分钟（5 到 600 分钟）。', { min: 5, max: 600 }),
+          switchRow('failover.enabled', '额度用完自动换人', '某一家额度用完或被限流时，自动换下一家接着做（写代码会沿用同一个隔离副本）。'),
+          minutesRow('failover.cooldownMin', '额度用完暂停时长', '报错里没写多久恢复时，默认暂停派给这一家多久（5～600 分钟）。', { min: 5, max: 600 }),
         ),
         h(
           'section',
@@ -586,11 +581,11 @@
           ),
         ),
         buildListSection('projects.ignore', {
-          title: '项目文件夹', description: '不希望自动接入中控的文件夹名单。可以直接输入文件夹名，也可以从电脑里选择。',
+          title: '忽略的项目文件夹', description: '不希望自动接入中控的文件夹名单。可以直接输入文件夹名，也可以从电脑里选择。',
           placeholder: '输入文件夹名（或完整路径），回车添加', empty: '当前没有忽略任何文件夹',
         }),
         buildListSection('research.webFetchDomains', {
-          title: '调研能打开的网站', description: '调研员这些只读的职位能打开这些网站读全文；其他网站只能搜索、看摘要。别加谁都能建站的域名（比如 github.io）。',
+          title: '调研能打开的网站', description: '使用 Claude 的只读职位可打开这些网站读全文；其他网站只能搜索、看摘要。别加谁都能建站的域名（比如 github.io）。',
           placeholder: '输入域名（如 docs.github.com），回车添加', empty: '名单为空，只能搜索、看摘要',
         }),
         h(
@@ -636,22 +631,13 @@
         ),
       ),
     );
-    fill(body, form);
+    fill($('settingsPrefs'), form);
     updateDirtyBadge();
-  }
-
-  function renderLoading() {
-    fill(
-      $('settingsBody'),
-      h('div', { class: 'st-head' }, h('h3', { text: '设置' }), h('button', { class: 'btn small', type: 'button', text: '关闭', 'data-close': '' })),
-      h('div', { class: 'st-state', text: '读取设置中…' }),
-    );
   }
 
   function renderLoadError(msg) {
     fill(
-      $('settingsBody'),
-      h('div', { class: 'st-head' }, h('h3', { text: '设置' }), h('button', { class: 'btn small', type: 'button', text: '关闭', 'data-close': '' })),
+      $('settingsPrefs'),
       h(
         'div',
         { class: 'st-state' },
@@ -661,10 +647,67 @@
     );
   }
 
-  async function openSettings() {
+  // 弹窗的架子：标题行两个分页共用，下面两块一显一藏（换分页不重画偏好设置，没保存的改动都还在）
+  function renderFrame() {
+    fill(
+      $('settingsBody'),
+      h(
+        'div',
+        { class: 'st-head' },
+        h('h3', { text: '设置' }),
+        h(
+          'div',
+          { class: 'seg', role: 'tablist', 'aria-label': '设置' },
+          TABS.map(([key, label]) =>
+            h('button', { role: 'tab', type: 'button', 'data-st': key, onclick: () => showTab(key) }, label, key === 'check' ? h('span', { class: 'side-dot', id: 'settingsCheckDot', hidden: true }) : null),
+          ),
+        ),
+        h('span', { class: 'st-dirty', id: 'settingsDirty', text: '未保存', hidden: true }),
+        h('button', { class: 'btn small', type: 'button', text: '关闭', 'data-close': '' }),
+      ),
+      h('div', { class: 'st-pane', id: 'settingsPrefs' }, h('div', { class: 'st-state', text: '读取设置中…' })),
+      h('div', { class: 'st-pane st-body', id: 'settingsCheck', hidden: true }),
+    );
+  }
+
+  function showTab(key) {
+    tab = key === 'check' ? 'check' : 'prefs';
+    $('settingsPrefs').hidden = tab !== 'prefs';
+    $('settingsCheck').hidden = tab !== 'check';
+    for (const b of $('settingsBody').querySelectorAll('[data-st]')) {
+      const on = b.dataset.st === tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+    }
+    syncDot();
+    // 每次点开都重新检查一遍
+    if (tab === 'check') views.history.systemCheck($('settingsCheck'), leave);
+  }
+
+  // 查出问题时，「系统检查」这一格也挂上红点（和左栏「设置」上的看同一份 S.health）
+  function syncDot() {
+    $('settingsCheckDot').hidden = !S.health?.length;
+  }
+
+  // 偏好设置改过、还没保存（包括填了还没点「添加」的文件夹、域名）
+  function dirty() {
+    return Object.keys(computeDiff()).length > 0 || [...$('settingsBody').querySelectorAll('.st-ignore-input')].some((el) => el.value.trim());
+  }
+
+  // 在「系统检查」里点外派任务、要去「记录」页时先关掉设置；偏好设置还有没保存的改动就先问一句，不想离开返回 false
+  async function leave() {
+    if (dirty() && !(await confirmDlg('离开设置？', '「偏好设置」里有没保存的改动，离开后会丢掉。', '不保存，离开', true))) return false;
+    $('settingsDlg').close();
+    return true;
+  }
+
+  // which：打开后停在哪个分页，默认「偏好设置」
+  async function openSettings(which = 'prefs') {
     const seq = ++loadSeq;
     const dlg = $('settingsDlg');
-    renderLoading();
+    orig = defaults = draft = null;
+    renderFrame();
+    showTab(which);
     if (!dlg.open) dlg.showModal();
     try {
       const data = await api('/api/config');
@@ -679,6 +722,18 @@
     }
   }
 
-  $('settingsBtn').addEventListener('click', openSettings);
+  $('settingsBtn').addEventListener('click', () => openSettings());
   window.openSettings = openSettings;
+  // snapshot、restore：中控后台重启、页面重新载入时，记下并放回开着的分页（app.js 的 saveForReload）；
+  // dirty：有没保存的改动就先不自动重新载入（hasUnsavedInput）；update：每 2 秒的刷新后调
+  views.settings = {
+    snapshot: () => ($('settingsDlg').open ? { tab } : null),
+    restore: (saved) => openSettings(saved?.tab),
+    dirty,
+    update() {
+      if (!$('settingsDlg').open) return;
+      syncDot();
+      if (tab === 'check') views.history.systemSync();
+    },
+  };
 })();

@@ -21,7 +21,10 @@
     blocked: '<circle cx="6" cy="6" r="5" fill="currentColor"/><path d="M6 3.4v3.2M6 8.4v.2" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>',
   };
   // drag：拖卡片换泳道；pan：拖画布；link：从小圆点拉线；edge：选中的那条线 { from, to }（to 要等 from）
-  const f = { tx: 24, ty: 16, k: 1, sel: null, fitted: false, visible: false, project: null, sig: '', L: null, drag: null, pan: null, link: null, edge: null, flash: null, hideDone: localStorage.getItem('zk.flowHideDone') === '1' };
+  // hideDone：null 表示还没手动选过（已完成超过 20 项时默认收起），true / false 表示用户自己选过并记在 localStorage
+  const savedHideDone = localStorage.getItem('zk.flowHideDone');
+  const f = { tx: 24, ty: 16, k: 1, sel: null, fitted: false, visible: false, project: null, sig: '', L: null, drag: null, pan: null, link: null, edge: null, flash: null, hideDone: savedHideDone === '1' ? true : savedHideDone === '0' ? false : null };
+  const isHideDone = (all = T.tasks) => (f.hideDone !== null ? f.hideDone : all.filter((t) => t.status === 'done').length > 20);
 
   const canvas = $('flowCanvas');
   const world = $('flowWorld');
@@ -78,8 +81,8 @@
     const state = currentProject()?.state;
     if (state === 'working') return toast(text);
     noteToast(state === 'off'
-      ? `${text}。主控还没开着：在 Claude 桌面软件里打开这个项目、发一句「继续」，它会接着做。`
-      : `${text}。主控目前未在工作，去 Claude 桌面软件发一句「继续」，它会接着做。`, null, 12000);
+      ? `${text}。主控当前未运行，请在 Claude 桌面软件中打开本项目并发送「继续」。`
+      : `${text}。主控当前空闲，请在 Claude 桌面软件中发送「继续」。`, null, 12000);
   }
 
   // 卡片上的实时信息：派出去的活（最近 3 个）、主控正在做的那一步（live：liveActions 给的，每个对话在做的那张卡写它自己的）、
@@ -176,7 +179,7 @@
 
   function render() {
     const all = T.tasks;
-    const tasks = f.hideDone ? all.filter((t) => t.status !== 'done') : all;
+    const tasks = isHideDone(all) ? all.filter((t) => t.status !== 'done') : all;
     const p = currentProject();
     $('flowEmpty').hidden = !!all.length;
     renderBar(p, all);
@@ -383,12 +386,13 @@
       h('button', { class: 'btn small', type: 'button', text: '手动加任务', onclick: addTask }),
       count.done
         ? h('button', {
-            class: 'btn small' + (f.hideDone ? ' on' : ''),
+            class: 'btn small' + (isHideDone(tasks) ? ' on' : ''),
             type: 'button',
-            text: f.hideDone ? `显示已完成的 ${count.done} 项` : '收起已完成',
+            text: isHideDone(tasks) ? `显示已完成（${count.done}）` : '收起已完成',
             onclick: () => {
-              f.hideDone = !f.hideDone;
-              localStorage.setItem('zk.flowHideDone', f.hideDone ? '1' : '0');
+              const next = !isHideDone(tasks);
+              f.hideDone = next;
+              localStorage.setItem('zk.flowHideDone', next ? '1' : '0');
               f.fitted = false;
               f.sig = '';
               update();
@@ -1094,7 +1098,7 @@
           { class: 'dlg-actions' },
           again(),
           close(),
-          h('button', { class: 'btn primary', type: 'button', text: `加入任务图（${picked.length} 项）`, disabled: !picked.length || !!gap || !!P.busy, onclick: () => confirmPlan(P) }),
+          h('button', { class: 'btn primary', type: 'button', text: `确认加入（${picked.length}）`, disabled: !picked.length || !!gap || !!P.busy, onclick: () => confirmPlan(P) }),
         ),
       );
     };
@@ -1131,7 +1135,7 @@
     }
     if (f.drag || f.link) return; // 拖着卡片、拉着线的时候不重画
     const p = currentProject();
-    const sig = JSON.stringify([T.tasks, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.kind, j.coveringFor, j.status, j.outcome, j.mustFix, j.queueReason, j.statusNote, j.retriedBy]), mainAction(p), projectSessions(p).map((s) => [s.session, s.title, s.state, s.action?.text]), MON.events.length, MON.events[MON.events.length - 1]?.t, f.hideDone]);
+    const sig = JSON.stringify([T.tasks, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.kind, j.coveringFor, j.status, j.outcome, j.mustFix, j.queueReason, j.statusNote, j.retriedBy]), mainAction(p), projectSessions(p).map((s) => [s.session, s.title, s.state, s.action?.text]), MON.events.length, MON.events[MON.events.length - 1]?.t, isHideDone(T.tasks)]);
     if (sig === f.sig) return;
     f.sig = sig;
     render();
@@ -1154,13 +1158,14 @@
       f.edge = null;
       f.fitted = false;
       f.sig = '';
+      if (localStorage.getItem('zk.flowHideDone') === null) f.hideDone = null;
       panel.hidden = true;
     },
     update,
     // 从「现在」「时间轴」或动态里点过来：选中这个任务，挪到看得见的地方
     focus(id) {
       if (!T.tasks.some((t) => t.id === id)) return;
-      if (f.hideDone && T.tasks.find((t) => t.id === id)?.status === 'done') {
+      if (isHideDone(T.tasks) && T.tasks.find((t) => t.id === id)?.status === 'done') {
         f.hideDone = false;
         f.sig = '';
         update();
