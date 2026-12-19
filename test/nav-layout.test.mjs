@@ -494,7 +494,7 @@ test('等你处理：回复框打字后重画，字和光标还在；连着发�
         { label: '不换', action: 'none', kind: 'secondary' },
       ] },
       { id: 'in-3', status: 'open', project: '甲', title: '合并了导航改动', choices: [
-        { label: '推翻', action: 'decision-revert', decisionId: 'dec-1' },
+        { label: '撤回', action: 'decision-revert', decisionId: 'dec-1' },
         { label: '知道了', action: 'none' },
       ] },
     ];
@@ -556,15 +556,15 @@ test('等你处理：回复框打字后重画，字和光标还在；连着发�
   // 撤回类：确认框里点了确认才禁用、才发；点取消什么都不做
   posts.length = 0;
   const dlg = $('confirmDlg');
-  const pair = () => [choice('推翻').disabled, choice('知道了').disabled];
-  choice('推翻').fire('click');
+  const pair = () => [choice('撤回').disabled, choice('知道了').disabled];
+  choice('撤回').fire('click');
   assert.equal(dlg.open, true);
   assert.deepEqual(pair(), [false, false]);
   dlg.close();
   await tick();
   assert.equal(posts.length, 0);
   assert.deepEqual(pair(), [false, false]);
-  choice('推翻').fire('click');
+  choice('撤回').fire('click');
   dlg.returnValue = 'yes';
   dlg.close();
   await tick();

@@ -21,7 +21,7 @@
     if (p?.window === 'off' || S.enginesOff?.[engine]) {
       return h(
         'div',
-        { class: 'epause epause-off', title: '已手动停用，可在「职位」页重新启用' },
+        { class: 'epause epause-off', title: '已手动停用，可在「团队」页重新启用' },
         h('span', { class: 'epause-txt', text: '已停用' }),
       );
     }

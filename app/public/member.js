@@ -83,7 +83,7 @@
       if (pause?.paused && !r.main && !cool) {
         notes.push({
           text: pause.window === '7d'
-            ? `${ENGINE_NAME[r.engine]} 7 天额度已用 ${pause.pct}%，已暂停派活；可在额度栏或待处理点「继续」`
+            ? `${ENGINE_NAME[r.engine]} 7 天额度已用 ${pause.pct}%，已暂停派活；可在额度栏或「等你处理」里点「继续」`
             : `${ENGINE_NAME[r.engine]} 5 小时额度 ${pause.pct}%，已暂停派活${pause.resetAt ? `，约 ${hhmm(pause.resetAt)} 恢复` : ''}`,
         });
       }

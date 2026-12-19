@@ -446,7 +446,7 @@ function dispatchCards(jobs) {
           'section',
           {},
           h('div', { class: 'col-h' }, h('span', { text: '等你处理' }), h('span', { text: waits.length ? `${waits.length} 件` : '' })),
-          ...(waits.length ? waits : [h('div', { class: 'hud-empty', text: '暂无待处理事项' })]),
+          ...(waits.length ? waits : [h('div', { class: 'hud-empty', text: '没有等你处理的事' })]),
           next ? h('div', { class: 'col-h', style: { marginTop: '14px' } }, h('span', { text: '接下来' })) : null,
           next,
         ),

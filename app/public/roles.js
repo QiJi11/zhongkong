@@ -53,7 +53,7 @@
     if (engine === 'claude' && ['read', 'consult', 'plan', 'copy', 'ask'].includes(mode)) {
       return `${who}，只读：看文件、能上网搜索，白名单里的网站能打开读全文，不改文件。`;
     }
-    if (engine === 'gemini') return `${who}，只读：看文件、能上网搜索，不能打开网页读全文，不改文件。万一改了会在「待处理」里提醒你。`;
+    if (engine === 'gemini') return `${who}，只读：看文件、能上网搜索，不能打开网页读全文，不改文件。万一改了会在「等你处理」里提醒你。`;
     return `${who}，只读：只看文件，不改文件。`;
   }
   function roleImpactNoteFor(engine, mode, roleId, isMain) {
@@ -674,7 +674,7 @@
         });
       fill(
         onLow,
-        h('option', { value: '', text: '先问我（进「待处理」，我来选谁顶班）' }),
+        h('option', { value: '', text: '先问我（放进「等你处理」，我来选谁顶班）' }),
         opts,
         h('option', { value: 'none', text: '不换，用到额度用完为止' }),
       );

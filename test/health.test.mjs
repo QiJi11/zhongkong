@@ -112,7 +112,7 @@ test('职位模型检查：不在可用列表里标严重并给页面修法（�
     assert.match(p.cmd, /^zk role set /);
   }
   const backendP = problems.find((p) => p.id === 'model:backend');
-  assert.match(backendP.fix, /在职位页把「后端大师」换成 GPT-6\.2 Astra/);
+  assert.match(backendP.fix, /在团队页把「后端大师」换成 GPT-6\.2 Astra/);
   assert.equal(backendP.cmd, 'zk role set 后端大师 codex --model gpt-6.2-astra');
   assert.match(H.formatHealthReport(problems), /命令：zk role set 后端大师 codex --model gpt-6\.2-astra/);
 
@@ -124,7 +124,7 @@ test('职位模型检查：不在可用列表里标严重并给页面修法（�
   assert.equal(retiredSol.length, 1);
   assert.match(retiredSol[0].title, /GPT-6\.2 Sol/);
   assert.match(retiredSol[0].detail, /GPT-6\.2 Sol/);
-  assert.match(retiredSol[0].fix, /在职位页把「审查官」换成 GPT-6\.2 Astra/);
+  assert.match(retiredSol[0].fix, /在团队页把「审查官」换成 GPT-6\.2 Astra/);
   assert.doesNotMatch(`${retiredSol[0].title}\n${retiredSol[0].detail}\n${retiredSol[0].fix}`, /gpt-6\.2-sol|gpt-6\.2-astra|zk role set/);
   assert.equal(retiredSol[0].cmd, 'zk role set 审查官 codex --model gpt-6.2-astra');
 
@@ -590,7 +590,7 @@ test('syncHealthInbox：去重、发一次通知、修好自动关、用户/总�
     level: 'bad',
     title: '后端大师的模型「gpt-bad」不能用',
     detail: '「后端大师」配置的 Codex 模型「gpt-bad」不在 Codex 当前可用列表里，派活可能会失败。',
-    fix: '在职位页把「后端大师」换成 GPT-6.2 Astra。',
+    fix: '在团队页把「后端大师」换成 GPT-6.2 Astra。',
     cmd: 'zk role set 后端大师 codex --model gpt-6.2-astra',
     role: 'backend',
     engine: 'codex',
@@ -734,19 +734,19 @@ test('zk health 命令行与 /api/state 的 health 字段：终端带命令、�
   const badOut = zk(['health']);
   assert.match(badOut, /中控自查：发现 1 个问题/);
   assert.match(badOut, /后端大师的模型「gpt-9\.9-ghost」不能用/);
-  assert.match(badOut, /在职位页把「后端大师」换成 GPT-6\.3 Astra/);
+  assert.match(badOut, /在团队页把「后端大师」换成 GPT-6\.3 Astra/);
   assert.match(badOut, /命令：zk role set 后端大师 codex --model gpt-6\.3-astra/);
   const badInbox = C.listInbox().find((i) => i.key === 'health:model:backend');
   assert.ok(badInbox);
-  assert.match(badInbox.detail, /在职位页把「后端大师」换成 GPT-6\.3 Astra/);
+  assert.match(badInbox.detail, /在团队页把「后端大师」换成 GPT-6\.3 Astra/);
   assert.doesNotMatch(badInbox.detail, /zk role set|gpt-6\.3-astra/);
 
-  // /api/state 包含该健康异常（供职位页标红），文案不含命令和推荐模型 id
+  // /api/state 包含该健康异常（供团队页标红），文案不含命令和推荐模型 id
   const stBad = (await request('/api/state')).body;
   assert.equal(stBad.health.length, 1);
   assert.equal(stBad.health[0].id, 'model:backend');
   assert.equal(stBad.health[0].role, 'backend');
-  assert.match(stBad.health[0].fix, /在职位页把「后端大师」换成 GPT-6\.3 Astra/);
+  assert.match(stBad.health[0].fix, /在团队页把「后端大师」换成 GPT-6\.3 Astra/);
   assert.doesNotMatch(`${stBad.health[0].detail}\n${stBad.health[0].fix}`, /zk role set|gpt-6\.3-astra/);
 
   // 60 秒缓存验证：职位表和停用状态未变时，刚落盘的新失败单 60 秒内走缓存不重算

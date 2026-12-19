@@ -1,4 +1,4 @@
-// 决定分三级和决定记录：记录与搜索、大决定撤回点与待处理去重、adopt 自动记一条、合并提交 revert 成功与冲突退回、待处理推翻与对话通知
+// 决定分三级和决定记录：记录与搜索、大决定撤回点与待处理去重、adopt 自动记一条、合并提交 revert 成功与冲突退回、待处理撤回与对话通知
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -113,7 +113,7 @@ test('记录和搜索：写入 state/decisions.jsonl，按时间倒序列出并�
   assert.match(bad.stderr, /small|big/);
 });
 
-test('大决定：记下当前 main 的 HEAD 作为撤回点，发通知带 pageLink，进待处理含「推翻」「知道了」且不重复', async (t) => {
+test('大决定：记下当前 main 的 HEAD 作为撤回点，发通知带 pageLink，进待处理含「撤回」「知道了」且不重复', async (t) => {
   const { C, D, project, git } = await setupRepo(t);
   const head = git(project, 'rev-parse', 'HEAD').trim();
   const notices = [];
@@ -137,7 +137,7 @@ test('大决定：记下当前 main 的 HEAD 作为撤回点，发通知带 page
   // 通知内容与直达链接
   assert.equal(notices.length, 1);
   assert.equal(notices[0][0], '甲 · 项目经理：已替你决定');
-  assert.equal(notices[0][1], '已替你决定：索引改用 SQLite 存储（可以推翻）');
+  assert.equal(notices[0][1], '已替你决定：索引改用 SQLite 存储（可以撤回）');
   assert.equal(notices[0][2].sender, 'pm');
   assert.equal(notices[0][2].link, C.pageLink({ decision: d1.id }));
   const linkParams = new URLSearchParams(C.pageLink({ decision: d1.id }));
@@ -150,7 +150,7 @@ test('大决定：记下当前 main 的 HEAD 作为撤回点，发通知带 page
   assert.equal(inbox[0].key, `decision:${d1.id}`);
   assert.equal(inbox[0].title, '已替你决定：索引改用 SQLite 存储');
   assert.deepEqual(inbox[0].choices, [
-    { label: '推翻', action: 'decision-revert', decisionId: d1.id },
+    { label: '撤回', action: 'decision-revert', decisionId: d1.id },
     { label: '知道了', action: 'none' },
   ]);
 
@@ -294,7 +294,7 @@ test('revert 合并提交遇到冲突时自动退回，报错并保持主目录�
   assert.equal(D.getDecision(d.id).status, 'active');
 });
 
-test('非合并类大决定：待处理「知道了」保留有效；「推翻」走同一撤回、标成已撤回并通知发起对话和共享上下文', async (t) => {
+test('非合并类大决定：待处理「知道了」保留有效；「撤回」走同一撤回、标成已撤回并通知发起对话和共享上下文', async (t) => {
   const f = await setupRepo(t);
   const { C, D, R, project, git, run, zk } = f;
   const session = 'sess-origin-8888';
@@ -328,7 +328,7 @@ test('非合并类大决定：待处理「知道了」保留有效；「推翻�
   assert.equal(D.getDecision(id2).status, 'active');
   assert.equal(C.listInbox().some((i) => i.id === inbox2.id), false);
 
-  // 待处理点「推翻」（index 0）：走同一个 revertDecision，不改 git，写共享上下文并给发起对话递话
+  // 待处理点「撤回」（index 0）：走同一个 revertDecision，不改 git，写共享上下文并给发起对话递话
   const inbox1 = C.listInbox().find((i) => i.key === `decision:${id1}`);
   assert.ok(inbox1);
   const ov = await request(`/api/inbox/${inbox1.id}/choose`, 'POST', { index: 0 });
@@ -343,7 +343,7 @@ test('非合并类大决定：待处理「知道了」保留有效；「推翻�
   const ctx = R.readContext('甲');
   const ctxHit = ctx.find((e) => e.kind === 'decision-revert' && e.decision === id1);
   assert.ok(ctxHit, '共享上下文应记下撤回通知');
-  assert.match(R.contextLine(ctxHit), /推翻并撤回/);
+  assert.match(R.contextLine(ctxHit), /用户撤回了决定/);
 
   // 发起对话下一次 prompt 钩子能收到撤回通知
   const promptOut = zk(['hook', 'prompt'], JSON.stringify({ session_id: session }));
@@ -451,7 +451,7 @@ test('合并类决定撤回前检查分支、祖先关系与 rebase 状态：切
   assert.equal(fs.readFileSync(path.join(project, 'a.txt'), 'utf8'), '原始版本\n');
 });
 
-test('网页接口撤回或推翻合并决定时，仓库锁被占最多等 3 秒即返回 409', async (t) => {
+test('网页接口撤回合并决定时，仓库锁被占最多等 3 秒即返回 409', async (t) => {
   const f = await setupRepo(t);
   const { C, D, project, run, writeJob } = f;
 
@@ -481,7 +481,7 @@ test('网页接口撤回或推翻合并决定时，仓库锁被占最多等 3 �
   const elapsed2 = Date.now() - t1;
   assert.equal(r2.code, 409);
   assert.equal(r2.body.error, '有对话正在合并，稍后再撤回');
-  assert.ok(elapsed2 >= 2500 && elapsed2 < 15000, `待处理推翻等待时长应约 3 秒，实际 ${elapsed2}ms`);
+  assert.ok(elapsed2 >= 2500 && elapsed2 < 15000, `待处理撤回等待时长应约 3 秒，实际 ${elapsed2}ms`);
   assert.equal(C.getInbox(inboxItem.id).status, 'open');
   assert.equal(D.getDecision(d.id).status, 'active');
 });
