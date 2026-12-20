@@ -8,7 +8,8 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --mac --dir"
+    "build": "electron-builder --mac --dir",
+    "build:win": "electron-builder --win nsis"
   },
   "devDependencies": {
     "electron": ">=36.0.0",
@@ -20,7 +21,7 @@
   "build": {
     "appId": "local.zhongkong.app",
     "productName": "中控",
-    "files": ["main.js", "sidebar-preload.js", "sidebar-size.js", "zk-home.json", "package.json"],
+    "files": ["main.js", "platform.js", "sidebar-preload.js", "sidebar-size.js", "icon.png", "zk-home.json", "package.json"],
     "directories": { "output": "dist" },
     "protocols": [{ "name": "中控", "schemes": ["zhongkong"] }],
     "mac": {
@@ -29,6 +30,28 @@
       "icon": "icon.png",
       "identity": null,
       "darkModeSupport": true
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "icon.png",
+      "artifactName": "ZhongKong-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "中控",
+      "installerLanguages": ["zh_CN"],
+      "language": "2052",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "ZhongKong-Setup-${version}.exe"
     }
   }
 }
