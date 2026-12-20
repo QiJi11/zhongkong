@@ -6,6 +6,7 @@ on:
     paths:
       - 'lib/**'
       - 'bin/**'
+      - 'win/common.ps1'
       - '.github/workflows/win-claude.yml'
 permissions:
   contents: read
@@ -25,6 +26,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: 从临时 npm 目录找到 Claude Code 并运行 --version
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'zk npm'
+          npm install -g @anthropic-ai/claude-code --prefix $prefix
+          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          $env:PATH = "$prefix;$env:PATH"
+          . .\win\common.ps1
+          $found = Find-ZkClaude
+          if (-not $found) { throw 'Find-ZkClaude failed' }
+          $verify = @'
+          import assert from 'node:assert/strict';
+          import path from 'node:path';
+          import { execFileSync } from 'node:child_process';
+          import { resolveCommand, samePath } from './lib/platform.mjs';
+          const [prefix, found] = process.argv.slice(1);
+          const { file, args } = resolveCommand('claude', ['--version']);
+          const expected = path.join(prefix, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+          assert.ok(samePath(file, expected), file);
+          assert.ok(samePath(found, expected), found);
+          const version = execFileSync(file, args, { encoding: 'utf8', timeout: 30000 });
+          console.log(version);
+          assert.match(version, /\d+\.\d+\.\d+/);
+          '@
+          node --input-type=module -e $verify $prefix $found
       - name: 复制到带中文和空格的文件夹并写入项目设置
         run: |
           $root = 'C:\t\我的 目录'

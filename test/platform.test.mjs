@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import * as P from '../lib/platform.mjs';
 import { validateProjectName } from '../lib/core.mjs';
 import { api, fixture, until, writeCommand } from './fixture.mjs';
@@ -58,10 +58,39 @@ test('Windows 按 PATH、PATHEXT 顺序找 exe、js、mjs，支持中文和空�
   fs.writeFileSync(path.join(root, '入口.exe'), '');
   assert.equal(resolve('入口').args[0], path.join(bin, '入口.js'));
   env.PathExt = '.CMD;.EXE';
-  assert.throws(() => resolve('程序'), /程序.*\.exe.*npm/);
+  assert.deepEqual(resolve('程序'), { file: exe, args });
   assert.throws(() => resolve('没装'), { code: 'ENOENT', message: /没装.*\.exe.*npm.*PATH/ });
   fs.writeFileSync(path.join(bin, '坏.cmd'), '@node "%~dp0\\missing.js" %*');
-  assert.throws(() => resolve('坏'), /坏.*npm/);
+  assert.throws(() => resolve('坏'), /坏\.cmd.*官方安装脚本/);
+});
+
+test('Windows 的 Claude Code npm 入口直接启动 exe，跳过 PATH 里无法识别的文件', async (t) => {
+  const { root } = await fixture(t);
+  const bin = path.join(root, 'npm 中文');
+  const relative = 'node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe';
+  const exe = path.join(bin, ...relative.split('\\'));
+  const fallback = path.join(root, '.local', 'bin', 'claude.exe');
+  for (const file of [exe, fallback]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+  }
+  fs.writeFileSync(path.join(root, 'claude.cmd'), '@echo 无效');
+  const env = { PATH: root + ';' + bin, USERPROFILE: root, PATHEXT: '.CMD;.EXE' };
+  const args = ['--version', '原样 "%PATH%" & 中文'];
+  const resolve = () => P.resolveCommand('claude', args, { platform: win, env });
+  const shim = path.join(bin, 'claude.cmd');
+  for (const source of [
+    ['@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b', ':start',
+      'SETLOCAL', 'CALL :find_dp0', '"%dp0%\\' + relative + '"   %*'],
+    ['@ECHO off', '"%~dp0' + relative + '"   %*'],
+  ]) {
+    fs.writeFileSync(shim, source.join('\r\n') + '\r\n');
+    assert.deepEqual(resolve(), { file: exe, args });
+    assert.deepEqual(P.resolveCommand(shim, args, { platform: win, env }), { file: exe, args });
+  }
+  fs.writeFileSync(shim, '@echo "%~dp0' + relative + '" %*');
+  assert.deepEqual(resolve(), { file: fallback, args });
+  assert.throws(() => P.resolveCommand(shim, args, { platform: win, env }), /claude\.cmd.*官方安装脚本/);
 });
 
 test('npm 新旧 cmd 只提取入口，用 Node 直接传递多行、引号和命令字符', async (t) => {
@@ -157,7 +186,7 @@ test('killTree 只给 taskkill 传有效 PID 和整棵树参数，打开目录�
     P.openPath('a & b', platform, (file, args, options) => {
       assert.equal(file, cmd);
       assert.deepEqual(args, ['a & b']);
-      assert.deepEqual(options, P.runnerOptions({ stdio: 'ignore' }, platform));
+      assert.deepEqual(options, { detached: true, stdio: 'ignore' });
       return { exitCode: 1, unref() { released = true; } };
     });
     assert.ok(released);
@@ -215,18 +244,27 @@ test('Windows 停止文件从清残留、发送、收尾到清理，卡住八秒
   assert.equal(P.requestStop(123, file, { platform, alive, force }), false);
   running = true;
   let time = 0;
-  assert.ok(P.requestStop(456, file, { platform, alive, force, now: () => time }));
+  const queried = [];
+  const getCommandLine = (pid) => {
+    queried.push(pid);
+    return '"C:\\Program Files\\node.exe" "C:\\我的 目录\\lib\\zk.mjs" _run ' + id;
+  };
+  assert.ok(P.requestStop(456, file, { platform, jobId: id, alive, force, now: () => time, getCommandLine }));
   time = 7999;
   await new Promise((r) => setTimeout(r, 150));
+  assert.deepEqual(queried, []);
   assert.deepEqual(forced, []);
   time++;
   assert.ok(await until(() => !fs.existsSync(file)));
   assert.deepEqual(forced, [[456, true]]);
+  assert.deepEqual(queried, [456]);
   running = true;
   time = 0;
   let forceCalls = 0;
   assert.ok(P.requestStop(789, file, {
     platform,
+    jobId: id,
+    getCommandLine,
     alive,
     force: () => { forceCalls++; running = false; return false; },
     now: () => time,
@@ -234,6 +272,56 @@ test('Windows 停止文件从清残留、发送、收尾到清理，卡住八秒
   time = 8000;
   assert.ok(await until(() => !fs.existsSync(file)));
   assert.equal(forceCalls, 1);
+});
+
+test('Windows 强停前核对运行器和完整单号，查不到或不相符时保留进程并按中断处理', async (t) => {
+  const { C } = await fixture(t);
+  const id = 'cx-123';
+  const file = C.jobStop(id);
+  const pid = process.pid;
+  let forced = 0;
+  for (const line of ['node another.js', 'other.exe zk.mjs _run cx-123', 'node not-zk.mjs _run cx-123', 'node zk.mjs other cx-123',
+    'node zk.mjs _run cx-1234', null, new Error('超时')]) {
+    C.saveJob({ id, status: 'running', pid, stopRequested: true, project: '甲' });
+    let time = 0;
+    let queries = 0;
+    assert.ok(P.requestStop(pid, file, {
+      platform: win, jobId: id, alive: C.isAlive, now: () => time,
+      force: () => { forced++; return true; },
+      getCommandLine() {
+        queries++;
+        if (line instanceof Error) throw line;
+        return line;
+      },
+      onUnverified: (reason) => C.markLostJob(id, { pid, reason }),
+    }));
+    time = 8000;
+    assert.ok(await until(() => !fs.existsSync(file)));
+    assert.equal(queries, 1);
+    assert.equal(forced, 0);
+    assert.equal(C.getJob(id).status, 'lost');
+    assert.match(C.getJob(id).statusNote, typeof line === 'string' ? /不匹配/ : /查不到/);
+  }
+  assert.deepEqual(C.listInbox().map((it) => it.key), ['lost:' + id]);
+  assert.match(C.listInbox()[0].detail, /没有强制结束/);
+  C.updateJob(id, { status: 'done' });
+  assert.equal(C.markLostJob(id, { pid, reason: '超时' }).status, 'done');
+});
+
+test('真 Windows 停单：普通 node 进程占用了旧 PID 时，查命令行后不杀它', { skip: P.platformName() !== 'win' }, async (t) => {
+  const f = await fixture(t);
+  const request = await api(f);
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], P.spawnOptions({ stdio: 'ignore' }));
+  t.after(() => { if (child.exitCode == null) child.kill(); });
+  const id = 'cx-reused';
+  f.C.saveJob({ id, status: 'running', pid: child.pid, project: '甲' });
+  const res = await request('/api/jobs/' + id + '/stop', 'POST');
+  assert.equal(res.body.ok, false);
+  assert.match(res.body.out, /不匹配/);
+  assert.ok(f.C.isAlive(child.pid));
+  assert.equal(fs.existsSync(f.C.jobStop(id)), false);
+  assert.equal(f.C.getJob(id).status, 'lost');
+  assert.match(f.C.listInbox()[0].detail, /不匹配/);
 });
 
 test('实际运行器读取 CRLF、停止模型、归还任务并清理停止请求', async (t) => {
@@ -257,6 +345,58 @@ test('实际运行器读取 CRLF、停止模型、归还任务并清理停止请
   assert.ok(C.recentEvents().some((e) => e.event === 'return' && e.job === id && e.status === 'stopped'));
   assert.ok(C.readText(C.jobLog(id)).includes('普通一行\n'));
   assert.equal(fs.existsSync(C.jobStop(id)), false);
+});
+
+test('运行器收尾时再收到 SIGTERM，仍然记下结果和终态', { skip: P.platformName() === 'win' }, async (t) => {
+  const { C, config, home, project, zk } = await fixture(t);
+  const command = writeCommand(path.join(home, '模型.mjs'), [
+    "require('node:fs').writeFileSync(process.argv[process.argv.indexOf('-o') + 1], '已经写好的内容');",
+    "console.log(JSON.stringify({ type: 'thread.started', thread_id: 'ready-456' }));",
+    'setTimeout(() => {}, 30000);',
+  ].join('\n'));
+  config({ codex: { command } });
+  const task = C.addTask('甲', { title: '停止并收尾' });
+  const id = zk(['role', 'research', project, '等待', '--task', task.id]).match(/工单号：(\S+)/)[1];
+  assert.ok(await until(() => C.getJob(id)?.sessionId === 'ready-456'));
+  const pid = C.getJob(id).pid;
+  // 让收尾停在任务图结算处，此时结果已写入、终态还没写入。
+  const lock = C.tasksFile('甲') + '.lock';
+  fs.mkdirSync(lock);
+  try {
+    process.kill(pid, 'SIGTERM');
+    assert.ok(await until(() => fs.existsSync(C.jobResult(id))));
+    assert.equal(C.getJob(id).status, 'running');
+    process.kill(pid, 'SIGTERM');
+  } finally {
+    fs.rmdirSync(lock);
+  }
+  assert.ok(await until(() => C.getJob(id).status === 'stopped'));
+  assert.equal(C.getJob(id).summary, '已经写好的内容');
+  assert.equal(C.loadTasks('甲').tasks[0].status, 'todo');
+  assert.equal(C.recentEvents().filter((e) => e.job === id && e.event === 'return').length, 1);
+});
+
+test('网页停止等待子进程退出，等待中可响应其他请求，失败保留原因', async (t) => {
+  const f = await fixture(t);
+  const request = await api(f);
+  f.C.saveJob({ id: 'cx-stop', status: 'running' });
+  // 临时后台已加载，给它启动的独立 CLI 换上可控的退出条件。
+  const ready = path.join(f.home, 'ready');
+  const release = path.join(f.home, 'release');
+  fs.writeFileSync(path.join(f.home, 'lib/zk.mjs'), [
+    "import fs from 'node:fs';",
+    "fs.writeFileSync(" + JSON.stringify(ready) + ", process.argv.slice(2).join(' '));",
+    "setInterval(() => { if (fs.existsSync(" + JSON.stringify(release) + ")) { console.error('停单失败原因'); process.exit(1); } }, 20);",
+    "setTimeout(() => process.exit(2), 5000);",
+  ].join('\n'));
+  let replied = false;
+  const stop = request('/api/jobs/cx-stop/stop', 'POST').then((r) => { replied = true; return r; });
+  assert.ok(await until(() => fs.existsSync(ready)));
+  assert.equal(fs.readFileSync(ready, 'utf8'), 'stop cx-stop');
+  assert.equal((await request('/healthz')).body.ok, true);
+  assert.equal(replied, false);
+  fs.writeFileSync(release, '');
+  assert.deepEqual((await stop).body, { ok: false, out: '停单失败原因' });
 });
 
 test('Windows 项目名报明原因，内部键安全且不同名，旧文件仍能读', async (t) => {

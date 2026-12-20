@@ -3,6 +3,7 @@
 // 集中处理 Windows 与 macOS 的路径查找、node 定位、PATH 合并、netstat 解析、窗口/胶囊位置计算和协议链接解析。
 
 const fs = require('fs');
+const { randomUUID } = require('crypto');
 const path = require('path');
 const os = require('os');
 const { execFileSync } = require('child_process');
@@ -39,7 +40,7 @@ function isFiniteNum(v) {
 
 function readJsonFile(file, readFileSync = fs.readFileSync) {
   try {
-    const v = JSON.parse(readFileSync(file, 'utf8'));
+    const v = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
   } catch {
     return null;
@@ -48,7 +49,24 @@ function readJsonFile(file, readFileSync = fs.readFileSync) {
 
 function writeJsonFile(file, data, fsApi = fs) {
   fsApi.mkdirSync(path.dirname(file), { recursive: true });
-  fsApi.writeFileSync(file, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  const tmp = file + '.' + randomUUID() + '.tmp';
+  try {
+    fsApi.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    fsApi.renameSync(tmp, file);
+  } catch (e) {
+    fsApi.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+function saveSidebarEnabled(file, enabled, fsApi = fs) {
+  // 空文件没有内容可丢，当成没有
+  const empty = !fsApi.lstatSync(file, { throwIfNoEntry: false })?.size;
+  const cur = empty ? {} : readJsonFile(file, fsApi.readFileSync);
+  if (!cur) return false;
+  const sidebar = cur.sidebar && typeof cur.sidebar === 'object' ? cur.sidebar : {};
+  writeJsonFile(file, { ...cur, sidebar: { ...sidebar, enabled: !!enabled } }, fsApi);
+  return true;
 }
 
 function pathApiFor(platform) {
@@ -451,6 +469,7 @@ module.exports = {
   SIDEBAR_EXPANDED_H,
   readJsonFile,
   writeJsonFile,
+  saveSidebarEnabled,
   validateZkHome,
   isValidZkHome,
   readHomeConfig,

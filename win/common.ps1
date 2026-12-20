@@ -193,7 +193,10 @@ function Invoke-ZkProcess {
     $enc = Get-ZkUtf8NoBom
     $ext = [System.IO.Path]::GetExtension($FilePath).ToLowerInvariant()
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    if ($ext -eq '.cmd' -or $ext -eq '.bat') {
+    if ($ext -in @('.js', '.cjs', '.mjs')) {
+        $psi.FileName = Find-ZkNode
+        $psi.Arguments = Format-ZkCommandLine -ArgumentList (@($FilePath) + $ArgumentList)
+    } elseif ($ext -eq '.cmd' -or $ext -eq '.bat') {
         $comspec = $env:ComSpec
         if ([string]::IsNullOrWhiteSpace($comspec)) { $comspec = 'cmd.exe' }
         $psi.FileName = $comspec
@@ -390,20 +393,26 @@ function Find-ZkGit {
 }
 
 function Find-ZkClaude {
-    $userProfile = $env:USERPROFILE
-    if ([string]::IsNullOrWhiteSpace($userProfile)) {
-        $userProfile = [Environment]::GetFolderPath('UserProfile')
-    }
-    $known = @()
-    if (-not [string]::IsNullOrWhiteSpace($userProfile)) {
-        $known += (Join-Path $userProfile '.local\bin\claude.exe')
-    }
-    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
-        $known += (Join-Path $env:LOCALAPPDATA 'Programs\claude\claude.exe')
-    }
-    $direct = Resolve-ZkExistingFile -Candidates $known
-    if ($direct) { return $direct }
-    return (Find-ZkCommandInPath -Names @('claude.exe', 'claude.cmd', 'claude'))
+    param([string]$NodePath = (Find-ZkNode), [string]$Command = 'claude')
+    if (-not $NodePath) { return $null }
+    if ([string]::IsNullOrWhiteSpace($Command)) { $Command = 'claude' }
+    # 和派活共用查找顺序和 npm 入口解析。新版直接返回 exe，旧版返回交给 node 的脚本。
+    $platformFile = Join-Path (Get-ZkHome) 'lib\platform.mjs'
+    $js = @'
+import { pathToFileURL } from 'node:url';
+const { resolveCommand } = await import(pathToFileURL(process.argv[1]).href);
+try {
+    const { file, args } = resolveCommand(process.argv[2], []);
+    console.log(args.length ? args[0] : file);
+} catch (e) {
+    if (e.code !== 'ENOENT') console.error(e.message);
+    process.exitCode = 1;
+}
+'@
+    $res = Invoke-ZkProcess -FilePath $NodePath -ArgumentList @('--input-type=module', '-e', $js, $platformFile, $Command) -TimeoutSec 15 -CloseStdin
+    if ($res.ExitCode -eq 0) { return $res.Stdout.Trim() }
+    if ($res.Stderr) { Write-Warning $res.Stderr.Trim() }
+    return $null
 }
 
 function Find-ZkCodex {

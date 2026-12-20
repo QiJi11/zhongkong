@@ -1035,6 +1035,7 @@ function projectMenu(p, anchor, ev) {
       try {
         const r = await api(`/api/projects/${enc(p.name)}/delete`, { method: 'POST' });
         toast(r.linked ? `已把「${p.name}」移出中控，文件夹没动` : trashedText(r));
+        if (r.warnings?.length) toast(r.warnings.join('；'), true);
         refresh();
       } catch (e) {
         toast(e.message, true);
@@ -1071,6 +1072,7 @@ function archivedMenu(a, anchor) {
           try {
             const r = await api(`/api/archived/${enc(a.folder)}/delete`, { method: 'POST' });
             toast(r.linked ? `已删除「${a.name}」的记录，文件夹没动` : trashedText(r));
+            if (r.warnings?.length) toast(r.warnings.join('；'), true);
             refresh();
           } catch (e) {
             toast(e.message, true);

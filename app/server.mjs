@@ -24,7 +24,7 @@ import { buildSidebar } from '../lib/sidebar.mjs';
 import { listDecisions, revertDecision } from '../lib/decisions.mjs';
 import { answerInbox, checkAutoConfirm, chooseInbox } from '../lib/secretary.mjs';
 import { applyPlan, assignRole, deletePlan, engineOff, engineOn, enginesOff, listPlans, savePlan } from '../lib/team-switch.mjs';
-import { ensureHealthSince, resolveFixedHealthInbox, runHealthCheck, syncHealthInbox } from '../lib/health.mjs';
+import { ensureHealthSince, resolveFixedHealthInbox, runHealthCheck, syncHealthInbox, syncProjectSettingsInbox } from '../lib/health.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -272,6 +272,15 @@ function findProject(name) {
 function runZk(args, options = {}) {
   const r = spawnSync(process.execPath, [ZK, ...args], { encoding: 'utf8', env: process.env, ...options });
   return { ok: r.status === 0, out: ((r.stdout || '') + (r.stderr || '')).trim() };
+}
+
+function runStop(id) {
+  return new Promise((resolve) => {
+    execFile(process.execPath, [ZK, 'stop', id], { encoding: 'utf8' }, (err, stdout, stderr) => {
+      const out = ((stdout || '') + (stderr || '')).trim();
+      resolve({ ok: !err, out: out || err?.message || '' });
+    });
+  });
 }
 
 export function dispatchReport(role, id, prompt) {
@@ -800,7 +809,7 @@ async function handleApi(req, res, url) {
       return send(res, 200, C.readFrom(C.jobLog(job.id), from));
     }
     if (method === 'GET' && action === 'diff') return send(res, 200, { diff: jobDiff(job) });
-    if (method === 'POST' && action === 'stop') return send(res, 200, runZk(['stop', job.id]));
+    if (method === 'POST' && action === 'stop') return send(res, 200, await runStop(job.id));
     if (method === 'POST' && action === 'resume') {
       const text = String(body.text || '').trim();
       if (!text) return send(res, 400, { error: '追加内容不能为空' });
@@ -923,7 +932,7 @@ server.on('error', (e) => {
 });
 if (process.argv[1] && fs.existsSync(process.argv[1]) && samePath(realPath(process.argv[1]), realPath(fileURLToPath(import.meta.url)))) {
   C.ensureDirs();
-  C.writeAllProjectSettings();
+  const invalidSettings = C.writeAllProjectSettings();
   // 全局钩子：新文件夹第一个对话就能接上中控。设置项 globalHooks.enabled 是 false 时去掉；顺手清掉 7 天没动静的 autolinked 记录。
   // 只在真的占到正式端口（server.listen 成功）的中控上做：端口被另一份中控占着时，这个进程马上就会退出，不能先把全局钩子改指到自己；
   // 隔离副本里起的后台也不做，免得全局钩子指到副本
@@ -1072,6 +1081,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && samePath(realPath(proce
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, shutdown);
   server.listen(PORT, HOST, () => {
     if (primary) {
+      try { syncProjectSettingsInbox(invalidSettings); } catch (e) { console.error('项目设置提醒失败', e.message); }
       syncGlobal();
       financeTick();
       claudeTick(true);

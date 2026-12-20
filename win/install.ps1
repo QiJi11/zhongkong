@@ -288,15 +288,15 @@ if ($zkHome.Length -gt 80) {
 
 # 解除解压后脚本可能携带的「来自网络」标记
 $unblockedCount = 0
-foreach ($f in @(Get-ChildItem -LiteralPath $zkHome -Filter '*.cmd' -File -ErrorAction SilentlyContinue)) {
-    try {
-        Unblock-File -LiteralPath $f.FullName -ErrorAction SilentlyContinue
-        $unblockedCount++
-    } catch {}
-}
-$winScriptsDir = Join-Path $zkHome 'win'
-if ([System.IO.Directory]::Exists($winScriptsDir)) {
-    foreach ($f in @(Get-ChildItem -LiteralPath $winScriptsDir -Filter '*.ps1' -File -ErrorAction SilentlyContinue)) {
+$scriptGroups = @(
+    @{ Dir = $zkHome; Filter = '*.cmd' }
+    @{ Dir = (Join-Path $zkHome 'win'); Filter = '*.ps1' }
+    @{ Dir = (Join-Path $zkHome 'bin'); Filter = '*.ps1' }
+    @{ Dir = (Join-Path $zkHome 'bin'); Filter = '*.cmd' }
+    @{ Dir = (Join-Path $zkHome 'lib\win'); Filter = '*.ps1' }
+)
+foreach ($group in $scriptGroups) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $group.Dir -Filter $group.Filter -File -ErrorAction SilentlyContinue)) {
         try {
             Unblock-File -LiteralPath $f.FullName -ErrorAction SilentlyContinue
             $unblockedCount++
