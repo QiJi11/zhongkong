@@ -61,6 +61,36 @@ test('只看最后那条致命错误：中途自己恢复过的网络报错，�
     { type: 'turn.failed', error: { message: 'stream disconnected before completion' } }), 1));
 });
 
+test('Codex 路由发现失败、超时和最后一次重连用尽走网络重试，只认最终诊断', () => {
+  const reconnect = (n) => ({ type: 'error', message: `Reconnecting... ${n}/5 (workspace routing discovery failed)` });
+  const fallback = { type: 'item.completed', item: { id: 'item_0', type: 'error',
+    message: 'Falling back from WebSockets to HTTPS transport. workspace routing discovery failed' } };
+  const failed = (message) => ({ type: 'turn.failed', error: { message } });
+  const reason = 'workspace routing discovery failed';
+  const log = lines(reconnect(5), fallback, reconnect(1), reconnect(5), { type: 'error', message: reason }, failed(reason));
+  const cfg = { netRetry: { max: 3, delaysMin: [1, 3, 10] } };
+  for (const errors of [log, FATAL_PREFIX + JSON.stringify({ message: reason })]) {
+    for (const [netRetryCount, minutes] of cfg.netRetry.delaysMin.entries()) {
+      const plan = networkPlan({ kind: 'codex', netRetryCount }, errors, 1, cfg, 100);
+      assert.equal(plan.at, 100 + minutes * 60000);
+    }
+  }
+  for (const message of ['workspace routing discovery timed out', 'Reconnecting... 5/5', 'error sending request',
+    'stream disconnected before completion', 'Connection refused (os error 61)']) {
+    assert.ok(isNetworkError('codex', lines(failed(message)), 1), message);
+  }
+  assert.ok(isNetworkError('codex', lines({ type: 'error', message: 'Reconnecting... 5/5' }), 1));
+  const quote = { type: 'item.completed', item: { type: 'agent_message', text: lines(reconnect(5), failed(reason)) } };
+  for (const errors of [lines(quote), lines(reconnect(2)), lines(reconnect(5), fallback), lines(reconnect(5), fallback, reconnect(1)),
+    lines(reconnect(2), quote, failed('context window exceeded')),
+    lines(reconnect(5), fallback, failed('invalid model')), lines(failed(reason), failed('invalid model')),
+    lines(failed('invalid model'), reconnect(5)), lines(reconnect(5), { type: 'error', message: 'invalid model' }),
+    lines(failed(reason), 'error: 429 Too Many Requests')]) {
+    assert.equal(isNetworkError('codex', errors, 1), false, errors);
+  }
+  assert.equal(isNetworkError('codex', lines(reconnect(5), fallback, { type: 'turn.completed' }), 0), false);
+});
+
 test('重试到期时间按第几次分别读取设置', async (t) => {
   const { C } = await fixture(t);
   const cfg = C.loadConfig();

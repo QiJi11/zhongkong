@@ -382,6 +382,7 @@ test('日报检查：10 点前不查；生成中不到 1 小时跳过，满 1 �
   assert.equal(textFailed.length, 1);
   assert.equal(textFailed[0].id, 'report:2026-12-06');
   assert.match(textFailed[0].detail, /JSON 解析失败/);
+  assert.match(textFailed[0].fix, /在「用量报表」页打开这一期，点「重新写一次」/);
 
   // 生成中（computing / cfo / copy）：开始不到 1 小时跳过；满 1 小时（或缺少开始时间）才报卡住，命令只放 cmd
   for (const stage of ['computing', 'cfo', 'copy']) {
@@ -441,7 +442,8 @@ test('外派失败扫描：按接力链首去重，排除额度/网络/手动停
     { id: 'gm-human', kind: 'gemini', role: { id: 'ideas', name: '点子王' }, task: '越界改文件', status: 'failed', started: iso(now - HOUR), ended: iso(now - HOUR), needsHuman: true },
   ];
 
-  const problems = H.runHealthCheck(baseOpts({ now, jobs }));
+  const getReport = () => ({ status: 'text-failed' });
+  const problems = H.runHealthCheck(baseOpts({ now, jobs, getReport }));
   assert.deepEqual(problems.map((p) => p.id).sort(), ['job:cx-chain-a', 'job:cx-fin', 'job:cx-not-model', 'job:cx-plain']);
 
   const plain = problems.find((p) => p.id === 'job:cx-plain');
@@ -480,18 +482,21 @@ test('外派失败扫描：按接力链首去重，排除额度/网络/手动停
   const cfoNewEngine = [...baseOpts().roles, { id: 'cfo', name: '首席财务官', engine: 'claude', mode: 'read', model: 'claude-opus-5-5' }];
   const cfoNewModel = [...baseOpts().roles, { id: 'cfo', name: '首席财务官', engine: 'codex', mode: 'read', model: 'gpt-6.2-astra' }];
 
-  const sameHit = H.runHealthCheck(baseOpts({ now, roles: cfoSame, cachedModels: null, jobs: [cfoModelFail] }));
+  const sameHit = H.runHealthCheck(baseOpts({ now, roles: cfoSame, cachedModels: null, jobs: [cfoModelFail], getReport }));
   const jobHit = sameHit.find((p) => p.id === 'job:cx-cfo-model');
   assert.ok(jobHit);
   assert.match(jobHit.fix, /这像模型不可用/);
+  const resolved = H.runHealthCheck(baseOpts({ now, roles: cfoSame, cachedModels: null, jobs: [cfoModelFail],
+    getReport: () => ({ status: 'done' }) }));
+  assert.deepEqual(resolved, [], '报表恢复后，职位模型检查也不再用这张旧单报错');
 
-  assert.equal(H.runHealthCheck(baseOpts({ now, roles: cfoNewEngine, cachedModels: null, jobs: [cfoModelFail] })).find((p) => p.id === 'job:cx-cfo-model'), undefined);
-  assert.equal(H.runHealthCheck(baseOpts({ now, roles: cfoNewModel, cachedModels: null, jobs: [cfoModelFail] })).find((p) => p.id === 'job:cx-cfo-model'), undefined);
+  assert.equal(H.runHealthCheck(baseOpts({ now, roles: cfoNewEngine, cachedModels: null, jobs: [cfoModelFail], getReport })).find((p) => p.id === 'job:cx-cfo-model'), undefined);
+  assert.equal(H.runHealthCheck(baseOpts({ now, roles: cfoNewModel, cachedModels: null, jobs: [cfoModelFail], getReport })).find((p) => p.id === 'job:cx-cfo-model'), undefined);
   assert.equal(H.checkFailedJob(cfoModelFail, { roles: cfoNewEngine, inbox: [] }), null);
   assert.equal(H.checkFailedJob(cfoModelFail, { roles: cfoNewModel, inbox: [] }), null);
 
   // 非模型报错即使职位换了工具也仍要报
-  const nonModelStill = H.runHealthCheck(baseOpts({ now, roles: cfoNewEngine, cachedModels: null, jobs: [jobs[2]] }));
+  const nonModelStill = H.runHealthCheck(baseOpts({ now, roles: cfoNewEngine, cachedModels: null, jobs: [jobs[2]], getReport }));
   assert.ok(nonModelStill.find((p) => p.id === 'job:cx-fin'));
 });
 
@@ -551,14 +556,18 @@ test('真实外派失败立即进待处理（含财务出报失败），同链�
   // 4. 财务出报失败（source === 'finance'）：也会立即进待处理
   fs.rmSync(okFlag, { force: true });
   const finDir = path.join(C.STATE, 'finance');
-  fs.mkdirSync(finDir, { recursive: true });
+  fs.mkdirSync(path.join(finDir, 'daily'), { recursive: true });
   const finId = 'cx-1207-080000-ab12';
+  C.writeJSON(path.join(finDir, 'daily', '2026-12-06.json'), {
+    kind: 'daily', id: '2026-12-06', status: 'cfo', jobs: { cfo: finId, copy: null },
+  });
   zk(['role', '首席财务官', finDir, '写日报（2026-12-06）的要点'], undefined, { ZK_FINANCE_JOB: finId });
   assert.equal(await until(() => C.getJob(finId)?.status === 'failed', 8000), true);
   const finItem = C.listInbox().find((i) => i.key === `health:job:${finId}`);
   assert.ok(finItem, '财务出报失败也要进待处理');
   assert.match(finItem.detail, /首席财务官/);
   assert.match(finItem.detail, /boom: database locked/);
+  assert.match(finItem.detail, /重新写一次/);
 });
 
 test('syncHealthInbox：去重、发一次通知、修好自动关、用户/总秘书关掉后消失再复发重开、不误关超窗旧失败单', async (t) => {
@@ -801,4 +810,137 @@ test('核心模块独立加载无循环引用报错（sidebar / team-switch / zk
     assert.equal(r.status, 0, `${rel} 加载失败：\n${r.stderr}`);
     assert.doesNotMatch(r.stderr, /ReferenceError|Cannot access|ERR_MODULE_NOT_FOUND/, `${rel} 出现加载报错：\n${r.stderr}`);
   }
+});
+
+test('财务外派失败：日报不重复报，7 天报告按链首找期次，补写中或写成后关闭，同期再失败只报新单', async (t) => {
+  const f = await fixture(t);
+  const { H } = await load(f);
+  const now = at(2026, 12, 7, 12);
+  const common = { source: 'finance', kind: 'codex', status: 'failed', started: iso(now - 3 * HOUR),
+    ended: iso(now - 2 * HOUR), firstError: 'workspace routing discovery failed' };
+  const daily = { ...common, id: 'cx-daily', task: '写日报（2026-12-06）的要点\n本期数据', role: { id: 'cfo' } };
+  const weekly = { ...common, id: 'cx-recent', task: '写最近 7 天报告（2026-11-30 起 7 天）的文字', role: { id: 'copywriter' },
+    retriedBy: 'cx-follow', networkError: true };
+  const tail = { ...common, id: 'cx-follow', task: '接着做', parent: weekly.id, role: weekly.role, firstError: 'invalid response' };
+  const jobs = [daily, weekly, tail];
+  const reports = {
+    'daily/2026-12-06': { status: 'text-failed', created: iso(now - 4 * HOUR), jobs: { cfo: daily.id } },
+    '7d/2026-11-30': { status: 'text-failed', jobs: { cfo: 'cx-ok', copy: weekly.id } },
+  };
+  const opts = baseOpts({ now, jobs, getReport: (kind, id) => reports[kind + '/' + id],
+    getJob: (id) => jobs.find((j) => j.id === id), since: 0, notify() {} });
+  const problems = H.runHealthCheck(opts);
+  assert.deepEqual(problems.map((p) => p.id), ['job:cx-daily', 'job:cx-recent']);
+  reports['daily/2026-12-06'].status = 'cfo';
+  assert.deepEqual(H.runHealthCheck(opts).map((p) => p.id), ['job:cx-daily', 'job:cx-recent'], '调度结算前也不重复报日报卡住');
+  reports['daily/2026-12-06'].status = 'text-failed';
+  assert.equal(problems[1].jobId, tail.id);
+  assert.match(problems[1].detail, /最近 7 天报告（2026-11-30 起 7 天）/);
+  for (const p of problems) assert.match(p.fix, /在「用量报表」页打开这一期，点「重新写一次」/);
+  assert.equal(H.syncHealthInbox(problems, opts).opened.length, 2);
+  Object.assign(reports['daily/2026-12-06'], { status: 'cfo', textRetryAt: now, jobs: { cfo: null } });
+  reports['7d/2026-11-30'].status = 'done';
+  assert.deepEqual(H.runHealthCheck(opts), []);
+  assert.equal(H.checkFailedJob(tail, opts), null);
+  assert.equal(H.reportFailedJob(daily, opts), null);
+  assert.equal(H.resolveFixedHealthInbox(opts).length, 2);
+  assert.deepEqual(f.C.listInbox(true).map((i) => [i.status, i.resolvedBy]), [['resolved', 'health'], ['resolved', 'health']]);
+  assert.match(H.runHealthCheck({ ...opts, now: now + HOUR })[0].title, /日报停在/);
+  const again = { ...daily, id: 'cx-again', ended: iso(now) };
+  jobs.push(again);
+  Object.assign(reports['daily/2026-12-06'], { status: 'text-failed', jobs: { cfo: again.id } });
+  assert.deepEqual(H.runHealthCheck(opts).map((p) => p.id), ['job:cx-again']);
+  assert.equal(H.checkFailedJob(daily, opts), null);
+  assert.equal(H.checkFailedJob(again, opts).id, 'job:cx-again');
+});
+
+test('7 天报告补写后仍是 text-failed：新单被停、没有派出或交回内容不合格时，恢复旧提醒', async (t) => {
+  const f = await fixture(t);
+  const { H } = await load(f);
+  const now = at(2026, 12, 7, 9);
+  const old = { id: 'gm-old', kind: 'gemini', source: 'finance', role: { id: 'copywriter' }, status: 'failed',
+    task: '写最近 7 天报告（2026-11-30 起 7 天）的文字', ended: iso(now - HOUR), firstError: 'invalid response' };
+  const jobs = [old];
+  const report = { status: 'copy', jobs: { cfo: 'cx-ok', copy: old.id } };
+  const opts = baseOpts({ now, jobs, getJob: (id) => jobs.find((j) => j.id === id), getReport: () => report, since: 0, notify() {} });
+  const item = H.reportFailedJob(old, opts)?.item;
+  assert.ok(item, '调度器还没结算 copy 阶段，当前单失败也要立刻提醒');
+  for (const status of ['stopped', 'missing', 'done']) {
+    report.status = 'copy';
+    report.jobs.copy = null;
+    assert.deepEqual(H.resolveFixedHealthInbox(opts), [item.id]);
+    report.jobs.copy = 'gm-' + status;
+    assert.equal(H.checkFailedJob(old, opts), null, '换了单号、仍在补写');
+    if (status !== 'missing') jobs.push({ ...old, id: report.jobs.copy, status, ended: iso(now) });
+    report.status = 'text-failed';
+    const problems = H.runHealthCheck(opts);
+    assert.deepEqual(problems.map((p) => p.id), ['job:gm-old'], status);
+    assert.deepEqual(H.syncHealthInbox(problems, opts).opened.map((i) => i.id), [item.id], status);
+    assert.equal(f.C.getInbox(item.id).status, 'open');
+  }
+  // 旧提醒过了三天，补写另起一条链。只有新单自己能报失败时，才从旧提醒换到新提醒。
+  old.ended = iso(now - 4 * DAY);
+  assert.deepEqual(H.syncHealthInbox(H.runHealthCheck(opts), opts).resolved, []);
+  report.jobs.copy = 'gm-failed';
+  jobs.push({ ...old, id: report.jobs.copy, ended: iso(now) });
+  const changed = H.syncHealthInbox(H.runHealthCheck(opts), opts);
+  assert.deepEqual(changed.resolved, [item.id]);
+  assert.deepEqual(changed.opened.map((i) => i.jobId), ['gm-failed']);
+});
+
+test('已过三天的出报失败：没补写时待处理保留，点补写就关闭，设置页缓存一起失效', async (t) => {
+  const f = await fixture(t);
+  const { H, FD } = await load(f);
+  const request = await api(f);
+  const now = Date.now();
+  const jobs = [4, 1].map((days) => ({
+    id: 'cx-fin-' + days, source: 'finance', kind: 'codex', status: 'failed', role: { id: 'cfo' },
+    started: iso(now - days * DAY - HOUR), ended: iso(now - days * DAY), task: '写日报（2026-12-0' + days + '）的要点',
+    firstError: 'workspace routing discovery failed',
+  }));
+  for (const j of jobs) {
+    f.C.saveJob(j);
+    const id = j.task.match(/\d{4}-\d{2}-\d{2}/)[0];
+    const file = FD.reportFile('daily', id);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    f.C.writeJSON(file, { kind: 'daily', id, status: 'text-failed', jobs: { cfo: j.id }, error: '文字解读外派任务未完成' });
+    f.C.addInbox({ key: 'health:job:' + j.id, jobId: j.id, once: true, source: 'zk', title: '旧提醒', detail: '' });
+  }
+  const state = async () => (await request('/api/state')).body.health.filter((p) => p.id.startsWith('job:'));
+  assert.deepEqual((await state()).map((p) => p.id), ['job:cx-fin-1']);
+  const opts = baseOpts({ now, jobs, getReport: undefined });
+  assert.deepEqual(H.syncHealthInbox(H.runHealthCheck(opts), { now, since: 0, notify() {} }).resolved, []);
+  for (const day of [4, 1]) {
+    assert.equal((await request('/api/reports/daily/2026-12-0' + day + '/retry', 'POST')).code, 200);
+    const item = f.C.listInbox(true).find((i) => i.key === 'health:job:cx-fin-' + day);
+    assert.deepEqual([item.status, item.resolvedBy], ['resolved', 'health']);
+  }
+  assert.deepEqual(await state(), []);
+});
+
+test('报表网络重试用尽：指明期次，调度结算前和文字失败时保留，补写后只收起这一期的网络提醒', async (t) => {
+  const f = await fixture(t);
+  const { H } = await load(f);
+  const { reportNetworkFailure } = await import(path.join(f.home, 'lib/net-retry.mjs'));
+  const first = { id: 'cx-first', source: 'finance', kind: 'codex', status: 'failed', role: { id: 'cfo' },
+    task: '写最近 7 天报告（2026-12-10 起 7 天）的要点', networkError: true, retriedBy: 'cx-last', netRetryAt: Date.now() };
+  const last = { ...first, id: 'cx-last', parent: first.id, task: '接着做', netRetryCount: 3, retriedBy: undefined,
+    statusNote: '网络断了，重试 3 次都没连上' };
+  const plain = { ...first, id: 'cx-plain', source: 'zk', retriedBy: undefined };
+  const jobs = [first, last, plain];
+  for (const j of jobs) f.C.saveJob(j);
+  reportNetworkFailure(last, 'codex-worker');
+  reportNetworkFailure(plain, 'codex-worker');
+  const item = f.C.listInbox().find((i) => i.jobId === last.id);
+  assert.match(item.detail, /2026-12-10.*在「用量报表」页打开这一期，点「重新写一次」/);
+  const report = { status: 'cfo', jobs: { cfo: first.id } };
+  const opts = baseOpts({ jobs, getReport: () => report });
+  assert.deepEqual(H.resolveFixedHealthInbox(opts), []);
+  report.status = 'text-failed';
+  assert.deepEqual(H.resolveFixedHealthInbox(opts), []);
+  report.status = 'cfo';
+  report.jobs.cfo = null;
+  assert.deepEqual(H.resolveFixedHealthInbox(opts), [item.id]);
+  assert.equal(f.C.getInbox(item.id).resolvedBy, 'health');
+  assert.deepEqual(f.C.listInbox().map((i) => i.jobId), [plain.id]);
 });
