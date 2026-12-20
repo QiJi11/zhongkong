@@ -5,6 +5,7 @@
   "description": "管 Claude、Codex、Antigravity 一起干活的中控",
   "main": "main.js",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "start": "electron .",
     "build": "electron-builder --mac --dir"

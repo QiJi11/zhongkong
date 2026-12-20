@@ -12,7 +12,7 @@ Claude, Codex and Gemini each get a seat. You talk to one project manager, and o
 
 [简体中文](README.md) | English
 
-<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-57-6f7dff?style=flat-square&labelColor=2b3054" alt="version 57"></a> <img src="https://img.shields.io/badge/platform-macOS-5b6478?style=flat-square&labelColor=2b3054&logo=apple&logoColor=white" alt="platform macOS"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white" alt="Gemini">
+<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-57-6f7dff?style=flat-square&labelColor=2b3054" alt="version 57"></a> <img src="https://img.shields.io/badge/platform-macOS-5b6478?style=flat-square&labelColor=2b3054&logo=apple&logoColor=white" alt="platform macOS"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white" alt="Gemini">
 
 [Quick start](#quick-start) · [Five ideas](#five-ideas) · [Meet the team](#meet-the-team) · [How it works](#how-it-works) · [FAQ](#faq) · [Docs](#docs)
 
@@ -298,8 +298,9 @@ Some of the rules for handing out work (reporting the evidence, no passing a job
 
 Claude, Codex, ChatGPT and Gemini are trademarks of their respective owners. ZhongKong is an independent personal project with no connection to Anthropic, OpenAI or Google, and the portraits are personifications, not official characters.
 
-> [!NOTE]
-> This repository has no license yet. Please contact the author before using or republishing it.
+## License
+
+[MIT](LICENSE). Use it, change it, share it, sell it; just keep the copyright notice. Company names and logos belong to their owners and are not covered.
 
 <br>
 
