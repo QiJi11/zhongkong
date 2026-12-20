@@ -1,0 +1,305 @@
+name: win-system
+
+on:
+  push:
+    branches: [win]
+    paths:
+      - 'lib/win/**'
+      - 'lib/notify.mjs'
+      - '.github/workflows/win-system.yml'
+  pull_request:
+    branches: [win]
+    paths:
+      - 'lib/win/**'
+      - 'lib/notify.mjs'
+      - '.github/workflows/win-system.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  win-system:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Run win-system unit tests
+        run: node --test test/win-system.test.mjs
+
+      - name: Test real Windows Toast notification with special characters
+        shell: bash
+        run: |
+          node --input-type=module <<'EOF'
+          import assert from 'node:assert/strict';
+          import cp from 'node:child_process';
+          import path from 'node:path';
+          import { powershellArgs, powershellCommand } from './lib/platform.mjs';
+          import { parseToastResult } from './lib/notify.mjs';
+
+          const listCalc = () => {
+            const r = cp.spawnSync('tasklist.exe', ['/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
+            return (r.stdout || '')
+              .split(/\r?\n/)
+              .filter((l) => /"(?:calc|calculatorapp|win32calc)\.exe"/i.test(l));
+          };
+
+          const before = listCalc();
+          const script = path.join(process.cwd(), 'lib', 'win', 'toast.ps1');
+          const icon = path.join(process.cwd(), 'mac', 'icon.png');
+          const payload = {
+            title: '<"&\'$(calc)中文',
+            body: '测试正文 <&"\'$(whoami)中文',
+            subtitle: '子标题',
+            link: 'overview=1&flash=1',
+            port: 7788,
+            icon,
+          };
+          const r = cp.spawnSync(powershellCommand(), powershellArgs(script), {
+            input: JSON.stringify(payload),
+            encoding: 'utf8',
+            timeout: 15000,
+            windowsHide: true,
+          });
+          console.log('toast status:', r.status, 'stdout:', r.stdout, 'stderr:', r.stderr);
+          assert.equal(r.status, 0, `toast.ps1 exit ${r.status}: ${r.stderr || r.stdout}`);
+          const parsed = parseToastResult(r.status, r.stdout, r.stderr);
+          assert.equal(parsed.ok, true, JSON.stringify(parsed));
+
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          const after = listCalc();
+          assert.deepEqual(after, before, `不应冒出计算器等其他程序：${JSON.stringify({ before, after })}`);
+
+          const regCmd = [
+            '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+            "$p = Get-ItemProperty -LiteralPath 'HKCU:\\Software\\Classes\\AppUserModelId\\ZhongKong' -ErrorAction Stop",
+            '@{ DisplayName = [string]$p.DisplayName; IconUri = [string]$p.IconUri } | ConvertTo-Json -Compress',
+          ].join('; ');
+          const reg = cp.spawnSync(powershellCommand(), ['-NoProfile', '-NonInteractive', '-Command', regCmd], {
+            encoding: 'utf8',
+            timeout: 15000,
+            windowsHide: true,
+          });
+          assert.equal(reg.status, 0, reg.stderr);
+          const regData = JSON.parse(reg.stdout.replace(/^\uFEFF/, '').trim());
+          assert.equal(regData.DisplayName, '中控');
+          assert.match(regData.IconUri, /icon\.png$/i);
+          EOF
+
+      - name: Test real Recycle Bin with Chinese and spaces folder
+        shell: bash
+        run: |
+          node --input-type=module <<'EOF'
+          import assert from 'node:assert/strict';
+          import cp from 'node:child_process';
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import { parseTrashResult, powershellArgs, powershellCommand } from './lib/platform.mjs';
+
+          const folderName = `中控 回收站 测试 ${Date.now()}`;
+          const target = path.join(os.tmpdir(), folderName);
+          fs.mkdirSync(target, { recursive: true });
+          fs.writeFileSync(path.join(target, '测试 文件.txt'), 'recycle-test', 'utf8');
+
+          const script = path.join(process.cwd(), 'lib', 'win', 'trash.ps1');
+          const r = cp.spawnSync(powershellCommand(), powershellArgs(script), {
+            input: JSON.stringify({ path: target }),
+            encoding: 'utf8',
+            timeout: 20000,
+            windowsHide: true,
+          });
+          console.log('trash status:', r.status, 'stdout:', r.stdout, 'stderr:', r.stderr);
+          assert.equal(r.status, 0, `trash.ps1 exit ${r.status}: ${r.stderr || r.stdout}`);
+          assert.equal(fs.existsSync(target), false, '原文件夹应已离开原位置');
+          const parsed = parseTrashResult(r.status, r.stdout, r.stderr, { exists: fs.existsSync(target) });
+          assert.deepEqual(parsed, { ok: true, where: '回收站' });
+
+          const checkCmd = [
+            '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+            '$shell = New-Object -ComObject Shell.Application',
+            '$bin = $shell.Namespace(0xA)',
+            `$hit = @($bin.Items() | Where-Object { $_.Name -eq '${folderName.replace(/'/g, "''")}' })`,
+            'if ($hit.Count -lt 1) { Write-Error "not found in Recycle Bin"; exit 1 }',
+            'Write-Output ("FOUND:" + $hit[0].Name)',
+          ].join('; ');
+          const check = cp.spawnSync(powershellCommand(), ['-NoProfile', '-NonInteractive', '-Command', checkCmd], {
+            encoding: 'utf8',
+            timeout: 15000,
+            windowsHide: true,
+          });
+          console.log('recycle check:', check.status, check.stdout, check.stderr);
+          assert.equal(check.status, 0, `回收站里没找到「${folderName}」：${check.stderr || check.stdout}`);
+
+          const unc = cp.spawnSync(powershellCommand(), powershellArgs(script), {
+            input: JSON.stringify({ path: '\\\\127.0.0.1\\nonexistent\\share' }),
+            encoding: 'utf8',
+            timeout: 15000,
+            windowsHide: true,
+          });
+          assert.notEqual(unc.status, 0, 'UNC 路径必须拒绝进回收站并走兜底');
+          assert.equal(parseTrashResult(unc.status, unc.stdout, unc.stderr, { exists: true }).ok, false);
+          EOF
+
+      - name: Test Recycle Bin safety fallbacks (no permanent deletion)
+        shell: bash
+        run: |
+          node --input-type=module <<'EOF'
+          import assert from 'node:assert/strict';
+          import cp from 'node:child_process';
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import { parseTrashResult, powershellArgs, powershellCommand } from './lib/platform.mjs';
+
+          const script = path.join(process.cwd(), 'lib', 'win', 'trash.ps1');
+          const psRun = (cmd) => {
+            const r = cp.spawnSync(powershellCommand(), ['-NoProfile', '-NonInteractive', '-Command', cmd], {
+              encoding: 'utf8',
+              timeout: 15000,
+              windowsHide: true,
+            });
+            assert.equal(r.status, 0, `ps helper failed (${r.status}): ${r.stderr || r.stdout}`);
+            return (r.stdout || '').replace(/^\uFEFF/, '').trim();
+          };
+          const runTrash = (target) => cp.spawnSync(powershellCommand(), powershellArgs(script), {
+            input: JSON.stringify({ path: target }),
+            encoding: 'utf8',
+            timeout: 20000,
+            windowsHide: true,
+          });
+          const parseOut = (stdout) => JSON.parse(String(stdout || '').replace(/^\uFEFF/, '').trim());
+
+          const volRoot = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume';
+          const hadVolRoot = psRun(`if (Test-Path -LiteralPath '${volRoot}') { '1' } else { '0' }`) === '1';
+
+          const withTempVolProp = (guid, name, value, fn) => {
+            const key = `${volRoot}\\${guid}`;
+            const existed = psRun(`if (Test-Path -LiteralPath '${key}') { '1' } else { '0' }`) === '1';
+            assert.equal(existed, false, `临时注册表键已存在，避免覆盖：${key}`);
+            try {
+              psRun(`New-Item -Path '${key}' -Force | Out-Null; New-ItemProperty -Path '${key}' -Name '${name}' -Value ${value} -PropertyType DWord -Force | Out-Null`);
+              fn();
+            } finally {
+              psRun(
+                `if (Test-Path -LiteralPath '${key}') { Remove-Item -LiteralPath '${key}' -Recurse -Force }; ` +
+                (!hadVolRoot
+                  ? `if ((Test-Path -LiteralPath '${volRoot}') -and (@(Get-ChildItem -LiteralPath '${volRoot}' -ErrorAction SilentlyContinue).Count -eq 0)) { Remove-Item -LiteralPath '${volRoot}' -Force }`
+                  : 'Out-Null')
+              );
+              const stillThere = psRun(`if (Test-Path -LiteralPath '${key}') { '1' } else { '0' }`);
+              assert.equal(stillThere, '0', `临时注册表键未能清理：${key}`);
+            }
+          };
+
+          const base = fs.mkdtempSync(path.join(os.tmpdir(), 'zk-trash-safe-'));
+          try {
+            // 1) Volume 子键 NukeOnDelete=1：拒绝进回收站，文件内容完好
+            const nukeDir = path.join(base, 'nuke-test');
+            const nukeFile = path.join(nukeDir, 'keep.txt');
+            fs.mkdirSync(nukeDir, { recursive: true });
+            fs.writeFileSync(nukeFile, 'must-survive-nuke', 'utf8');
+            withTempVolProp('{00000000-0000-0000-0000-000000000001}', 'NukeOnDelete', 1, () => {
+              const r = runTrash(nukeDir);
+              console.log('nuke check:', r.status, r.stdout, r.stderr);
+              assert.notEqual(r.status, 0);
+              const out = parseOut(r.stdout);
+              assert.deepEqual([out.ok, out.fallback, out.reason], [false, true, 'recycle-volume-nuke-on-delete']);
+              assert.equal(parseTrashResult(r.status, r.stdout, r.stderr, { exists: fs.existsSync(nukeDir) }).ok, false);
+              assert.equal(fs.readFileSync(nukeFile, 'utf8'), 'must-survive-nuke');
+            });
+
+            // 2) Volume 子键 MaxCapacity=1MB（一半为 512KB）：600KB 文件夹拒绝进回收站，内容完好
+            const capDir = path.join(base, 'cap-test');
+            const capFile = path.join(capDir, 'big.bin');
+            const expected = Buffer.alloc(600 * 1024, 0x41);
+            fs.mkdirSync(capDir, { recursive: true });
+            fs.writeFileSync(capFile, expected);
+            withTempVolProp('{00000000-0000-0000-0000-000000000002}', 'MaxCapacity', 1, () => {
+              const r = runTrash(capDir);
+              console.log('capacity check:', r.status, r.stdout, r.stderr);
+              assert.notEqual(r.status, 0);
+              const out = parseOut(r.stdout);
+              assert.deepEqual([out.ok, out.fallback, out.reason], [false, true, 'exceeds-recycle-capacity']);
+              assert.equal(parseTrashResult(r.status, r.stdout, r.stderr, { exists: fs.existsSync(capDir) }).ok, false);
+              assert.deepEqual(fs.readFileSync(capFile), expected);
+            });
+
+            // 3) 文件夹里包含超过 240 字符的深路径：拒绝进回收站，文件内容完好
+            const deepRoot = path.join(base, 'deep-test');
+            let cur = deepRoot;
+            fs.mkdirSync(cur, { recursive: true });
+            const fileName = 'deep-keep.txt';
+            while (path.join(cur, fileName).length <= 245) {
+              const remain = 250 - path.join(cur, fileName).length;
+              const segLen = Math.max(1, Math.min(28, remain > 0 ? remain : 1));
+              cur = path.join(cur, 'd'.repeat(segLen));
+              fs.mkdirSync(cur, { recursive: true });
+            }
+            const deepFile = path.join(cur, fileName);
+            fs.writeFileSync(deepFile, 'must-survive-longpath', 'utf8');
+            assert.ok(deepFile.length > 240, `深路径应超过 240 字符，实际 ${deepFile.length}`);
+            const deepRes = runTrash(deepRoot);
+            console.log('deep path check:', deepFile.length, deepRes.status, deepRes.stdout, deepRes.stderr);
+            assert.notEqual(deepRes.status, 0);
+            const deepOut = parseOut(deepRes.stdout);
+            assert.deepEqual([deepOut.ok, deepOut.fallback, deepOut.reason], [false, true, 'path-too-long']);
+            assert.equal(parseTrashResult(deepRes.status, deepRes.stdout, deepRes.stderr, { exists: fs.existsSync(deepRoot) }).ok, false);
+            assert.equal(fs.readFileSync(deepFile, 'utf8'), 'must-survive-longpath');
+          } finally {
+            fs.rmSync(base, { recursive: true, force: true });
+          }
+          EOF
+
+      - name: Test pick-folder dialog opens and closes on timeout
+        shell: bash
+        run: |
+          node --input-type=module <<'EOF'
+          import assert from 'node:assert/strict';
+          import path from 'node:path';
+          import { execFile, parsePickFolderResult, powershellArgs, powershellCommand } from './lib/platform.mjs';
+
+          const script = path.join(process.cwd(), 'lib', 'win', 'pick-folder.ps1');
+          const args = powershellArgs(script, ['-Prompt', '测试选文件夹（超时自动关闭）'], { sta: true });
+          let settled = false;
+          let childPid = null;
+          let aliveAt3s = false;
+          const startedAt = Date.now();
+
+          const done = new Promise((resolve) => {
+            const child = execFile(powershellCommand(), args, { timeout: 5000, encoding: 'utf8' }, (err, out, errOut) => {
+              settled = true;
+              resolve({ err, out, errOut, elapsed: Date.now() - startedAt });
+            });
+            childPid = child.pid;
+            setTimeout(() => {
+              if (!settled && childPid) {
+                try {
+                  process.kill(childPid, 0);
+                  aliveAt3s = true;
+                } catch {}
+              }
+            }, 3000);
+          });
+
+          const res = await done;
+          console.log('pick-folder result:', { aliveAt3s, elapsed: res.elapsed, err: res.err?.message, code: res.err?.code, killed: res.err?.killed, out: res.out, errOut: res.errOut });
+          assert.equal(aliveAt3s, true, `选文件夹窗口应保持打开等待选择，而不是提前退出：${res.errOut || res.err?.message || ''}`);
+          assert.equal(res.err?.code, 'ETIMEDOUT');
+          assert.equal(res.err?.killed, true);
+          const parsed = parsePickFolderResult(res.err, res.out, res.errOut);
+          assert.ok(parsed.error && !parsed.cancelled, JSON.stringify(parsed));
+
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          let stillAlive = false;
+          try {
+            process.kill(childPid, 0);
+            stillAlive = true;
+          } catch {}
+          assert.equal(stillAlive, false, '超时后选文件夹进程应已关闭');
+          EOF

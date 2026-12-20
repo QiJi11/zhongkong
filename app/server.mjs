@@ -3,7 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile, insidePath, openPath, platformName, realPath, samePath, spawnSync, userHome } from '../lib/platform.mjs';
+import { execFile, insidePath, openPath, parsePickFolderResult, platformName, powershellArgs, powershellCommand, realPath, samePath, spawnSync, userHome } from '../lib/platform.mjs';
 import { fileURLToPath } from 'node:url';
 import * as C from '../lib/core.mjs';
 import { jobTitle, projectEventStates, projectFeed, projectSessionList, projectSessionStates } from '../lib/feed.mjs';
@@ -372,9 +372,20 @@ function serveFile(res, file, type) {
   });
 }
 
-// 系统的「选择文件夹」窗口（只在 Mac 上）。先 activate，窗口才会出现在最前面；点取消返回 cancelled
+// 系统的「选择文件夹」窗口（Mac 用 osascript，Windows 用 lib/win/pick-folder.ps1）。窗口出现在最前面；点取消返回 cancelled，出错返回 error
 function pickFolder(promptText = '选一个已有的项目文件夹') {
-  if (platformName() !== 'mac') return Promise.resolve({ error: '只有 Mac 上能弹出选择窗口，请直接填写文件夹名或路径' });
+  const plat = platformName();
+  if (plat === 'win') {
+    const script = path.join(C.ZK_HOME, 'lib', 'win', 'pick-folder.ps1');
+    const prompt = String(promptText || '选一个已有的项目文件夹');
+    const args = powershellArgs(script, ['-Prompt', prompt], { sta: true });
+    return new Promise((resolve) => {
+      execFile(powershellCommand(), args, { timeout: 10 * 60000, encoding: 'utf8' }, (err, out, errOut) => {
+        resolve(parsePickFolderResult(err, out, errOut));
+      });
+    });
+  }
+  if (plat !== 'mac') return Promise.resolve({ error: '当前系统不支持弹出选择窗口，请直接填写文件夹名或路径' });
   const safe = String(promptText || '选一个已有的项目文件夹').replace(/["\\]/g, '');
   const script = ['activate', `POSIX path of (choose folder with prompt "${safe}")`];
   return new Promise((resolve) => {
