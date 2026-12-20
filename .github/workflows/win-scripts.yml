@@ -16,6 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         ps: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.ps }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -49,7 +52,6 @@ jobs:
           [System.IO.File]::AppendAllText($env:GITHUB_ENV, $envLines + "`n", $utf8NoBom)
 
       - name: 验证 Invoke-ZkPassthrough 退出码与无返回值泄漏
-        shell: ${{ matrix.ps }}
         run: |
           $ErrorActionPreference = 'Stop'
           . (Join-Path $env:ZK_TEST_REPO 'win\common.ps1')
@@ -78,7 +80,6 @@ jobs:
           Write-Host 'Invoke-ZkPassthrough verified (exit 3 & exit 0, no leaked return value).'
 
       - name: 安装脚本：首次完整安装并重跑确认跳过
-        shell: ${{ matrix.ps }}
         env:
           MATRIX_PS: ${{ matrix.ps }}
         run: |
@@ -209,7 +210,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 启动脚本：首次启动、重复启动退出、替换旧版（不杀子进程）、不误停其他程序
-        shell: ${{ matrix.ps }}
         env:
           MATRIX_PS: ${{ matrix.ps }}
         run: |
