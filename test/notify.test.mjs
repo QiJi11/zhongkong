@@ -94,7 +94,7 @@ test('构建标记超过几分钟算失效，可以再构建一次', macOnly, (t
   assert.equal(s.calls.filter(isBuild).length, 2);
 });
 
-test('标题截短；正文整段交给系统（系统通知自己能展开），只挡极端长的；空值不出错', (t) => {
+test('标题截短；正文整段交给系统（系统通知自己能展开），只挡极端长的；空值不出错', macOnly, (t) => {
   const s = setup(t);
   s.built();
   s.send('标'.repeat(200), '文'.repeat(300));

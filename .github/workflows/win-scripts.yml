@@ -1,0 +1,448 @@
+name: Windows 脚本验收
+on:
+  push:
+    branches: [win]
+    paths:
+      - 'win/**'
+      - '*.cmd'
+      - '.github/workflows/win-scripts.yml'
+permissions:
+  contents: read
+jobs:
+  win-scripts:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        ps: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.ps }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: 静态检查测试（编码、BOM、行尾与契约）
+        shell: pwsh
+        run: node --test "test/win-scripts.test.mjs"
+
+      - name: 拷贝仓库到带中文、空格、& 和括号的路径
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'C:\t\我的 项目 & (资料)\General'
+          $repo = Join-Path $base '_zhongkong'
+          if (Test-Path -LiteralPath 'C:\t') {
+            Remove-Item -LiteralPath 'C:\t' -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $repo -Force | Out-Null
+          Get-ChildItem -LiteralPath $env:GITHUB_WORKSPACE -Force | Where-Object { $_.Name -ne '.git' } | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $repo -Recurse -Force
+          }
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          $envLines = @(
+            "ZK_TEST_REPO=$repo",
+            "ZK_INSTALL_CMD=$(Join-Path $repo '安装.cmd')",
+            "ZK_START_CMD=$(Join-Path $repo '启动中控.cmd')",
+            "ZK_SELFCHECK_CMD=$(Join-Path $repo '自检.cmd')"
+          ) -join "`n"
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, $envLines + "`n", $utf8NoBom)
+
+      - name: 验证 Invoke-ZkPassthrough 退出码与无返回值泄漏
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . (Join-Path $env:ZK_TEST_REPO 'win\common.ps1')
+          Initialize-ZkConsole
+
+          Invoke-ZkPassthrough -FilePath $env:ComSpec -ArgumentList @('/d', '/c', 'echo hello & exit 3')
+          if (-not ($global:ZkLastExitCode -is [int]) -or $global:ZkLastExitCode -ne 3) {
+            throw "Expected int exit code 3, got: $($global:ZkLastExitCode)"
+          }
+
+          $captured3 = @(Invoke-ZkPassthrough -FilePath $env:ComSpec -ArgumentList @('/d', '/c', 'echo hello & exit 3'))
+          if (-not ($global:ZkLastExitCode -is [int]) -or $global:ZkLastExitCode -ne 3) {
+            throw "Expected int exit code 3 on captured run, got: $($global:ZkLastExitCode)"
+          }
+          if ($captured3.Count -ne 1 -or $captured3[0].Trim() -ne 'hello') {
+            throw "Invoke-ZkPassthrough leaked unexpected return values: $($captured3 -join ' | ')"
+          }
+
+          $captured0 = @(Invoke-ZkPassthrough -FilePath $env:ComSpec -ArgumentList @('/d', '/c', 'exit 0'))
+          if (-not ($global:ZkLastExitCode -is [int]) -or $global:ZkLastExitCode -ne 0) {
+            throw "Expected int exit code 0, got: $($global:ZkLastExitCode)"
+          }
+          if ($captured0.Count -ne 0) {
+            throw "Invoke-ZkPassthrough returned unexpected value on exit 0: $($captured0 -join ' | ')"
+          }
+          Write-Host 'Invoke-ZkPassthrough verified (exit 3 & exit 0, no leaked return value).'
+
+      - name: 安装脚本：首次完整安装并重跑确认跳过
+        env:
+          MATRIX_PS: ${{ matrix.ps }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          $beforePathFile = Join-Path $env:TEMP ('zk-user-path-before-' + $env:MATRIX_PS + '.txt')
+          $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $false)
+          $rawBefore = ''
+          if ($null -ne $envKey) {
+            try {
+              $val = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+              if ($null -ne $val) { $rawBefore = [string]$val }
+            } finally {
+              $envKey.Close()
+            }
+          }
+          [System.IO.File]::WriteAllText($beforePathFile, $rawBefore, $utf8NoBom)
+
+          function Invoke-Target {
+            param([string]$CmdFile, [string]$Ps1File, [string[]]$ExtraArgs)
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            if ($env:MATRIX_PS -eq 'powershell') {
+              $psi.FileName = $env:ComSpec
+              $argStr = ($ExtraArgs -join ' ')
+              $psi.Arguments = '/d /s /c ""' + $CmdFile + '" ' + $argStr + '"'
+            } else {
+              $psi.FileName = 'pwsh.exe'
+              $argStr = ($ExtraArgs -join ' ')
+              $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $Ps1File + '" ' + $argStr
+            }
+            $psi.UseShellExecute = $false
+            $p = [System.Diagnostics.Process]::Start($psi)
+            $p.WaitForExit()
+            return [int]$p.ExitCode
+          }
+
+          $installPs1 = Join-Path $env:ZK_TEST_REPO 'win\install.ps1'
+
+          Write-Host '=== First install run ==='
+          $rc1 = Invoke-Target -CmdFile $env:ZK_INSTALL_CMD -Ps1File $installPs1 -ExtraArgs @('-Yes', '-NoPause')
+          if ($rc1 -ne 0) {
+            throw "First install run failed with exit code $rc1"
+          }
+
+          Write-Host '=== Second install run (idempotent skip check) ==='
+          $rc2 = Invoke-Target -CmdFile $env:ZK_INSTALL_CMD -Ps1File $installPs1 -ExtraArgs @('-Yes', '-NoPause')
+          if ($rc2 -ne 0) {
+            throw "Second install run failed with exit code $rc2"
+          }
+
+      - name: 检查 detected.json、用户 PATH 完整保留且含 bin、报告中文无乱码
+        shell: pwsh
+        env:
+          MATRIX_PS: ${{ matrix.ps }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          $beforePathFile = Join-Path $env:TEMP ('zk-user-path-before-' + $env:MATRIX_PS + '.txt')
+          $beforeRaw = [System.IO.File]::ReadAllText($beforePathFile, $utf8NoBom)
+          $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $false)
+          $afterRaw = ''
+          if ($null -ne $envKey) {
+            try {
+              $val = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+              if ($null -ne $val) { $afterRaw = [string]$val }
+            } finally {
+              $envKey.Close()
+            }
+          }
+
+          $norm = {
+            param([string]$s)
+            $t = $s.Trim().TrimEnd('\')
+            if ([string]::IsNullOrWhiteSpace($t)) { return '' }
+            return $t.ToLowerInvariant()
+          }
+          $afterEntries = @($afterRaw -split ';' | ForEach-Object { & $norm $_ } | Where-Object { $_ -ne '' })
+          $expectedBin = & $norm (Join-Path $env:ZK_TEST_REPO 'bin')
+          if ($afterEntries -notcontains $expectedBin) {
+            throw "User PATH missing _zhongkong\bin ($expectedBin). Actual raw PATH: $afterRaw"
+          }
+          $beforeEntries = @($beforeRaw -split ';' | ForEach-Object { & $norm $_ } | Where-Object { $_ -ne '' })
+          foreach ($entry in $beforeEntries) {
+            if ($afterEntries -notcontains $entry) {
+              throw "User PATH lost original entry: $entry`nBefore: $beforeRaw`nAfter:  $afterRaw"
+            }
+          }
+          Write-Host "User PATH verified (contains _zhongkong\bin and kept all $($beforeEntries.Count) original entries)."
+
+          @'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const repo = process.env.ZK_TEST_REPO;
+
+          const detectedFile = path.join(repo, "state", "detected.json");
+          const rawDetected = fs.readFileSync(detectedFile);
+          if (rawDetected.length >= 3 && rawDetected[0] === 0xef && rawDetected[1] === 0xbb && rawDetected[2] === 0xbf) {
+            throw new Error("state/detected.json must not have UTF-8 BOM");
+          }
+          const detected = JSON.parse(rawDetected.toString("utf8"));
+          for (const [key, suffix] of [["claude", "claude.exe"], ["codex", "codex.cmd"], ["gemini", "agy.exe"]]) {
+            const cmd = detected?.[key]?.command;
+            if (!cmd || !fs.existsSync(cmd)) {
+              throw new Error(`detected.json missing valid path for ${key}: ${cmd}`);
+            }
+            if (!cmd.toLowerCase().endsWith(suffix)) {
+              throw new Error(`detected.json path for ${key} expected ${suffix}, got: ${cmd}`);
+            }
+          }
+
+          const reportFile = path.join(repo, "state", "setup-report.txt");
+          const report = fs.readFileSync(reportFile, "utf8");
+          if (report.includes("\uFFFD") || report.includes("???")) {
+            throw new Error("setup-report.txt contains garbled characters:\n" + report);
+          }
+          for (const must of ["中控安装报告", "Claude Code", "Codex", "Antigravity", "已写入 state/detected.json", "7. 在终端里直接用 zk", "下一步：登录三家"]) {
+            if (!report.includes(must)) {
+              throw new Error(`setup-report.txt missing expected text: ${must}\n${report}`);
+            }
+          }
+          for (const forbidden of ["用 winget 安装", "用官方命令安装", "用 npm 安装", "用 Google 官方命令安装"]) {
+            if (report.includes(forbidden)) {
+              throw new Error(`Second install run did not skip tool installation (found "${forbidden}"):\n${report}`);
+            }
+          }
+          console.log("detected.json & setup-report.txt verified:", detected);
+          '@ | node -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 启动脚本：首次启动、重复启动退出、替换旧版（不杀子进程）、不误停其他程序
+        env:
+          MATRIX_PS: ${{ matrix.ps }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $port = 7788
+          $healthUrl = "http://127.0.0.1:$port/healthz"
+          $startPs1 = Join-Path $env:ZK_TEST_REPO 'win\start.ps1'
+          $serverMjs = Join-Path $env:ZK_TEST_REPO 'app\server.mjs'
+          $serverText = [System.IO.File]::ReadAllText($serverMjs, (New-Object System.Text.UTF8Encoding($false)))
+          if ($serverText -notmatch "(?m)^export const ZK_VERSION = '([^']*)'") {
+            throw 'Cannot parse ZK_VERSION from app/server.mjs'
+          }
+          $expectedVersion = $Matches[1]
+          $logDir = Join-Path $env:TEMP ("zk-ci-logs-" + $env:MATRIX_PS)
+          New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+
+          function Get-HttpRaw {
+            param([string]$Url)
+            $req = $null
+            $resp = $null
+            try {
+              $req = [System.Net.HttpWebRequest]::Create($Url)
+              $req.Method = 'GET'
+              $req.Timeout = 2000
+              $req.Proxy = $null
+              $resp = $req.GetResponse()
+              $sr = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+              $body = $sr.ReadToEnd()
+              $sr.Dispose()
+              return [pscustomobject]@{ Ok = $true; Code = [int]$resp.StatusCode; Body = $body }
+            } catch [System.Net.WebException] {
+              if ($null -ne $_.Exception.Response) {
+                $er = $_.Exception.Response
+                $sr = New-Object System.IO.StreamReader($er.GetResponseStream(), [System.Text.Encoding]::UTF8)
+                $body = $sr.ReadToEnd()
+                $sr.Dispose()
+                $code = [int]$er.StatusCode
+                $er.Dispose()
+                return [pscustomobject]@{ Ok = $true; Code = $code; Body = $body }
+              }
+              return [pscustomobject]@{ Ok = $false; Code = 0; Body = '' }
+            } catch {
+              return [pscustomobject]@{ Ok = $false; Code = 0; Body = '' }
+            } finally {
+              if ($null -ne $resp) { try { $resp.Dispose() } catch {} }
+            }
+          }
+
+          function Stop-Tree {
+            param([int]$ProcId)
+            if ($ProcId -le 0) { return }
+            $oldPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try { & taskkill.exe /PID $ProcId /T /F 2>&1 | Out-Null } catch {}
+            $ErrorActionPreference = $oldPref
+          }
+
+          function Wait-PortFree {
+            for ($i = 0; $i -lt 30; $i++) {
+              $h = Get-HttpRaw -Url $healthUrl
+              $conns = @()
+              try { $conns = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Stop) } catch {}
+              if (-not $h.Ok -and $conns.Count -eq 0) { return }
+              Start-Sleep -Milliseconds 300
+            }
+            throw "Port $port did not become free in time"
+          }
+
+          function Start-LauncherBg {
+            param([string]$Tag, [string[]]$ExtraArgs)
+            $outLog = Join-Path $logDir ($Tag + '.out.log')
+            $errLog = Join-Path $logDir ($Tag + '.err.log')
+            $argStr = ($ExtraArgs -join ' ')
+            if ($env:MATRIX_PS -eq 'powershell') {
+              $proc = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c ""' + $env:ZK_START_CMD + '" ' + $argStr + '"') -RedirectStandardOutput $outLog -RedirectStandardError $errLog -NoNewWindow -PassThru
+            } else {
+              $proc = Start-Process -FilePath 'pwsh.exe' -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + $startPs1 + '" ' + $argStr) -RedirectStandardOutput $outLog -RedirectStandardError $errLog -NoNewWindow -PassThru
+            }
+            $null = $proc.Handle
+            return $proc
+          }
+
+          function Dump-Logs {
+            foreach ($f in @(Get-ChildItem -LiteralPath $logDir -Filter '*.log' -File -ErrorAction SilentlyContinue)) {
+              Write-Host ("--- " + $f.Name + " ---")
+              try { Write-Host ([System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)) } catch {}
+            }
+          }
+
+          function Wait-HealthVersion {
+            param([string]$WantVersion)
+            for ($i = 0; $i -lt 60; $i++) {
+              $h = Get-HttpRaw -Url $healthUrl
+              if ($h.Ok -and $h.Code -eq 200 -and -not [string]::IsNullOrWhiteSpace($h.Body)) {
+                try {
+                  $j = $h.Body | ConvertFrom-Json
+                  if ($j.ok -eq $true -and [string]$j.version -eq $WantVersion) {
+                    return $j
+                  }
+                } catch {}
+              }
+              Start-Sleep -Milliseconds 500
+            }
+            Dump-Logs
+            throw "Timed out waiting for /healthz version=$WantVersion"
+          }
+
+          $bg1 = $null
+          $fakeOld = $null
+          $detachedChildPid = 0
+          $bg2 = $null
+          $otherSrv = $null
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          try {
+            # 1. Start fresh server
+            Write-Host '=== Case 1: Fresh start ==='
+            $bg1 = Start-LauncherBg -Tag 'start1' -ExtraArgs @('-NoBrowser')
+            $h1 = Wait-HealthVersion -WantVersion $expectedVersion
+            $startedAt1 = [string]$h1.startedAt
+
+            # 2. Second start should exit 0 immediately without restarting
+            Write-Host '=== Case 2: Already running exits 0 ==='
+            $dup = Start-LauncherBg -Tag 'start-dup' -ExtraArgs @('-NoBrowser')
+            if (-not $dup.WaitForExit(15000)) {
+              Stop-Tree -ProcId $dup.Id
+              Dump-Logs
+              throw 'Second start did not exit within 15s'
+            }
+            $dup.WaitForExit()
+            if ($dup.ExitCode -ne 0) {
+              Dump-Logs
+              throw "Second start exited with $($dup.ExitCode), expected 0"
+            }
+            $h1After = Wait-HealthVersion -WantVersion $expectedVersion
+            if ([string]$h1After.startedAt -ne $startedAt1) {
+              throw 'Second start unexpectedly restarted the running server'
+            }
+
+            Stop-Tree -ProcId $bg1.Id
+            $bg1 = $null
+            Wait-PortFree
+
+            # 3. Old version fake ZhongKong should be stopped and replaced, while its detached child survives
+            Write-Host '=== Case 3: Replace old version fake ZhongKong (detached child survives) ==='
+            $childScript = Join-Path $logDir 'detached-child.js'
+            $childPidFile = Join-Path $logDir 'detached-child.pid'
+            if (Test-Path -LiteralPath $childPidFile) { Remove-Item -LiteralPath $childPidFile -Force }
+            [System.IO.File]::WriteAllText($childScript, 'setInterval(() => {}, 60000);', $utf8NoBom)
+
+            $childScriptJs = $childScript.Replace('\', '/')
+            $childPidFileJs = $childPidFile.Replace('\', '/')
+            $fakeScript = Join-Path $logDir 'fake-old.js'
+            $fakeJs = "const fs = require('node:fs'); const http = require('node:http'); const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['$childScriptJs'], { detached: true, stdio: 'ignore', windowsHide: true }); child.unref(); fs.writeFileSync('$childPidFileJs', String(child.pid), 'utf8'); const s = http.createServer((req, res) => { if (req.url === '/healthz') { res.writeHead(200, {'Content-Type': 'application/json'}); res.end(JSON.stringify({ok: true, version: '0-old', startedAt: 1})); } else { res.writeHead(404); res.end(); } }); s.listen($port, '127.0.0.1');"
+            [System.IO.File]::WriteAllText($fakeScript, $fakeJs, $utf8NoBom)
+            $fakeOut = Join-Path $logDir 'fake-old.out.log'
+            $fakeErr = Join-Path $logDir 'fake-old.err.log'
+            $fakeOld = Start-Process -FilePath 'node.exe' -ArgumentList ('"' + $fakeScript + '"') -RedirectStandardOutput $fakeOut -RedirectStandardError $fakeErr -NoNewWindow -PassThru
+            $null = $fakeOld.Handle
+            [void](Wait-HealthVersion -WantVersion '0-old')
+
+            if (-not (Test-Path -LiteralPath $childPidFile)) {
+              throw 'Fake old server did not write detached child PID file'
+            }
+            $detachedChildPid = [int]([System.IO.File]::ReadAllText($childPidFile, $utf8NoBom).Trim())
+            $childBefore = Get-Process -Id $detachedChildPid -ErrorAction SilentlyContinue
+            if ($null -eq $childBefore -or $childBefore.HasExited) {
+              throw "Detached child process $detachedChildPid is not running before upgrade"
+            }
+
+            $bg2 = Start-LauncherBg -Tag 'start-upgrade' -ExtraArgs @('-NoBrowser')
+            [void](Wait-HealthVersion -WantVersion $expectedVersion)
+            if (-not $fakeOld.HasExited) {
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $fakeOld.HasExited) {
+              throw 'Old version fake server was not stopped'
+            }
+            $fakeOld = $null
+
+            $childAfter = Get-Process -Id $detachedChildPid -ErrorAction SilentlyContinue
+            if ($null -eq $childAfter -or $childAfter.HasExited) {
+              throw "Detached child process $detachedChildPid was mistakenly killed when stopping old server!"
+            }
+            Stop-Tree -ProcId $detachedChildPid
+            $detachedChildPid = 0
+
+            Stop-Tree -ProcId $bg2.Id
+            $bg2 = $null
+            Wait-PortFree
+
+            # 4. Non-ZhongKong server on the same port must NOT be killed
+            Write-Host '=== Case 4: Do not stop non-ZhongKong process ==='
+            $otherScript = Join-Path $logDir 'other-srv.js'
+            $otherJs = "const http = require('node:http'); const s = http.createServer((req, res) => { res.writeHead(404, {'Content-Type': 'text/plain'}); res.end('other-service-alive'); }); s.listen($port, '127.0.0.1');"
+            [System.IO.File]::WriteAllText($otherScript, $otherJs, $utf8NoBom)
+            $otherOut = Join-Path $logDir 'other.out.log'
+            $otherErr = Join-Path $logDir 'other.err.log'
+            $otherSrv = Start-Process -FilePath 'node.exe' -ArgumentList ('"' + $otherScript + '"') -RedirectStandardOutput $otherOut -RedirectStandardError $otherErr -NoNewWindow -PassThru
+            $null = $otherSrv.Handle
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              $probe = Get-HttpRaw -Url $healthUrl
+              if ($probe.Ok -and $probe.Body -eq 'other-service-alive') { $ready = $true; break }
+              Start-Sleep -Milliseconds 300
+            }
+            if (-not $ready) {
+              Dump-Logs
+              throw 'Non-ZhongKong test server failed to start'
+            }
+
+            $conflict = Start-LauncherBg -Tag 'start-conflict' -ExtraArgs @('-NoBrowser', '-NoPause')
+            if (-not $conflict.WaitForExit(15000)) {
+              Stop-Tree -ProcId $conflict.Id
+              Dump-Logs
+              throw 'Conflict start did not exit within 15s'
+            }
+            $conflict.WaitForExit()
+            if ($conflict.ExitCode -eq 0) {
+              Dump-Logs
+              throw 'Conflict start returned exit code 0, expected non-zero'
+            }
+            if ($otherSrv.HasExited) {
+              throw 'start.ps1 mistakenly stopped the non-ZhongKong process!'
+            }
+            $afterProbe = Get-HttpRaw -Url $healthUrl
+            if (-not $afterProbe.Ok -or $afterProbe.Body -ne 'other-service-alive') {
+              throw 'Non-ZhongKong process is no longer serving after conflict start!'
+            }
+            Write-Host 'All start.ps1 scenarios passed!'
+          } finally {
+            if ($detachedChildPid -gt 0) { Stop-Tree -ProcId $detachedChildPid }
+            if ($null -ne $bg1) { Stop-Tree -ProcId $bg1.Id }
+            if ($null -ne $fakeOld) { Stop-Tree -ProcId $fakeOld.Id }
+            if ($null -ne $bg2) { Stop-Tree -ProcId $bg2.Id }
+            if ($null -ne $otherSrv) { Stop-Tree -ProcId $otherSrv.Id }
+          }

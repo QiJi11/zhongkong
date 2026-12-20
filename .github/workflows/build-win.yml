@@ -128,9 +128,10 @@ jobs:
             Save-DesktopScreenshot (Join-Path $shotDir '01-startup.png')
 
             # 6. 用 zhongkong://open#… 打开一次，再截一张
-            Start-Process 'zhongkong://open#overview&flash=1'
+            Start-Process 'zhongkong://open#project=zhongkong&flash=1'
             Start-Sleep -Seconds 4
             Save-DesktopScreenshot (Join-Path $shotDir '02-protocol-link.png')
+            if ((Get-FileHash (Join-Path $shotDir '01-startup.png')).Hash -eq (Get-FileHash (Join-Path $shotDir '02-protocol-link.png')).Hash) { throw '点了链接，画面没有变化' }
 
             # 7. 优雅关掉软件（置前主窗口后发送 Ctrl+Q 走菜单「退出中控」-> before-quit 停后台）
             $mainProc = Get-Process | Where-Object { $_.Path -eq $appExe.FullName -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
