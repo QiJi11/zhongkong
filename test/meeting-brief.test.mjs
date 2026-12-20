@@ -76,7 +76,8 @@ function fakeClaude() {
   const plan = JSON.parse(fs.readFileSync(path.join(__dirname, 'plan.json'), 'utf8'));
   const model = option('--model');
   const brief = model === plan.briefModel;
-  fs.appendFileSync(path.join(__dirname, 'calls.jsonl'), JSON.stringify({ brief, model, args, text:option('-p'),
+  const text = process.platform === 'win32' ? fs.readFileSync(0, 'utf8') : option('-p');
+  fs.appendFileSync(path.join(__dirname, 'calls.jsonl'), JSON.stringify({ brief, model, args, text,
     cwd:process.cwd(), background:process.env.ZK_BACKGROUND || null, t:Date.now() }) + '\n');
   if (brief) {
     if (plan.brief === 'exit') process.exit(1);

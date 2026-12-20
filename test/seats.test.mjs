@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
+import { platformName } from '../lib/platform.mjs';
 import { geminiAbort, splitGeminiExtra, GEMINI_GUARDED, GEMINI_SWITCHES } from '../lib/zk.mjs';
 import { commandFor } from '../lib/meeting.mjs';
 import * as CORE from '../lib/core.mjs';
@@ -18,8 +19,8 @@ const JETSKI = (perm) => `jetski: no output produced — a tool required the "${
 const fakeAgy = (calls) => [
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
-  "const prompt = args[args.indexOf('-p') + 1];",
-  `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+  "const prompt = args.includes('--input-format') ? JSON.parse(fs.readFileSync(0, 'utf8').trim()).message.content : args[args.indexOf('-p') + 1];",
+  `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, prompt, cwd: process.cwd() }) + '\\n');`,
   `if (prompt.trimEnd().endsWith('越界写')) { console.log(${JSON.stringify(JETSKI('write_file'))}); process.exit(0); }`,
   'const out = (o) => console.log(JSON.stringify(o));',
   "out({ event: 'init', conversation_id: 'gm-conversation-1' });",
@@ -40,10 +41,11 @@ const fakeAgy = (calls) => [
 const fakeCodex = (calls) => [
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
-  `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+  "const prompt = args.at(-1) === '-' ? fs.readFileSync(0, 'utf8') : args.at(-1);",
+  `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, prompt, cwd: process.cwd() }) + '\\n');`,
   "console.log(JSON.stringify({ type: 'thread.started', thread_id: 'codex-session-1' }));",
   "const write = args.some((a) => a.includes('workspace-write'));",
-  "if (args.at(-1).trimEnd().endsWith('额度')) {",
+  "if (prompt.trimEnd().endsWith('额度')) {",
   "  if (write) fs.writeFileSync('half.txt', 'Codex 写了一半');",
   "  console.log(JSON.stringify({ type: 'error', message: \"You've hit your usage limit. Try again in 2 hours.\" }));",
   '  process.exit(1);',
@@ -56,8 +58,8 @@ const fakeCodex = (calls) => [
 const fakeClaude = (calls) => [
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
-  "const prompt = args[args.indexOf('-p') + 1];",
-  `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+  "const prompt = process.platform === 'win32' ? fs.readFileSync(0, 'utf8') : args[args.indexOf('-p') + 1];",
+  `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, prompt, cwd: process.cwd() }) + '\\n');`,
   "const review = '```json\\n' + JSON.stringify({ summary: '看过了', must_fix: [{ file: 'a.txt', line: 1, problem: '有问题', why: '会出错', fix: '改掉' }], suggestions: [] }) + '\\n```';",
   "console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'claude-session' }));",
   "console.log(JSON.stringify({ type: 'result', result: prompt.includes('只交回一个 json 代码块') ? review : '好了', is_error: false }));",
@@ -84,7 +86,22 @@ async function setup(t, more = {}) {
     return C.getJob(id);
   };
   const idOf = (out) => out.match(/工单号：(\S+)/)[1];
-  const promptOf = (call) => call.args[call.args.indexOf('-p') + 1];
+  const promptOf = (call) => {
+    if (platformName() !== 'win') {
+      return call.args[0] === 'exec' ? call.args.at(-1) : call.args[call.args.indexOf('-p') + 1];
+    }
+    if (call.args[0] === 'exec') {
+      assert.equal(call.args.at(-1), '-');
+      assert.ok(call.args.includes('windows.sandbox="unelevated"'));
+    } else if (call.args.includes('--input-format')) {
+      assert.equal(call.args[call.args.indexOf('--input-format') + 1], 'stream-json');
+      assert.ok(!call.args.includes('-p'));
+    } else {
+      assert.equal(call.args[0], '-p');
+      assert.ok(call.args[1].startsWith('--'));
+    }
+    return call.prompt;
+  };
   const argOf = (call, flag) => call.args[call.args.indexOf(flag) + 1];
   const real = (p) => fs.realpathSync.native(p);
   return { ...f, git, R, calls, settled, idOf, promptOf, argOf, real };
@@ -181,7 +198,7 @@ test('Antigravity 只读的单都带 --mode plan：直接派的、顶别家只�
 });
 
 test('写代码的位子三家都能顶：Codex 顶前端大师用 workspace-write、在隔离副本里改；Antigravity 顶后端大师不再报错', async (t) => {
-  const { C, R, zk, project, calls, settled, idOf, argOf, real } = await setup(t);
+  const { C, R, zk, project, calls, settled, idOf, promptOf, argOf, real } = await setup(t);
   const rec = R.startCover(C.findRole('backend'), 'gemini', { usage: {} });
   assert.deepEqual([rec.engine, rec.from], ['gemini', 'codex']);
   assert.deepEqual(R.chooseCover({ role: 'partner', engine: 'claude', until: Date.now() + 60000, reason: '' }).engine, 'claude');
@@ -197,7 +214,7 @@ test('写代码的位子三家都能顶：Codex 顶前端大师用 workspace-wri
   assert.equal(real(call.cwd), real(job.worktree));
   assert.equal(argOf(call, '--sandbox'), 'workspace-write');
   assert.ok(call.args.includes('sandbox_mode="workspace-write"'));
-  const prompt = call.args.at(-1);
+  const prompt = promptOf(call);
   assert.ok(prompt.includes('# 写代码、审查、调研的规则') && prompt.includes('只有能跑命令的写代码单用这一节') && prompt.includes('# 顶班说明') && prompt.includes('# 本次：写代码（接替）'));
   assert.ok(!/^# .*(Claude Code|Codex|Antigravity)/m.test(prompt.split('\n---\n')[0]), '规矩的标题里不点名哪一家');
   assert.deepEqual(job.changes, ['?? cx.txt']);
@@ -371,8 +388,9 @@ test('别的组合也能派：Codex 出方案（只读沙箱）、Claude Code �
   assert.deepEqual([plan.kind, plan.mode, plan.model, plan.effort, plan.status, plan.worktree], ['codex', 'plan', 'cx-plan-model', 'low', 'done', undefined]);
   const [cx] = calls('codex');
   assert.equal(argOf(cx, '--sandbox'), 'read-only');
-  for (const s of ['# 出方案、看文案、咨询的规则', '# 你在团队里的职位：方案员', '# 本次：独立方案（只读）', '出个方案']) assert.ok(cx.args.at(-1).includes(s), '提示词里没有：' + s);
-  assert.ok(!cx.args.at(-1).includes('接替'));
+  const cxPrompt = promptOf(cx);
+  for (const s of ['# 出方案、看文案、咨询的规则', '# 你在团队里的职位：方案员', '# 本次：独立方案（只读）', '出个方案']) assert.ok(cxPrompt.includes(s), '提示词里没有：' + s);
+  assert.ok(!cxPrompt.includes('接替'));
 
   fs.writeFileSync(path.join(project, 'a.txt'), '改过的');
   const review = await settled(idOf(zk(['role', '复审', project])));
@@ -604,7 +622,7 @@ test('三家 × 七种外派方式逐一检查真实命令参数和模型，三�
     assert.ok(claude.args.includes('Bash'));
     assert.deepEqual(claude.args.filter((a) => a.startsWith('WebFetch(')),
       write || review ? [] : cfg.research.webFetchDomains.map((host) => `WebFetch(domain:${host})`));
-    for (const text of [promptOf(agy), promptOf(claude), codex.args.at(-1)]) assert.ok(text.includes('你在团队里的职位：' + role.name) && text.includes('同一份说明'));
+    for (const text of [promptOf(agy), promptOf(claude), promptOf(codex)]) assert.ok(text.includes('你在团队里的职位：' + role.name) && text.includes('同一份说明'));
     if (review) {
       assert.ok(jobs.every((j) => C.readText(j.diffFile).includes('供审查')));
       const waited = zk(['wait', ...ids]);

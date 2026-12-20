@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { platformName } from '../lib/platform.mjs';
 import { api, fixture, lines, until, writeCommand } from './fixture.mjs';
 
 const at = (day, hour = 0, minute = 0) => +new Date(2025, 5, day, hour, minute);
@@ -122,16 +123,20 @@ test('08:00 出报，经真实职位入口派两次（模型拿不到原话、�
   const releaseCfo = path.join(f.home, 'release-cfo');
   fs.writeFileSync(releaseCfo, '');
   const codex = writeCommand(path.join(f.home, 'fake-codex.mjs'), `const fs = require('node:fs'), args = process.argv.slice(2);
-const kind = JSON.parse(args.at(-1).split('\\n本期数据\\n')[1]).kind;
+const prompt = args.at(-1) === '-' ? fs.readFileSync(0, 'utf8') : args.at(-1);
+const kind = JSON.parse(prompt.split('\\n本期数据\\n')[1]).kind;
 fs.writeFileSync('cfo-args-' + kind + '.json', JSON.stringify(args));
+fs.writeFileSync('cfo-prompt-' + kind + '.txt', prompt);
 fs.writeFileSync(args[args.indexOf('-o')+1], ${JSON.stringify(JSON.stringify(cfoTip))});
 console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:4}}));
 const release = ${JSON.stringify(releaseCfo)};
 const watcher = fs.watch(release, () => watcher.close());
 if (fs.readFileSync(release, 'utf8') === 'go') watcher.close();`);
   const gemini = writeCommand(path.join(f.home, 'fake-gemini.mjs'), `const fs = require('node:fs'), args = process.argv.slice(2);
-const kind = JSON.parse(args[1].split('\\n本期数据\\n')[1]).kind;
+const prompt = args.includes('--input-format') ? JSON.parse(fs.readFileSync(0, 'utf8').trim()).message.content : args[args.indexOf('-p') + 1];
+const kind = JSON.parse(prompt.split('\\n本期数据\\n')[1]).kind;
 fs.writeFileSync('copy-args-' + kind + '.json', JSON.stringify(args));
+fs.writeFileSync('copy-prompt-' + kind + '.txt', prompt);
 console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSON.stringify(copyTip))}}}));`);
   f.config({ codex: { command: codex }, gemini: { command: gemini } });
   transcript(f, 'ssssssss', '甲', user(at(2, 9), '机密原话：甲方报价'), assistant(at(2, 9), 'a', 6, 4));
@@ -202,18 +207,28 @@ console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSO
   assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only');
   assert.deepEqual(C.readJSON(args[args.indexOf('--output-schema') + 1]), f.cfoSchema);
   const payload = (s) => JSON.parse(s.split('\n本期数据\n')[1]);
-  const copyPrompt = C.readJSON(path.join(f.financeDir, 'copy-args-daily.json'))[1];
-  assert.equal(args.at(-1), C.getJob(daily.jobs.cfo).task);
+  const copyArgs = C.readJSON(path.join(f.financeDir, 'copy-args-daily.json'));
+  const cfoPrompt = fs.readFileSync(path.join(f.financeDir, 'cfo-prompt-daily.txt'), 'utf8');
+  const copyPrompt = fs.readFileSync(path.join(f.financeDir, 'copy-prompt-daily.txt'), 'utf8');
+  if (platformName() === 'win') {
+    assert.equal(args.at(-1), '-');
+    assert.ok(args.includes('windows.sandbox="unelevated"'));
+    assert.deepEqual(copyArgs.slice(0, 2), ['--input-format', 'stream-json']);
+    assert.ok(!copyArgs.includes('-p'));
+  } else {
+    assert.equal(args.at(-1), cfoPrompt);
+    assert.equal(copyArgs[1], copyPrompt);
+  }
+  assert.equal(cfoPrompt, C.getJob(daily.jobs.cfo).task);
   assert.equal(copyPrompt, C.getJob(text.jobs.copy).task);
   // 出报表的 Gemini 单也是真只读：plan 模式；工作区不放开到 General
-  const copyArgs = C.readJSON(path.join(f.financeDir, 'copy-args-daily.json'));
   assert.equal(copyArgs[copyArgs.indexOf('--mode') + 1], 'plan');
   assert.ok(!copyArgs.includes('--add-dir'));
   // 两个派单入口：提示词里都没有提问原话和外派任务原文，只有编号
-  for (const prompt of [args.at(-1), copyPrompt]) assert.doesNotMatch(prompt, /机密/);
-  assert.deepEqual(payload(args.at(-1)), f.modelInput(daily));
-  assert.deepEqual(payload(args.at(-1)).top.map((x) => Object.keys(x).sort()), daily.top.map(() => ['engine', 'kind', 'ref', 'role', 'total']));
-  assert.deepEqual(payload(args.at(-1)).wasteItems, [{ ref: 'cx-secret', kind: 'job', total: 6, reason: 'failed' }]);
+  for (const prompt of [cfoPrompt, copyPrompt]) assert.doesNotMatch(prompt, /机密/);
+  assert.deepEqual(payload(cfoPrompt), f.modelInput(daily));
+  assert.deepEqual(payload(cfoPrompt).top.map((x) => Object.keys(x).sort()), daily.top.map(() => ['engine', 'kind', 'ref', 'role', 'total']));
+  assert.deepEqual(payload(cfoPrompt).wasteItems, [{ ref: 'cx-secret', kind: 'job', total: 6, reason: 'failed' }]);
   assert.deepEqual(payload(copyPrompt), { kind: daily.kind, id: daily.id, from: daily.from, to: daily.to, cfo: cfoTip });
   // 原文只留在本地报表里，提醒的编号能在里面找到它
   const saved = read();
@@ -326,7 +341,8 @@ test('额度每小时认领一次：只在 Claude Code 真有用量时探测，�
   const log = path.join(f.financeDir, 'probe.jsonl');
   // 目录里有 hang 文件时，假命令给出额度后一直不退出
   const fake = writeCommand(path.join(f.home, 'fake-haiku.mjs'), `const fs = require('node:fs');
-fs.appendFileSync('probe.jsonl',JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),background:process.env.ZK_BACKGROUND,pid:process.pid})+'\\n');
+const stdin = process.platform === 'win32' ? fs.readFileSync(0, 'utf8') : null;
+fs.appendFileSync('probe.jsonl',JSON.stringify({args:process.argv.slice(2),stdin,cwd:process.cwd(),background:process.env.ZK_BACKGROUND,pid:process.pid})+'\\n');
 console.log(JSON.stringify({type:'system'})); console.log(${JSON.stringify(JSON.stringify(limits))});
 if (fs.existsSync('hang')) setInterval(() => {}, 1000);`);
   f.config({ claude: { command: fake } });
@@ -358,8 +374,12 @@ if (fs.existsSync('hang')) setInterval(() => {}, 1000);`);
   fs.appendFileSync(chat, lines(user(at(2, 9, 35), '再问'), assistant(at(2, 9, 40), 'new', 6, 4)) + '\n');
   await Promise.all([sample(at(2, 10)), sample(at(2, 10, 5))]);
   assert.deepEqual(probes().map(({ pid, ...rest }) => rest), [{ cwd: fs.realpathSync.native(f.financeDir), background: '1',
-    args: ['-p', '只回答：好', '--model', 'claude-haiku-5-5', '--tools', '', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}',
-      '--output-format', 'stream-json', '--verbose'] }]);
+    stdin: platformName() === 'win' ? '只回答：好' : null,
+    args: platformName() === 'win'
+      ? ['-p', '--model', 'claude-haiku-5-5', '--tools', '', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}',
+          '--output-format', 'stream-json', '--verbose']
+      : ['-p', '只回答：好', '--model', 'claude-haiku-5-5', '--tools', '', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}',
+          '--output-format', 'stream-json', '--verbose'] }]);
   assert.deepEqual(f.quotaSamples().at(-1), { t: at(2, 10), codex: null,
     claude: { five: 65, seven: 15, fiveResetsAt: 1796170800, sevenResetsAt: 1796709600 } });
   assert.deepEqual(f.C.readJSON(file), { ...before, updated: at(2, 10), rate_limits: {
