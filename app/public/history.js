@@ -108,7 +108,8 @@
   // 文字里的主目录写成 ~（读过项目信息才知道主目录，不知道就原样）
   function homeShort(text) {
     const home = infoCache.get('__home');
-    return home && text ? String(text).split(home + '/').join('~/') : text || '';
+    if (!home || !text) return text || '';
+    return ['/', '\\'].reduce((s, sep) => s.split(home + sep).join('~' + sep), String(text));
   }
   function qs(obj) {
     const p = new URLSearchParams();

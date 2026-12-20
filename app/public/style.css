@@ -1,10 +1,12 @@
 /* 中控 · 液态玻璃主题
    结构：左边玻璃侧栏 / 中间白色主卡片 / 右边玻璃团队面板。
-   在 Mac 软件里（html.is-app）背景透明，透出系统的玻璃。 */
+   在 Mac 软件里（html.is-app）背景透明，透出系统的玻璃；Windows 软件里背景不透明，和浏览器里一样。
+   只在 Windows 上用的样式（滚动条、标题栏按钮让位）在 win.css。 */
 
 :root {
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
-  --mono: "SF Mono", Menlo, Monaco, "PingFang SC", monospace;
+  /* 苹果的字体排前面，Windows 上没有才轮到后面的：英文数字用 Segoe，中文用雅黑（等宽那一组不写雅黑的话，中文会落到宋体） */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --mono: "SF Mono", Menlo, Monaco, "PingFang SC", "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace;
 
   --wall: #e8ecf5;
   --glass: rgba(255, 255, 255, 0.5);
@@ -93,7 +95,7 @@ body {
       var(--wall);
   }
 }
-html.is-app body { background: transparent; }
+html.is-app:not([data-platform="win"]) body { background: transparent; }
 
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -112,8 +114,8 @@ code, pre, .mono { font-family: var(--mono); }
     inset 0 -1px 0 rgba(255, 255, 255, 0.12),
     0 12px 36px var(--glass-shade);
 }
-html.is-app .side.glass, html.is-app .hud.glass {
-  /* 软件里两侧由系统玻璃承担，只留一层很淡的白 */
+html.is-app:not([data-platform="win"]) :is(.side, .hud).glass {
+  /* Mac 软件里两侧由系统玻璃承担，只留一层很淡的白 */
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.12));
 }
 

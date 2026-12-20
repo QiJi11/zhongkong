@@ -1,0 +1,78 @@
+/* 只在 Windows 上用的样式：每一条都带 html[data-platform="win"]，Mac 上一条也不生效。
+   data-platform 由后台填，没填上时 app.js 补。侧边栏小窗口的在 sidebar.css 里。 */
+
+html[data-platform="win"] { --bar: 8px; /* 滚动条的宽度 */ }
+
+/* 这一处没走 --mono，单独换成 Windows 有的等宽字 */
+html[data-platform="win"] .np-folder input { font-family: var(--mono); }
+
+/* ---------- 滚动条：细的，颜色跟着深浅色走 ---------- */
+html[data-platform="win"] ::-webkit-scrollbar { width: var(--bar); height: var(--bar); }
+html[data-platform="win"] ::-webkit-scrollbar-track,
+html[data-platform="win"] ::-webkit-scrollbar-corner { background: transparent; }
+html[data-platform="win"] ::-webkit-scrollbar-thumb {
+  min-height: 28px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink3) 50%, transparent);
+  background-clip: padding-box;
+}
+html[data-platform="win"] ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--ink3) 85%, transparent); }
+
+/* Windows 的滚动条占宽度。整块滚动的地方平时就给它留着位置，右边距减掉同样的宽度：
+   有没有滚动条内容都不挪，左右边距和 Mac 上一样。下面的数是各处原来的右边距，原处改了这里要跟着改 */
+html[data-platform="win"] :is(
+  .side-scroll, .hud-scroll, .job-sheet .sb, .flow-panel, .mon-panel,
+  .ov-scroll, .view-scroll, .roles-scroll, .rp-scroll, .dec-scroll, .hs-body, .hd-body, .st-body,
+  .meet-screen, .meet-lobby, .member-pop, .ts-pop, #roleDlg, .meet-dlg .dlg
+) { scrollbar-gutter: stable; }
+html[data-platform="win"] .side-scroll { margin-right: calc(0px - var(--bar)); padding-right: 0; }
+html[data-platform="win"] .hud-scroll,
+html[data-platform="win"] .job-sheet .sb,
+html[data-platform="win"] .mon-panel,
+html[data-platform="win"] .hd-body { padding-right: calc(14px - var(--bar)); }
+html[data-platform="win"] .flow-panel,
+html[data-platform="win"] .dec-scroll { padding-right: calc(16px - var(--bar)); }
+html[data-platform="win"] .ov-scroll,
+html[data-platform="win"] .view-scroll,
+html[data-platform="win"] .rp-scroll { padding-right: calc(18px - var(--bar)); }
+html[data-platform="win"] .roles-scroll,
+html[data-platform="win"] .meet-lobby { padding-right: calc(26px - var(--bar)); }
+html[data-platform="win"] .hs-body { padding-right: calc(12px - var(--bar)); }
+html[data-platform="win"] .st-body,
+html[data-platform="win"] .meet-screen,
+html[data-platform="win"] #roleDlg .dlg,
+html[data-platform="win"] .meet-dlg .dlg { padding-right: calc(22px - var(--bar)); }
+html[data-platform="win"] .member-pop,
+html[data-platform="win"] .ts-pop { padding-right: calc(15px - var(--bar)); }
+/* 窄的时候原来就换了边距的两处（meeting.css、report.css） */
+@container meet (max-width: 640px) {
+  html[data-platform="win"] .meet-screen { padding-right: calc(14px - var(--bar)); }
+}
+@container rp (max-width: 520px) {
+  html[data-platform="win"] .rp-scroll { padding-right: calc(12px - var(--bar)); }
+}
+
+/* ---------- Windows 软件的窗口 ----------
+   右上角是系统的最小化、最大化、关闭按钮，盖在页面上；左上角没有红黄绿按钮。
+   能拖动窗口的还是那几条：两边顶上的 .drag-strip、中间的 .card-head（style.css） */
+html[data-platform="win"].is-app {
+  --wco-h: env(titlebar-area-height, 40px);
+  /* 右上角按钮占的宽度；系统没给标题栏的位置时是 0 */
+  --wco-w: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  /* 弹窗上下居中，高度留出两头的标题栏，顶上就不会钻到按钮底下 */
+  --dlg-max: calc(100vh - 2 * var(--wco-h) - 12px);
+}
+html[data-platform="win"].is-app .side .drag-strip { height: 10px; }
+/* 平时右上角是右栏，顶上 40px 的 .drag-strip 正好让开按钮；外派任务详情盖住整个右栏，自己往下让（窗口边到右栏有 10px） */
+html[data-platform="win"].is-app .job-sheet { padding-top: calc(var(--wco-h) - 10px); }
+/* 窄到右栏收起来时，右上角换成主卡片的页头：右边让出按钮的宽度 */
+@media (max-width: 960px) {
+  html[data-platform="win"].is-app .card-head { padding-right: max(14px, calc(var(--wco-w) - 2px)); }
+}
+html[data-platform="win"].is-app dialog.glass-dlg,
+html[data-platform="win"].is-app .st-dlg { max-height: var(--dlg-max); }
+html[data-platform="win"].is-app .plan-dlg .dlg { max-height: min(86vh, var(--dlg-max)); }
+html[data-platform="win"].is-app .meet-dlg .dlg { max-height: min(88vh, var(--dlg-max)); }
+html[data-platform="win"].is-app .member-pop,
+html[data-platform="win"].is-app .ts-pop { max-height: calc(100vh - 16px - var(--wco-h)); }

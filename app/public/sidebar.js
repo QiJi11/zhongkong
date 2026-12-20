@@ -8,6 +8,9 @@
 (() => {
   const TOKEN = document.querySelector('meta[name="zk-token"]')?.content || '';
   const $ = (id) => document.getElementById(id);
+  // 是不是在 Windows 上，和 app.js 的 IS_WIN 一样算：后台没填上 data-platform 时看浏览器报的系统，是 Windows 就补填给样式用
+  const IS_WIN = ((p) => (/^(mac|win|linux)$/.test(p) ? p === 'win' : /Windows/.test(window.navigator?.userAgent)))(document.documentElement?.dataset?.platform);
+  if (IS_WIN) document.documentElement.dataset.platform = 'win';
   const REFRESH_MS = 15000;
   const PEEK_DELAY_MS = 120;
   const LEAVE_DELAY_MS = 180;
