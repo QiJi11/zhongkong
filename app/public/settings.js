@@ -460,7 +460,7 @@
       jobsRow.classList.toggle('dim', !macOn);
       doneRow.classList.toggle('dim', !macOn);
     };
-    const macRow = switchRow('notify.mac', 'Mac 通知总开关', '打开后，有需要你拍板、外派任务完成或出现异常时会在右上角弹通知。', {
+    const macRow = switchRow('notify.mac', '系统通知总开关', `打开后，有需要你拍板、外派任务完成或出现异常时会在${IS_WIN ? '右下角' : '右上角'}弹通知。`, {
       first: true,
       onToggle: syncNotifyDim,
     });
@@ -493,7 +493,7 @@
       quietRangeRow.classList.toggle('dim', !on);
       updateQuietNote();
     };
-    const quietSwitchRow = switchRow('notify.quiet.enabled', '开启免打扰时段', '时段内不弹 Mac 通知，待处理照常进入列表；结束后补发一条汇总提醒，点开进总览。', {
+    const quietSwitchRow = switchRow('notify.quiet.enabled', '开启免打扰时段', '时段内不弹系统通知，待处理照常进入列表；结束后补发一条汇总提醒，点开进总览。', {
       first: true,
       onToggle: syncQuietDim,
     });
@@ -525,7 +525,7 @@
             orig = clone(res.config);
             draft = clone(res.config);
             $('settingsDlg').close();
-            toast('sidebar.enabled' in diff ? '设置已保存（侧边栏开关需重开中控 Mac 软件后生效）' : '设置已保存');
+            toast('sidebar.enabled' in diff ? '设置已保存（侧边栏开关需重开中控软件后生效）' : '设置已保存');
             refresh();
           } catch (err) {
             setError(err.message, err.data?.field || null);
@@ -546,7 +546,7 @@
           macRow,
           jobsRow,
           doneRow,
-          switchRow('sidebar.enabled', '屏幕边缘侧边栏', '在中控 Mac 软件里贴屏幕右边缘显示侧边栏，改动后重开中控 Mac 软件生效。'),
+          switchRow('sidebar.enabled', '屏幕边缘侧边栏', '在中控软件里贴屏幕右边缘显示侧边栏，改动后重开中控软件生效。'),
         ),
         h(
           'section',

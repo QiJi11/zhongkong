@@ -1,7 +1,7 @@
 /* 贴屏幕右边缘的透明侧边栏（B 胶囊）：收起态深色小胶囊 + 展开态浮起卡片 */
 :root {
-  --sb-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
-  --sb-mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --sb-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --sb-mono: "SF Mono", ui-monospace, Menlo, "Cascadia Mono", Consolas, monospace;
   --sb-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --sb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --sb-cap-bg: rgba(24, 26, 34, 0.86);
@@ -893,6 +893,31 @@ button.sb-wait:hover {
 
 .sb-card.stale .sb-summary {
   white-space: normal;
+}
+
+/* ---------- 只在 Windows 上：等宽字里的中文用雅黑（不写会落到宋体），滚动条用细的、平时也占着位置（右边距相应减掉，内容不挪） ---------- */
+:root[data-platform="win"] {
+  --sb-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace;
+}
+:root[data-platform="win"] .sb-body {
+  scrollbar-gutter: stable;
+  padding-right: 2px;
+}
+:root[data-platform="win"] ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+:root[data-platform="win"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+:root[data-platform="win"] ::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sb-ink3) 50%, transparent);
+  background-clip: padding-box;
+}
+:root[data-platform="win"] ::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--sb-ink3) 85%, transparent);
 }
 
 /* ---------- 减少动态效果 ---------- */

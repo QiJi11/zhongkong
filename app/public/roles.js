@@ -305,7 +305,7 @@
       'div',
       { class: 'skill-item' },
       h('h3', { text: s.name, title: `技能库里的文件夹：${s.id}` }),
-      h('button', { class: 'btn small danger', type: 'button', text: '移到废纸篓', 'data-key': `${s.id}::trash`, onclick: () => trashSkill(s) }),
+      h('button', { class: 'btn small danger', type: 'button', text: `移到${TRASH}`, 'data-key': `${s.id}::trash`, onclick: () => trashSkill(s) }),
       h('p', { class: 'sk-desc', text: s.description || '暂无技能说明', title: s.description || null }),
       h('div', { class: 'sk-who-row' }, h('span', { class: 'lbl', text: '分配给' }), h('div', { class: 'sk-chips' }, chips)),
       none,
@@ -352,11 +352,11 @@
 
   async function trashSkill(s) {
     const owners = S.roles.filter((r) => (r.skills || []).includes(s.id)).map((r) => `「${r.name}」`);
-    const text = owners.length ? `移到废纸篓后，会同时从${owners.join('、')}的技能列表中移除（清空废纸篓前仍可找回）。` : '该技能目前未分配给任何职位，清空废纸篓前仍可找回。';
-    if (!(await confirmDlg(`把「${s.name}」移到废纸篓？`, text, '移到废纸篓', true))) return;
+    const text = owners.length ? `移到${TRASH}后，会同时从${owners.join('、')}的技能列表中移除（清空${TRASH}前仍可找回）。` : `该技能目前未分配给任何职位，清空${TRASH}前仍可找回。`;
+    if (!(await confirmDlg(`把「${s.name}」移到${TRASH}？`, text, `移到${TRASH}`, true))) return;
     try {
       const r = await api('/api/skills/trash', { method: 'POST', body: { id: s.id } });
-      toast(`已把「${s.name}」移到${!r.where || r.where === '废纸篓' ? '废纸篓' : ` ${r.where} 文件夹`}`);
+      toast(`已把「${s.name}」移到${!r.where || isTrash(r.where) ? TRASH : ` ${r.where} 文件夹`}`);
     } catch (e) {
       toast(friendlyErr(e), true);
     }

@@ -5,6 +5,14 @@
 const TOKEN = document.querySelector('meta[name="zk-token"]').content;
 const $ = (id) => document.getElementById(id);
 if (/Electron/.test(navigator.userAgent)) document.documentElement.classList.add('is-app');
+// 是不是在 Windows 上：后台把 <html data-platform> 填成 mac / win / linux；没填上（后台还是旧的）就看浏览器报的系统，
+// 是 Windows 就补填，样式（win.css）也认这个属性。各页面要分系统的地方都用 IS_WIN，不另外判断
+const IS_WIN = ((p) => (/^(mac|win|linux)$/.test(p) ? p === 'win' : /Windows/.test(navigator.userAgent)))(document.documentElement?.dataset?.platform);
+if (IS_WIN) document.documentElement.dataset.platform = 'win';
+// 两种系统叫法不一样的；后台说删到哪了（where）两种叫法都认
+const TRASH = IS_WIN ? '回收站' : '废纸篓';
+const FILE_MANAGER = IS_WIN ? '文件资源管理器' : '访达';
+const isTrash = (where) => where === '废纸篓' || where === '回收站';
 
 let S = { projects: [], jobs: [], inbox: [], archived: [], roles: [], avatarLibrary: [], usage: {}, models: {}, enginesOff: {}, teamPlans: [], pauses: {}, health: [] };
 let T = { project: null, type: null, tasks: [] }; // 当前项目的任务图
@@ -989,7 +997,7 @@ function closeMenu() {
 
 function projectMenu(p, anchor, ev) {
   const items = [];
-  items.push({ label: '在访达中打开', run: () => api(`/api/projects/${enc(p.name)}/open`, { method: 'POST' }) });
+  items.push({ label: `在${FILE_MANAGER}中打开`, run: () => api(`/api/projects/${enc(p.name)}/open`, { method: 'POST' }) });
   items.push('-');
   items.push({
     label: '归档',
@@ -1022,7 +1030,7 @@ function projectMenu(p, anchor, ev) {
             '移出中控',
             true,
           )
-        : await confirmDlg(`删除「${p.name}」？`, '项目文件夹会移到废纸篓（清空前可找回），但任务图记录会直接删除，无法恢复。', '移到废纸篓', true);
+        : await confirmDlg(`删除「${p.name}」？`, `项目文件夹会移到${TRASH}（清空前可找回），但任务图记录会直接删除，无法恢复。`, `移到${TRASH}`, true);
       if (!ok) return;
       try {
         const r = await api(`/api/projects/${enc(p.name)}/delete`, { method: 'POST' });
@@ -1036,8 +1044,8 @@ function projectMenu(p, anchor, ev) {
   openMenu(items, anchor, ev);
 }
 
-// 删除后的提示：按后台说的实际位置写（废纸篓，或者移不进废纸篓时的备份文件夹 General/_已删除）
-const trashedText = (r) => (r?.where === '废纸篓' ? '已移到废纸篓' : `已移至「${r?.where || '已删除备份文件夹'}」`);
+// 删除后的提示：按后台说的实际位置写（废纸篓 / 回收站，或者移不进去时的备份文件夹 General/_已删除）
+const trashedText = (r) => (isTrash(r?.where) ? `已移到${TRASH}` : `已移至「${r?.where || '已删除备份文件夹'}」`);
 
 function archivedMenu(a, anchor) {
   openMenu(
@@ -1058,8 +1066,8 @@ function archivedMenu(a, anchor) {
         label: '删除…',
         danger: true,
         run: async () => {
-          const text = a.link ? `只删中控里的记录，你的文件夹 ${shortPath(a.link)} 不会动。` : '文件夹会移到废纸篓。';
-          if (!(await confirmDlg(`删除「${a.name}」？`, text, a.link ? '删除记录' : '移到废纸篓', true))) return;
+          const text = a.link ? `只删中控里的记录，你的文件夹 ${shortPath(a.link)} 不会动。` : `文件夹会移到${TRASH}。`;
+          if (!(await confirmDlg(`删除「${a.name}」？`, text, a.link ? '删除记录' : `移到${TRASH}`, true))) return;
           try {
             const r = await api(`/api/archived/${enc(a.folder)}/delete`, { method: 'POST' });
             toast(r.linked ? `已删除「${a.name}」的记录，文件夹没动` : trashedText(r));
@@ -1142,9 +1150,11 @@ $('npPick').addEventListener('click', async () => {
 });
 // 直接粘贴的路径：名字跟着文件夹名走（和用窗口选的一样）
 $('newProjectForm').elements.folder.addEventListener('change', (e) => {
-  const dir = e.target.value.trim().replace(/(.)\/+$/, '$1');
+  // 去掉末尾的斜杠（/ 和 \ 都认）；只有盘符的 C:\ 留着，去掉就不是那个文件夹了
+  const dir = e.target.value.trim().replace(/(?<=.)(?<!^[A-Za-z]:)[\\/]+$/, '');
+  const base = dir.split(/[\\/]/).pop();
   // 默认名字和后台一样：文件夹名去掉开头的 _ 和 .（项目名不能以它们开头）
-  if (dir) npFolderChosen(dir, dir.split('/').pop().replace(/^[_.]+/, '') || dir.split('/').pop());
+  if (dir) npFolderChosen(dir, base.replace(/^[_.]+/, '') || base);
 });
 $('newProjectForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1911,7 +1921,7 @@ const TOOL_ALIAS = {
   read_url_content: 'WebFetch', open_browser_url: 'WebFetch', grep_search: 'Grep', find_by_name: 'Glob',
 };
 const hasChinese = (s) => /[㐀-鿿]/.test(s || '');
-const fileName = (p) => String(p || '').split('/').filter(Boolean).pop() || '';
+const fileName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
 function toolText(tool, input) {
   const name = TOOL_ALIAS[tool] || tool || '';
   const inp = input && typeof input === 'object' ? input : {};

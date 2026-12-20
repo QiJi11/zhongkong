@@ -27,6 +27,7 @@
   const isHideDone = (all = T.tasks) => (f.hideDone !== null ? f.hideDone : all.filter((t) => t.status === 'done').length > 20);
 
   const canvas = $('flowCanvas');
+  if (IS_WIN) canvas.setAttribute('aria-label', canvas.getAttribute('aria-label').replace('Command', 'Ctrl'));
   const world = $('flowWorld');
   const lanesEl = $('flowLanes');
   const edgesEl = $('flowEdges');
