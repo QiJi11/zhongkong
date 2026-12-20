@@ -112,6 +112,8 @@ function Register-ZhongKongAumid([string]$aumid, [string]$displayName, [string]$
 }
 
 function Get-DisabledReason($setting) {
+  # 第一次发通知时系统还没有「中控」的记录，读出来是空的：不算关掉，照常发，发不出去 Show() 会报错
+  if ([string]::IsNullOrEmpty([string]$setting)) { return '' }
   switch ([string]$setting) {
     'Enabled' { return '' }
     'DisabledForApplication' {

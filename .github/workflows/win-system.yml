@@ -92,6 +92,7 @@ jobs:
           EOF
 
       - name: Test real Recycle Bin with Chinese and spaces folder
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           node --input-type=module <<'EOF'
@@ -147,6 +148,7 @@ jobs:
           EOF
 
       - name: Test Recycle Bin safety fallbacks (no permanent deletion)
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           node --input-type=module <<'EOF'
@@ -257,6 +259,7 @@ jobs:
           EOF
 
       - name: Test pick-folder dialog opens and closes on timeout
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           node --input-type=module <<'EOF'
