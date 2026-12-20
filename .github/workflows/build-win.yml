@@ -1,0 +1,191 @@
+# Windows 安装包打包与实机冒烟验证：打包 -> 静默安装 -> 启动与截屏 -> 协议链接打开与截屏 -> 退出确认后台停止 -> 静默卸载确认 ZK_HOME 完好
+name: Windows 软件打包与验证
+on:
+  push:
+    branches: [win]
+    paths:
+      - 'mac/**'
+      - '.github/workflows/build-win.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke-win:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: 安装依赖并打包 Windows 安装包
+        working-directory: mac
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:win
+          $setup = Get-ChildItem -Path dist -Filter 'ZhongKong-Setup-*.exe' | Select-Object -First 1
+          if (-not $setup) { throw '未找到生成的 ZhongKong-Setup-*.exe' }
+          Write-Host "已生成安装包：$($setup.FullName)"
+
+      - name: 上传 Windows 安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhongkong-win-installer
+          path: mac/dist/ZhongKong-Setup-*.exe
+          retention-days: 14
+
+      - name: 静默安装、启动截屏、协议打开、退出与卸载验证
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class ZkWin32 {
+            [DllImport("user32.dll")]
+            public static extern bool SetForegroundWindow(IntPtr hWnd);
+            [DllImport("user32.dll")]
+            public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+          }
+          "@
+
+          $zkHome = $env:GITHUB_WORKSPACE
+          $shotDir = Join-Path $env:RUNNER_TEMP 'zk-win-screenshots'
+          New-Item -ItemType Directory -Force -Path $shotDir | Out-Null
+
+          function Save-DesktopScreenshot([string]$filePath) {
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save($filePath, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose()
+            $bmp.Dispose()
+            Write-Host "已保存截屏：$filePath ($($bounds.Width)x$($bounds.Height))"
+          }
+
+          function Test-Healthz {
+            try {
+              $r = Invoke-RestMethod -Uri 'http://127.0.0.1:7788/healthz' -TimeoutSec 2
+              return ($r.ok -eq $true)
+            } catch {
+              return $false
+            }
+          }
+
+          # 1. 记录安装前 ZK_HOME 里的全部文件（后续校验卸载一个没少）
+          $beforeFiles = @(Get-ChildItem -Path $zkHome -Recurse -File -Force | ForEach-Object { $_.FullName })
+          Write-Host "安装前 ZK_HOME 文件数：$($beforeFiles.Count)"
+
+          $installer = Get-ChildItem -Path (Join-Path $zkHome 'mac\dist') -Filter 'ZhongKong-Setup-*.exe' | Select-Object -First 1
+          if (-not $installer) { throw '找不到安装包' }
+
+          $installDir = Join-Path $env:LOCALAPPDATA 'Programs\ZhongKongCI'
+          if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
+
+          try {
+            # 2. 静默安装
+            $inst = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$installDir") -PassThru -Wait
+            if ($inst.ExitCode -ne 0) { throw "静默安装失败，退出码：$($inst.ExitCode)" }
+
+            $appExe = Get-ChildItem -Path $installDir -Filter '*.exe' |
+              Where-Object { $_.Name -notlike 'Uninstall*' -and $_.Name -notlike '*uninst*' } |
+              Select-Object -First 1
+            if (-not $appExe) { throw "安装目录 $installDir 里没找到主程序" }
+            Write-Host "已安装主程序：$($appExe.FullName)"
+
+            # 3. 设好 ZK_HOME 并打开软件
+            $env:ZK_HOME = $zkHome
+            [Environment]::SetEnvironmentVariable('ZK_HOME', $zkHome, 'User')
+            Start-Process -FilePath $appExe.FullName
+
+            # 4. 等 /healthz 通
+            $ready = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              if (Test-Healthz) { $ready = $true; break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ready) {
+              $logPath = Join-Path $zkHome 'state\app-server.log'
+              if (Test-Path $logPath) {
+                Write-Host '--- app-server.log ---'
+                Get-Content -Path $logPath -Tail 80 | Write-Host
+              }
+              throw '等待 /healthz 超时'
+            }
+
+            # 5. 等 10 秒后截整个屏幕
+            Start-Sleep -Seconds 10
+            Save-DesktopScreenshot (Join-Path $shotDir '01-startup.png')
+
+            # 6. 用 zhongkong://open#… 打开一次，再截一张
+            Start-Process 'zhongkong://open#overview&flash=1'
+            Start-Sleep -Seconds 4
+            Save-DesktopScreenshot (Join-Path $shotDir '02-protocol-link.png')
+
+            # 7. 优雅关掉软件（置前主窗口后发送 Ctrl+Q 走菜单「退出中控」-> before-quit 停后台）
+            $mainProc = Get-Process | Where-Object { $_.Path -eq $appExe.FullName -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+            if (-not $mainProc) { throw '没找到正在运行的中控主窗口进程' }
+            [ZkWin32]::ShowWindow($mainProc.MainWindowHandle, 9) | Out-Null
+            [ZkWin32]::SetForegroundWindow($mainProc.MainWindowHandle) | Out-Null
+            Start-Sleep -Milliseconds 500
+            [System.Windows.Forms.SendKeys]::SendWait('^q')
+
+            $exited = $false
+            for ($i = 0; $i -lt 20; $i++) {
+              $alive = @(Get-Process | Where-Object { $_.Path -eq $appExe.FullName })
+              if ($alive.Count -eq 0) { $exited = $true; break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $exited) { throw '发送退出后，中控软件在 20 秒内未退出' }
+
+            $serverStopped = $false
+            for ($i = 0; $i -lt 15; $i++) {
+              if (-not (Test-Healthz)) { $serverStopped = $true; break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $serverStopped) { throw '中控软件退出后，后台 /healthz 仍在响应' }
+            Write-Host '确认软件与后台均已停止'
+
+            # 8. 静默卸载
+            $uninstaller = Get-ChildItem -Path $installDir -Filter 'Uninstall*.exe' | Select-Object -First 1
+            if (-not $uninstaller) { throw "安装目录 $installDir 里没找到卸载程序" }
+            Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/S') -PassThru -Wait | Out-Null
+
+            $removed = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              if (-not (Test-Path -LiteralPath $appExe.FullName)) { $removed = $true; break }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $removed) { throw "静默卸载后主程序仍存在：$($appExe.FullName)" }
+            Write-Host '确认静默卸载完成'
+
+            # 9. 确认 ZK_HOME 里的文件一个没少
+            $missing = @($beforeFiles | Where-Object { -not (Test-Path -LiteralPath $_) })
+            if ($missing.Count -gt 0) {
+              Write-Host '缺失文件列表：'
+              $missing | Select-Object -First 20 | Write-Host
+              throw "卸载后 ZK_HOME 少了 $($missing.Count) 个文件"
+            }
+            Write-Host "确认 ZK_HOME 原有 $($beforeFiles.Count) 个文件一个没少"
+          } finally {
+            [Environment]::SetEnvironmentVariable('ZK_HOME', $null, 'User')
+          }
+
+      - name: 上传 Windows 运行截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhongkong-win-screenshots
+          path: ${{ runner.temp }}/zk-win-screenshots/*.png
+          retention-days: 14
+          if-no-files-found: warn
