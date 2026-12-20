@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as G from '../lib/global-hooks.mjs';
+import { platformName } from '../lib/platform.mjs';
 import { fixture } from './fixture.mjs';
 
 const REAL_SETTINGS = path.join(os.homedir(), '.claude', 'settings.json');
@@ -19,7 +20,7 @@ function tempSettings(t) {
 }
 
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
-const mineCount = (data) => Object.values(data.hooks || {}).flat().flatMap((m) => m.hooks || []).filter((h) => h.command.includes(G.GLOBAL_HOOK_MARK)).length;
+const mineCount = (data) => Object.values(data.hooks || {}).flat().flatMap((m) => m.hooks || []).filter(G.isGlobalHook).length;
 
 const USER_SETTINGS = {
   theme: 'auto',
@@ -42,9 +43,14 @@ test('文件不存在时新建；只注册六种事件、不注册 PostToolUse�
   assert.deepEqual(data.hooks.Notification.map((m) => m.matcher), ['permission_prompt', 'idle_prompt']);
   const start = data.hooks.SessionStart[0].hooks[0];
   assert.equal(start.type, 'command');
-  assert.ok(start.command.includes(G.GLOBAL_HOOK_MARK));
-  assert.ok(start.command.includes(`node '${path.join(zkHome, 'lib', 'global-hook.mjs')}' start`));
-  assert.doesNotMatch(start.command, / hook start/, '不和项目钩子的 zk hook start 混用');
+  if (platformName() === 'win') {
+    assert.deepEqual(start.args, [path.win32.join(zkHome, 'lib', 'global-hook.mjs'), 'start']);
+    assert.equal(start.onFailure, 'continue');
+  } else {
+    assert.ok(start.command.includes(G.GLOBAL_HOOK_MARK));
+    assert.ok(start.command.includes(`node '${path.join(zkHome, 'lib', 'global-hook.mjs')}' start`));
+    assert.doesNotMatch(start.command, / hook start/, '不和项目钩子的 zk hook start 混用');
+  }
   assert.equal(mineCount(data), 7);
   // 不留临时文件
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['settings.json']);
@@ -75,7 +81,12 @@ test('合并时保留用户设置和别人的钩子；反复写只有一份、�
   G.installGlobalHooks({ settingsFile: file, zkHome: '/新位置/_zhongkong' });
   const moved = read(file);
   assert.equal(mineCount(moved), 7);
-  assert.ok(moved.hooks.SessionStart[0].hooks[0].command.includes(path.join('/新位置/_zhongkong', 'lib', 'global-hook.mjs')));
+  const movedStart = moved.hooks.SessionStart[0].hooks[0];
+  if (platformName() === 'win') {
+    assert.deepEqual(movedStart.args, [path.win32.join('/新位置/_zhongkong', 'lib', 'global-hook.mjs'), 'start']);
+  } else {
+    assert.ok(movedStart.command.includes(path.join('/新位置/_zhongkong', 'lib', 'global-hook.mjs')));
+  }
   assert.deepEqual(moved.hooks.Stop[0], USER_SETTINGS.hooks.Stop[0]);
 });
 

@@ -1,0 +1,237 @@
+# 在真实 Windows 上验证中控项目钩子（有/无 Git Bash）和四种 shell 的命令入口。不登录，不用密钥
+name: Windows 钩子与命令入口
+on:
+  push:
+    branches: [win]
+    paths:
+      - 'lib/**'
+      - 'bin/**'
+      - '.github/workflows/win-claude.yml'
+permissions:
+  contents: read
+jobs:
+  win-claude:
+    strategy:
+      fail-fast: false
+      matrix:
+        gitbash: [有, 没有]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 复制到带中文和空格的文件夹并写入项目设置
+        run: |
+          $root = 'C:\t\我的 目录'
+          $zk = "$root\_zhongkong"
+          $proj = "$root\测试 项目"
+          $script = @'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { pathToFileURL } from 'node:url';
+
+          const [src, zk, proj] = process.argv.slice(1);
+          fs.rmSync(path.dirname(zk), { recursive: true, force: true });
+          fs.mkdirSync(proj, { recursive: true });
+          fs.cpSync(src, zk, {
+            recursive: true,
+            filter: (p) => !/[\\/]\.git(?:[\\/]|$)|[\\/]state(?:[\\/]|$)/.test(p),
+          });
+          const C = await import(pathToFileURL(path.join(zk, 'lib', 'core.mjs')).href);
+          C.ensureDirs();
+          C.writeProjectSettings(proj);
+          const settings = C.readJSON(path.join(proj, C.PROJECT_SETTINGS));
+          assert.ok(settings?.hooks?.SessionStart?.[0]?.hooks?.[0]?.args?.includes('start'));
+          assert.equal(settings.hooks.SessionStart[0].hooks[0].onFailure, 'continue');
+          assert.match(settings.statusLine.command, /^node "C:\/.+\/lib\/zk\.mjs" statusline$/);
+          for (const rule of ['Bash(zk:*)', 'PowerShell(zk *)', 'PowerShell(codex-worker *)', 'PowerShell(agy-ask *)']) {
+            assert.ok(settings.permissions.allow.includes(rule), '缺少放行规则：' + rule);
+          }
+          '@
+          node --input-type=module -e $script "$env:GITHUB_WORKSPACE" $zk $proj
+      - name: 装 Claude Code 并用真实项目钩子跑一次 claude -p
+        run: |
+          irm https://claude.ai/install.ps1 | iex
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          $root = 'C:\t\我的 目录'
+          $zk = "$root\_zhongkong"
+          $proj = "$root\测试 项目"
+          $claude = "$env:USERPROFILE\.local\bin\claude.exe"
+          if ('${{ matrix.gitbash }}' -eq '没有') {
+            Rename-Item 'C:\Program Files\Git' 'C:\Program Files\Git-off'
+            $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch '\\Git\\|msys|mingw|cygwin' }) -join ';'
+          }
+          Set-Location $proj
+          "你好，第一句" | & $claude -p --output-format stream-json --verbose --include-hook-events 2>&1 |
+            ForEach-Object { "$_".Substring(0, [Math]::Min(500, "$_".Length)) } | Select-Object -First 20
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $verify = @'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import path from 'node:path';
+
+          const zk = process.argv[1];
+          const eventsFile = path.join(zk, 'state', 'events.jsonl');
+          assert.ok(fs.existsSync(eventsFile), '缺少 state/events.jsonl');
+          const events = fs.readFileSync(eventsFile, 'utf8')
+            .split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+          console.log('记录到的事件：', events.map((e) => [e.event, e.project, e.session]));
+          assert.ok(events.some((e) => e.event === 'start' && e.project === '测试 项目'), '未记下对话开始（start）');
+          assert.ok(events.some((e) => e.event === 'prompt' && e.project === '测试 项目'), '未记下发话（prompt）');
+          const sessionsDir = path.join(zk, 'state', 'sessions');
+          assert.ok(fs.existsSync(sessionsDir), '缺少 state/sessions');
+          const sessions = fs.readdirSync(sessionsDir).filter((f) => f.endsWith('.json'))
+            .map((f) => JSON.parse(fs.readFileSync(path.join(sessionsDir, f), 'utf8')));
+          assert.ok(sessions.some((s) => s.project === '测试 项目'), 'state/sessions 里未找到该项目对话');
+          '@
+          node --input-type=module -e $verify $zk
+      - name: 在四种 shell 里验证 zk 命令入口（中文空格、引号、多行中文标准输入、退出码）
+        run: |
+          $root = 'C:\t\我的 目录'
+          $zk = "$root\_zhongkong"
+          $proj = "$root\测试 项目"
+          $hasGitBash = if ('${{ matrix.gitbash }}' -eq '有') { 'true' } else { 'false' }
+          $verifyShells = @'
+          import assert from 'node:assert/strict';
+          import { spawnSync } from 'node:child_process';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { pathToFileURL } from 'node:url';
+
+          const [root, zk, proj, hasGitBashFlag] = process.argv.slice(1);
+          const hasGitBash = hasGitBashFlag === 'true';
+          const bin = path.join(zk, 'bin');
+          const C = await import(pathToFileURL(path.join(zk, 'lib', 'core.mjs')).href);
+          const multiline = '第一行中文\n第二行 带 空格\n第三行「完成」';
+          const stdinFile = path.join(root, 'multiline-zh.txt');
+          fs.writeFileSync(stdinFile, multiline + '\n', 'utf8');
+
+          const shells = hasGitBash ? ['ps51', 'ps7', 'cmd', 'gitbash'] : ['ps51', 'ps7', 'cmd'];
+          const ids = {};
+          for (const s of shells) {
+            ids[s] = C.addInbox({ project: '测试 项目', title: 'stdin-' + s, source: 'claude', ask: true }).id;
+          }
+
+          const rawPath = process.env.PATH || process.env.Path || '';
+          const filteredPath = hasGitBash
+            ? rawPath
+            : rawPath.split(';').filter((d) => !/\\Git\\|msys|mingw|cygwin/i.test(d)).join(';');
+          const env = { ...process.env, PATH: `${bin};${filteredPath}` };
+          delete env.Path;
+          delete env.ZK_JOB;
+
+          const writeBom = (file, lines) => fs.writeFileSync(
+            file,
+            Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(lines.join('\r\n') + '\r\n', 'utf8')]),
+          );
+          const makePsScript = (tag, inboxId) => [
+            '$ErrorActionPreference = "Continue"',
+            'zk task add "带 空格 和中文"',
+            'if ($LASTEXITCODE -ne 0) { throw "task add failed: $LASTEXITCODE" }',
+            `zk task add '${tag} "引号" 和中文'`,
+            'if ($LASTEXITCODE -ne 0) { throw "quote task add failed: $LASTEXITCODE" }',
+            `zk task add "${tag} 换行" --desc "第一行\`n第二行"`,
+            'if ($LASTEXITCODE -ne 0) { throw "newline task add failed: $LASTEXITCODE" }',
+            `zk task add "${tag} 逗号" --after t1,t2 --desc a,b`,
+            'if ($LASTEXITCODE -ne 0) { throw "comma task add failed: $LASTEXITCODE" }',
+            `"第一行中文\`n第二行 带 空格\`n第三行「完成」" | zk inbox answer ${inboxId} -`,
+            'if ($LASTEXITCODE -ne 0) { throw "stdin answer failed: $LASTEXITCODE" }',
+            'codex-worker | Out-Null',
+            'if ($LASTEXITCODE -ne 0) { throw "codex-worker exit failed: $LASTEXITCODE" }',
+            'agy-ask | Out-Null',
+            'if ($LASTEXITCODE -ne 0) { throw "agy-ask exit failed: $LASTEXITCODE" }',
+            'zk result no-such-job 2>$null',
+            'if ($LASTEXITCODE -eq 0) { throw "expected non-zero exit code" }',
+            'exit 0',
+          ];
+
+          const run = (label, file, args, opts = {}) => {
+            const r = spawnSync(file, args, { cwd: proj, env, encoding: 'utf8', ...opts });
+            if (r.error) throw r.error;
+            if (r.status !== 0) {
+              throw new Error(`${label} 失败（退出码 ${r.status}）：\nstdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+            }
+          };
+
+          // 1. PowerShell 5.1（保持默认 ASCII $OutputEncoding，验证 bin/*.ps1 自己切 UTF-8）
+          const ps51Script = path.join(root, 'run-ps51.ps1');
+          writeBom(ps51Script, makePsScript('PS51', ids.ps51));
+          run('PowerShell 5.1', 'powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps51Script]);
+
+          // 2. PowerShell 7
+          const ps7Script = path.join(root, 'run-ps7.ps1');
+          writeBom(ps7Script, makePsScript('PS7', ids.ps7));
+          run('PowerShell 7', 'pwsh', ['-NoProfile', '-File', ps7Script]);
+
+          // 3. cmd（windowsVerbatimArguments 避开转义，直接验证 zk.cmd）
+          const runCmd = (label, line, expectZero = true) => {
+            const r = spawnSync('cmd.exe', ['/d', '/s', '/c', `"${line}"`], {
+              cwd: proj,
+              env,
+              encoding: 'utf8',
+              windowsVerbatimArguments: true,
+            });
+            if (r.error) throw r.error;
+            if (expectZero ? r.status !== 0 : r.status === 0) {
+              throw new Error(`${label} 退出码异常（${r.status}）：\nstdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+            }
+          };
+          runCmd('cmd task add', 'zk task add "带 空格 和中文"');
+          runCmd('cmd quote task add', 'zk task add "CMD \\"引号\\" 和中文"');
+          runCmd('cmd stdin answer', `zk inbox answer ${ids.cmd} - < "${stdinFile}"`);
+          runCmd('cmd codex-worker', 'codex-worker >nul');
+          runCmd('cmd agy-ask', 'agy-ask >nul');
+          runCmd('cmd non-zero exit', 'zk result no-such-job >nul 2>nul', false);
+
+          // 4. Git Bash（仅在有 Git Bash 的矩阵跑）
+          if (hasGitBash) {
+            const bashScript = [
+              'set -e',
+              `export PATH="/c/t/我的 目录/_zhongkong/bin:$PATH"`,
+              `cd "/c/t/我的 目录/测试 项目"`,
+              'zk task add "带 空格 和中文"',
+              `printf '%s\n' '第一行中文' '第二行 带 空格' '第三行「完成」' | zk inbox answer "${ids.gitbash}" -`,
+              'codex-worker >/dev/null',
+              'agy-ask >/dev/null',
+              'if zk result no-such-job >/dev/null 2>&1; then exit 1; fi',
+            ].join('\n');
+            run('Git Bash', 'C:\\Program Files\\Git\\bin\\bash.exe', ['-c', bashScript]);
+          }
+
+          // 逐字核对所有 shell 记下的任务标题、换行描述、逗号参数和多行中文回复
+          const tasks = C.loadTasks('测试 项目').tasks;
+          const titles = tasks.map((t) => t.title);
+          console.log('记录到的任务标题：', titles);
+          assert.equal(titles.filter((t) => t === '带 空格 和中文').length, shells.length, '每种 shell 都应精确记下「带 空格 和中文」');
+          assert.ok(titles.includes('PS51 "引号" 和中文'), 'PowerShell 5.1 引号应原样保留');
+          assert.ok(titles.includes('PS7 "引号" 和中文'), 'PowerShell 7 引号应原样保留');
+          assert.ok(titles.includes('CMD "引号" 和中文'), 'cmd 引号应原样保留');
+          for (const tag of ['PS51', 'PS7']) {
+            const nlTask = tasks.find((t) => t.title === `${tag} 换行`);
+            assert.equal(nlTask?.desc?.replace(/\r\n/g, '\n'), '第一行\n第二行', tag + ' 参数换行 desc 应原样保留');
+            const commaTask = tasks.find((t) => t.title === `${tag} 逗号`);
+            assert.deepEqual(commaTask?.after, ['t1', 't2'], tag + ' 不加引号的逗号 --after 应解析为两项');
+            assert.equal(commaTask?.desc, 'a,b', tag + ' 不加引号的逗号 --desc 应保留逗号');
+          }
+          for (const s of shells) {
+            const item = C.getInbox(ids[s]);
+            assert.equal(item?.status, 'resolved', s + ' 应已记下回复');
+            assert.equal(item.answer.replace(/\r\n/g, '\n'), multiline, s + ' 多行中文标准输入不匹配：' + JSON.stringify(item.answer));
+          }
+          '@
+          node --input-type=module -e $verifyShells $root $zk $proj $hasGitBash
+      - name: 恢复 Git 目录
+        if: always() && matrix.gitbash == '没有'
+        run: |
+          if (Test-Path 'C:\Program Files\Git-off') {
+            Rename-Item 'C:\Program Files\Git-off' 'C:\Program Files\Git'
+          }

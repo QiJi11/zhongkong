@@ -59,7 +59,7 @@ test('Claude Code 顾问用职位模型和只读工具，任务图、结果、�
   assert.deepEqual(args.slice(2), ['--output-format', 'stream-json', '--verbose', '--model', sage.model, '--strict-mcp-config',
     '--settings', '{"disableAllHooks":true}', '--add-dir', C.ROOT, '--tools', 'Read,Glob,Grep,WebSearch,WebFetch',
     '--allowedTools', 'Read', 'Glob', 'Grep', 'WebSearch', ...C.loadConfig().research.webFetchDomains.map((domain) => `WebFetch(domain:${domain})`),
-    '--disallowedTools', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', '--effort', 'high']);
+    '--disallowedTools', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', '--effort', 'high']);
   assert.ok(args[1].startsWith(C.readText(path.join(C.RULES, 'CLAUDE-BG.md')) + '\n\n---\n# 你在团队里的职位：大贤者'));
   assert.ok(args[1].endsWith('# 本次：顾问（只读）\n当前目录：' + project + '\n\n问题'));
   assert.deepEqual([job.kind, job.mode, job.role.id, job.taskId, job.status, job.sessionId, job.warnings],

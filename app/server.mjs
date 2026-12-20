@@ -66,8 +66,9 @@ const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
 if (!/UTF-?8/i.test(process.env.LANG || '')) process.env.LANG = 'en_US.UTF-8';
-// 后台如果从某个 Claude 对话的终端里启动，不能继承那个对话的 ZK_SESSION，否则后台建的待处理会挂到该对话名下
+// 后台如果从某个 Claude 对话的终端里启动，不能继承那个对话的 ZK_SESSION / CLAUDE_CODE_SESSION_ID，否则后台建的待处理会挂到该对话名下
 delete process.env.ZK_SESSION;
+delete process.env.CLAUDE_CODE_SESSION_ID;
 
 const WEB_REVERT_LOCK = { waitMs: 3000, busy: '有对话正在合并，稍后再撤回' };
 

@@ -59,14 +59,19 @@ test('项目设置挂上用完工具的钩子；只清旧版生成的 PATH', asy
     C.writeProjectSettings(project);
     return C.readJSON(file);
   };
-  const old = write({ PATH: C.BIN + ':/usr/bin:/bin', OTHER: '1' });
+  const old = write({ PATH: C.BIN + (platformName() === 'win' ? ';C:\\Windows' : ':/usr/bin:/bin'), OTHER: '1' });
   assert.deepEqual(old.env, { OTHER: '1' });
   const tool = old.hooks.PostToolUse;
   assert.deepEqual(tool[0], { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo 别人的' }] });
   assert.equal(tool.length, 2);
   assert.equal(tool[1].matcher, undefined);
   assert.equal(tool[1].hooks[0].timeout, 5);
-  assert.match(tool[1].hooks[0].command, / hook tool$/);
+  if (platformName() === 'win') {
+    assert.deepEqual(tool[1].hooks[0].args?.slice(-2), ['hook', 'tool']);
+    assert.equal(tool[1].hooks[0].onFailure, 'continue');
+  } else {
+    assert.match(tool[1].hooks[0].command, / hook tool$/);
+  }
   assert.equal(old.hooks.Stop[0].hooks[0].timeout, 10);
   // 用户自己写的、只是包含中控目录的 PATH 不动
   const mine = '/my/tools:' + C.BIN + ':/usr/bin';
