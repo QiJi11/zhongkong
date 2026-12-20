@@ -12,7 +12,7 @@ Claude Code, Codex and Antigravity each get a seat. You talk to one project mana
 
 [简体中文](README.md) | English
 
-<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-58-6f7dff?style=flat-square&labelColor=2b3054" alt="version 58"></a> <img src="https://img.shields.io/badge/platform-macOS-5b6478?style=flat-square&labelColor=2b3054&logo=apple&logoColor=white" alt="platform macOS"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude Code"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Antigravity-8E75B2?style=flat-square" alt="Antigravity">
+<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-58-6f7dff?style=flat-square&labelColor=2b3054" alt="version 58"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%28beta%29-5b6478?style=flat-square&labelColor=2b3054" alt="platform macOS | Windows (beta)"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude Code"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Antigravity-8E75B2?style=flat-square" alt="Antigravity">
 
 [Quick start](#quick-start) · [Five ideas](#five-ideas) · [Meet the team](#meet-the-team) · [How it works](#how-it-works) · [FAQ](#faq) · [Docs](#docs)
 
@@ -168,9 +168,13 @@ Names, models, job descriptions and portraits can all be changed, and you can ad
 
 You’ll need:
 
-- A Mac with [Homebrew](https://brew.sh) and Git.
+- A Mac, or a Windows 10 1809 (Build 17763) / Windows 11 PC (Windows support is currently in **beta**, runs natively without WSL).
 - The [Claude desktop app](https://claude.com/download) and a Claude subscription. Claude Code plays the project manager.
 - Codex (sign in with ChatGPT) and Antigravity (sign in with Google) are recommended. If you don’t have one, switch it off on the Team page (团队).
+
+### Mac
+
+Install [Homebrew](https://brew.sh) and Git first.
 
 **Step 1: download and install.** The script checks for Node.js and the three command-line tools, and asks before installing anything.
 
@@ -187,10 +191,30 @@ If `General` already has a `CLAUDE.md`, the third line skips it and you’ll nee
 
 **Step 3: open ZhongKong.** Double-click `_zhongkong/启动中控.command`. Your browser opens `http://127.0.0.1:7788`.
 
-**Step 4: say what you want to make.** Click “＋” in the left column to create a project, open that folder in the **Code** tab of the Claude desktop app, and start talking.
+### Windows (beta)
+
+**Step 1: get Git and clone the repo.** Install Git first: run `winget install Git.Git` in PowerShell, or download it from [git-scm.com](https://git-scm.com), then open a new window. Keep the folder out of OneDrive and keep the path under 80 characters (for example `%USERPROFILE%\General\_zhongkong`). Then run:
+
+```powershell
+mkdir $HOME\General -Force; cd $HOME\General
+git clone https://github.com/SenmuuuuW/zhongkong.git _zhongkong
+if (!(Test-Path CLAUDE.md)) { Copy-Item _zhongkong\templates\主控规则.md CLAUDE.md }
+```
+
+If `General` already has a `CLAUDE.md`, the third line skips it and you’ll need to merge in the contents of `主控规则.md` yourself.
+
+**Step 2: install.** Double-click `_zhongkong\安装.cmd`. It checks Node.js and the three command-line tools, asks before installing anything, and offers to add `_zhongkong\bin` to your user `PATH` (takes effect in new terminal windows).
+
+**Step 3: sign in once to each.** In a new terminal window, run the ones you installed: `claude`, `codex login`, `agy` (or `agy login`).
+
+**Step 4: self-check and launch.** Double-click `_zhongkong\自检.cmd` to check that all three tools respond, then double-click `_zhongkong\启动中控.cmd`. Your browser opens `http://127.0.0.1:7788`.
+
+### Start talking
+
+Click “＋” in the left column to create a project, open that folder in the **Code** tab of the Claude desktop app, and start talking.
 
 > [!TIP]
-> For the standalone Mac app and the pill at the screen edge, double-click `_zhongkong/打包Mac软件.command`. The first run downloads Electron. You can add an existing project without moving it. To write code in it, the folder has to be a Git repository with at least one commit.
+> For the standalone desktop app and the pill at the screen edge: on Mac, double-click `_zhongkong/打包Mac软件.command` (the first run downloads Electron). There is no prebuilt Windows installer to download yet — use the browser for now, or build your own by running `npm install` and `npm run build:win` inside `mac/`, which outputs `mac/dist/ZhongKong-Setup-0.2.0.exe`. You can add an existing project without moving it. To write code in it, the folder has to be a Git repository with at least one commit.
 
 ## How it works
 
@@ -198,7 +222,7 @@ If `General` already has a `CLAUDE.md`, the third line skips it and you’ll nee
 %%{init: {"theme": "base", "themeVariables": {"fontSize": "15px", "lineColor": "#8a93c8", "primaryColor": "#1b1e38", "primaryTextColor": "#f2f3fb", "primaryBorderColor": "#6f7dff", "clusterBkg": "transparent", "clusterBorder": "#8a93c8", "titleColor": "#8a93c8", "edgeLabelBackground": "#262a4a", "tertiaryTextColor": "#f2f3fb"}}}%%
 flowchart TB
   you(["You"]) -- "talk, decide" --> pm["Project manager<br/>Claude desktop app"]
-  you -- "see it all, reply in a click" --> ui["Web page · Mac app · pill"]
+  you -- "see it all, reply in a click" --> ui["Web page · Desktop app · pill"]
   pm -- "assign" --> team
   subgraph team ["Roles at work"]
     direction LR
@@ -258,7 +282,11 @@ Jobs that have started keep going. Each one is its own process, so closing the p
 <summary><b>Windows or Linux?</b></summary>
 <br>
 
-macOS only for now. The installer, notifications and desktop app are all written for the Mac.
+Windows 10/11 works natively (no WSL) and is currently in **beta**. On GitHub’s Windows runners, automated tests, the install and start scripts, the packaged app, system notifications, the Recycle Bin, the folder picker and conversation hooks have all passed. A full end-to-end dispatch on a real Windows PC signed in to all three accounts has **not been verified yet**.
+
+There is no prebuilt Windows installer to download yet — use the browser for now, or build it yourself with `npm run build:win` in `mac/`.
+
+Linux and WSL are not supported.
 
 </details>
 

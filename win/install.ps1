@@ -351,7 +351,7 @@ if ($gitBin) {
     $gitVer = Get-FirstOutputLine -Stdout $gitVerRes.Stdout -Stderr $gitVerRes.Stderr
     Write-Ok ($gitVer + "（" + $gitBin + "）")
 } else {
-    Write-Warn '没装 Git。没有 Git 中控跑不起来（写代码要用隔离副本），它还带 Claude Code 要用的 Git Bash。'
+    Write-Warn '没装 Git。没有 Git 中控跑不起来（写代码要用隔离副本）。'
     if (-not $wingetBin) {
         Write-Bad '系统里没有 winget，无法自动安装 Git。'
         Write-Log '     请前往官网下载安装 Git for Windows：https://git-scm.com/download/win'
