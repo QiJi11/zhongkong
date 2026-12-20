@@ -3,6 +3,8 @@
   "_说明": "改完保存即可，下次派活生效。各项含义见 使用说明.md",
   "claude": { "model": "claude-opus-5-5", "contextWindow": null },
   "codex": {
+    "_windowsSandbox说明": "仅 Windows 生效：unelevated（默认，无需管理员授权）或 elevated（隔离更强，需管理员授权）",
+    "windowsSandbox": "unelevated",
     "write": { "model": "gpt-6.3-astra", "effort": "xhigh" },
     "review": { "model": "gpt-6.2-sol", "effort": "xhigh" }
   },

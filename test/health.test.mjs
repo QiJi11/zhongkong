@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { platformName } from '../lib/platform.mjs';
 import { api, fixture, until, writeCommand } from './fixture.mjs';
 
 // 这台机器上真实的 Codex 会话记录不能影响测试
@@ -184,11 +185,12 @@ test('Codex 模型不支持时，职位和外派失败提示先升级，终端�
   assert.match(pending[0].detail, /模型列表可能过时，正在重新查.*not supported/);
   const problems = H.runHealthCheck({ ...opts, cachedModels: await M.ensureFreshModels() });
   assert.deepEqual(problems.map((p) => p.id), ['model:backend', 'job:cx-old-cli']);
+  const wantUpdate = platformName() === 'win' ? 'npm install -g @openai/codex@latest' : 'codex update';
   for (const p of problems) {
     assert.match(p.detail, /'GPT-6\.3 Astra' model is not supported/);
     assert.match(p.fix, /Codex 命令行可能太旧，先升级到最新版/);
-    assert.doesNotMatch(`${p.title}\n${p.detail}\n${p.fix}`, /gpt-6\.3-astra|codex update/);
-    assert.match(H.formatHealthReport([p]), /命令：codex update\n  命令：zk /);
+    assert.doesNotMatch(`${p.title}\n${p.detail}\n${p.fix}`, /gpt-6\.3-astra|codex update|npm install/);
+    assert.ok(H.formatHealthReport([p]).includes(`命令：${wantUpdate}\n  命令：zk `));
   }
   assert.match(problems[0].title, /GPT-6\.3 Astra/);
 });

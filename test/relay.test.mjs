@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { platformName } from '../lib/platform.mjs';
 import { fixture, until, writeCommand } from './fixture.mjs';
 
 // 假的 Codex：写代码时先在副本里留一个半成品，然后报额度用完退出
@@ -21,8 +22,8 @@ const FAKE_CODEX = [
 const fakeClaude = (calls) => [
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
-  "const prompt = args[args.indexOf('-p') + 1];",
-  `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+  "const prompt = process.platform === 'win32' ? fs.readFileSync(0, 'utf8') : args[args.indexOf('-p') + 1];",
+  `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, prompt, cwd: process.cwd() }) + '\\n');`,
   "if (args.includes('acceptEdits')) fs.writeFileSync('rest.txt', 'Claude Code 接着写完');",
   "const review = '```json\\n' + JSON.stringify({ summary: '看过了', must_fix: [{ file: 'a.txt', line: 1, problem: '有问题', why: '会出错', fix: '改掉' }], suggestions: [] }) + '\\n```';",
   "const text = prompt.includes('只交回一个 json 代码块') ? review : '## 改了什么\\n- rest.txt：写完了\\n## 测试结果\\n没跑，验收时请跑：node --test\\n## 没做完 / 拿不准的地方\\n还差文档';",
@@ -119,7 +120,15 @@ test('写代码的额度用完：Claude Code 在同一个副本里接着写，�
   assert.equal(call.args[call.args.indexOf('--tools') + 1], 'Read,Glob,Grep,Edit,Write,MultiEdit');
   assert.equal(call.args[call.args.indexOf('--disallowedTools') + 1], 'Bash');
   assert.ok(!call.args.includes('--add-dir'));
-  const prompt = call.args[call.args.indexOf('-p') + 1];
+  const promptOf = (c) => {
+    if (platformName() === 'win') {
+      assert.equal(c.args[0], '-p');
+      assert.ok(c.args[1].startsWith('--'));
+      return c.prompt;
+    }
+    return c.args[c.args.indexOf('-p') + 1];
+  };
+  const prompt = promptOf(call);
   for (const s of ['不能跑命令时写代码的规矩', '# 接替说明', '「后端大师」这个位子原来由 Codex 在做', '?? half.txt', '# 本次：写代码（接替）', '做个功能：写两个文件'])
     assert.ok(prompt.includes(s), '提示词里没有：' + s);
   // 任务图：两单都挂在 t1 上，接替的做完就待验收
@@ -149,7 +158,7 @@ test('写代码的额度用完：Claude Code 在同一个副本里接着写，�
   assert.match(second, /已派出：后端大师（写代码（小时工接替））/);
   const j2 = await settled(second.match(/工单号：(\S+)/)[1]);
   assert.deepEqual([j2.kind, j2.coveringFor, j2.status], ['claude', 'codex', 'done']);
-  const p2 = claudeCalls()[1].args[claudeCalls()[1].args.indexOf('-p') + 1];
+  const p2 = promptOf(claudeCalls()[1]);
   assert.match(p2, /# 团队共享上下文（这个项目最近 2 件事/);
   assert.match(p2, /小时工接替后端大师「做个功能：写两个文件」完成：rest\.txt：写完了（改了 2 个文件）；还剩：还差文档/);
   // 接替写的也能采纳

@@ -60,7 +60,11 @@ function fakeCommand() {
   // 会前简报的压缩调用：直接给一段简报，不记进 calls.jsonl（不算任何席位的发言）
   if (model === config.briefModel) return process.stdout.write(config.brief || '会前简报：测试用');
   const seat = config.models[model];
-  const text = codex ? args.at(-1) : option('-p');
+  const text = codex
+    ? (args.at(-1) === '-' ? fs.readFileSync(0, 'utf8') : args.at(-1))
+    : agy
+      ? (args.includes('--input-format') ? JSON.parse(fs.readFileSync(0, 'utf8').trim()).message.content : option('-p'))
+      : (process.platform === 'win32' ? fs.readFileSync(0, 'utf8') : option('-p'));
   const dir = path.join(__dirname, 'calls.jsonl');
   // 这一席之前已经调用过几次：Codex 按它取 usage 里预设的会话累计，Gemini 的 result 按它算会话累计
   const n = fs.existsSync(dir) ? fs.readFileSync(dir, 'utf8').split('\n').filter((l) => l && JSON.parse(l).seat === seat).length : 0;
@@ -193,7 +197,7 @@ test('同项目暂停两张真实运行的假工单，散会续接或重派，�
   const cmd = path.join(home, 'worker.mjs');
   writeCommand(cmd, [
     "const fs = require('node:fs');",
-    "const args = process.argv.slice(2); const prompt = args.at(-1);",
+    "const args = process.argv.slice(2); const prompt = args.at(-1) === '-' ? fs.readFileSync(0, 'utf8') : args.at(-1);",
     "const withSession = prompt.endsWith('记录会话');",
     "const last = args[args.indexOf('-o') + 1];",
     "const marker = __dirname + (withSession ? '/started-session' : '/started-fresh');",

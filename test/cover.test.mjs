@@ -26,8 +26,10 @@ function captureClaude(f) {
   const capture = path.join(f.home, 'prompt.txt');
   const fake = path.join(f.home, 'fake-claude.mjs');
   writeCommand(fake, [
-
-    `require('node:fs').writeFileSync(${JSON.stringify(capture)}, process.argv[process.argv.indexOf('-p') + 1]);`,
+    "const fs = require('node:fs');",
+    'const args = process.argv.slice(2);',
+    "const prompt = process.platform === 'win32' ? fs.readFileSync(0, 'utf8') : args[args.indexOf('-p') + 1];",
+    `fs.writeFileSync(${JSON.stringify(capture)}, prompt);`,
     `console.log(JSON.stringify({ type: 'result', result: '好了' }));`,
   ].join('\n'));
   f.config({ claude: { command: fake } });

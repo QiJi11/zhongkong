@@ -154,7 +154,11 @@ test('旧会话不存在，在同一副本重派完整派活单，不额外计�
   const { C, zk, id, brief } = await dispatch(t, `
     if (!fs.existsSync('上半段')) { sid(); fs.writeFileSync('上半段', ''); fail(); }
     else if (args.includes('--conversation')) { console.error('Conversation not found'); process.exitCode = 1; }
-    else { fs.writeFileSync('收到的派活单', args[args.indexOf('-p') + 1]); done(); }
+    else {
+      const text = args.includes('--input-format') ? JSON.parse(fs.readFileSync(0, 'utf8').trim()).message.content : args[args.indexOf('-p') + 1];
+      fs.writeFileSync('收到的派活单', text);
+      done();
+    }
   `, [0, 0, 0]);
   const out = zk(['wait', id]);
   const first = C.getJob(id);

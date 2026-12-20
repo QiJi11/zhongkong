@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { platformName } from '../lib/platform.mjs';
 import { api, fixture, writeCommand } from './fixture.mjs';
 
 // 这台机器上真实的 Codex 会话记录不能影响测试
@@ -113,11 +114,16 @@ test('读失败写明原因，之前读到的数不被盖掉；再读成功就�
   const good = U.geminiUsage();
   assert.equal(good.error, undefined);
 
+  const isWin = platformName() === 'win';
+  const loginErr = isWin ? 'Antigravity 命令行没登录：在终端运行一次 agy login 登录' : 'Antigravity 命令行没登录：在终端运行一次 agy 登录';
+  const parseErr = isWin
+    ? '读不懂 agy usage 的输出，可能要升级 Antigravity 命令行'
+    : '读不懂 agy usage 的输出，可能要升级命令行（agy update）';
   const cases = [
     ['missing', null, '没装 Antigravity 命令行（agy）'],
-    ['login', "console.error('Error: you are not logged in. Please sign in first.'); process.exit(1);", 'Antigravity 命令行没登录：在终端运行一次 agy 登录'],
-    ['garbage', "console.log('hello, this is not json');", '读不懂 agy usage 的输出，可能要升级命令行（agy update）'],
-    ['nogroup', printJSON({ status: 'SUCCESS', command: { data: { groups: [{ name: 'Claude and GPT models', buckets: [] }] } } }), '读不懂 agy usage 的输出，可能要升级命令行（agy update）'],
+    ['login', "console.error('Error: you are not logged in. Please sign in first.'); process.exit(1);", loginErr],
+    ['garbage', "console.log('hello, this is not json');", parseErr],
+    ['nogroup', printJSON({ status: 'SUCCESS', command: { data: { groups: [{ name: 'Claude and GPT models', buckets: [] }] } } }), parseErr],
     ['boom', "console.error('boom: something broke'); process.exit(3);", '读额度失败：boom: something broke'],
   ];
   for (const [name, body, error] of cases) {

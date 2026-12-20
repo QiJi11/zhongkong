@@ -14,7 +14,8 @@ const REPO = fileURLToPath(new URL('..', import.meta.url));
 // 假的 Codex：只看最后「# 本次：」这一节（避开前面共享上下文里的旧任务），把所有「【写 文件：内容】」写入隔离副本
 const FAKE_CODEX = [
   "const fs = require('node:fs');",
-  'const prompt = process.argv[process.argv.length - 1];',
+  'const lastArg = process.argv[process.argv.length - 1];',
+  "const prompt = lastArg === '-' ? fs.readFileSync(0, 'utf8') : lastArg;",
   "const at = prompt.lastIndexOf('# 本次：');",
   'const body = at >= 0 ? prompt.slice(at) : prompt;',
   'for (const m of body.matchAll(/【写 ([^：】]+)：([^】]*)】/g)) {',

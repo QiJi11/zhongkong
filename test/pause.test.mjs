@@ -77,12 +77,13 @@ function installFakeEngines(f, { claudeWaitFile = null } = {}) {
   const codex = path.join(f.home, 'fake-codex.mjs');
   const gemini = path.join(f.home, 'fake-gemini.mjs');
   const waitSnippet = claudeWaitFile
-    ? `if (args.some((a) => String(a).includes('HOLD_ME'))) { const end = Date.now() + 8000; while (!fs.existsSync(${JSON.stringify(claudeWaitFile)}) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30); }`
+    ? `if (prompt.includes('HOLD_ME')) { const end = Date.now() + 8000; while (!fs.existsSync(${JSON.stringify(claudeWaitFile)}) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30); }`
     : '';
   writeCommand(claude, [
     "const fs = require('node:fs');",
     'const args = process.argv.slice(2);',
-    `fs.appendFileSync(${JSON.stringify(calls.claude)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+    "const prompt = process.platform === 'win32' ? fs.readFileSync(0, 'utf8') : (args[args.indexOf('-p') + 1] || '');",
+    `fs.appendFileSync(${JSON.stringify(calls.claude)}, JSON.stringify({ args, prompt, cwd: process.cwd() }) + '\\n');`,
     waitSnippet,
     "console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'claude-session-1' }));",
     "console.log(JSON.stringify({ type: 'result', result: 'Claude Code 做好了', is_error: false }));",

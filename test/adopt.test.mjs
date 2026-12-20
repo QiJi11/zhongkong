@@ -14,7 +14,8 @@ import { fixture, until, writeCommand } from './fixture.mjs';
 // 假的 Codex：派活单里最后一个「【写 文件：内容】」写进当前目录（副本）
 const FAKE_CODEX = [
   "const fs = require('node:fs');",
-  'const prompt = process.argv[process.argv.length - 1];',
+  'const lastArg = process.argv[process.argv.length - 1];',
+  "const prompt = lastArg === '-' ? fs.readFileSync(0, 'utf8') : lastArg;",
   'const all = [...prompt.matchAll(/【写 ([^：】]+)：([^】]*)】/g)];',
   'const last = all[all.length - 1];',
   "if (last) fs.writeFileSync(last[1], last[2] + '\\n');",
