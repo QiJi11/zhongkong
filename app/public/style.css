@@ -852,6 +852,35 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .box.log .think { color: var(--ink3); font-style: italic; }
 .box.log .file { color: var(--st-done); }
 .box.log > div + div { margin-top: 3px; }
+/* 排过版的派活单、返回结果、会前简报（md.js 的 mdView）：字号、颜色跟着外面那一块，只在元素之间留空，头尾不多出空隙 */
+.md { white-space: normal; overflow-wrap: anywhere; }
+.md.md-plain, .md p { white-space: pre-wrap; }
+.md :where(h4, h5, h6, p, ul, ol, pre, blockquote, hr) { margin: 0; }
+.md > * + *, .md blockquote > * + * { margin-top: 7px; }
+.md li + li, .md li > * + * { margin-top: 3px; }
+.md > :where(h4, h5, h6):not(:first-child) { margin-top: 12px; }
+.md h4, .md h5, .md h6 { font-size: 1em; font-weight: 650; line-height: 1.45; }
+.md h4 { font-size: 1.1em; }
+.md h5 { font-size: 1.05em; }
+.md strong { font-weight: 650; }
+.md ul { padding-left: 1.5em; }
+.md ol { padding-left: 2em; }
+.md li.md-task { list-style: none; margin-left: -1.2em; }
+.md code { padding: 1px 4px; border-radius: 5px; background: var(--hover); font-size: 0.92em; }
+.md pre { padding: 7px 9px; border-radius: 8px; background: var(--hover); font-size: 0.92em; line-height: 1.5; white-space: pre-wrap; }
+.md pre code { padding: 0; background: none; font-size: inherit; }
+.md .md-cap { font-size: 0.92em; color: var(--ink3); }
+.md blockquote { padding-left: 10px; border-left: 3px solid var(--line2); color: var(--ink2); }
+.md hr { border: 0; border-top: 1px solid var(--line2); }
+.md a { color: var(--accent); text-decoration: none; }
+.md a:hover { text-decoration: underline; }
+/* 表格宽了在自己的框里横着滚，不把面板撑宽；每列至少四个字宽，免得中文被挤成一字一行 */
+.md-table { max-width: 100%; overflow-x: auto; word-break: normal; overflow-wrap: break-word; }
+.md table { border-collapse: collapse; font-size: 0.96em; line-height: 1.45; }
+.md th, .md td { min-width: 5.5em; padding: 4px 7px; border: 1px solid var(--line2); text-align: left; vertical-align: top; }
+.md th { background: var(--hover); font-weight: 600; }
+.md .md-c { text-align: center; }
+.md .md-r { text-align: right; }
 .kv { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11.5px; color: var(--ink3); }
 .warn { padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, var(--st-review) 10%, transparent); color: color-mix(in srgb, var(--st-review) 80%, var(--ink)); font-size: 12.5px; }
 .row-acts { display: flex; gap: 6px; flex-wrap: wrap; }

@@ -1,6 +1,6 @@
 'use strict';
 // 中控前端核心：状态、侧栏、团队面板、工单详情、弹窗。不依赖框架。
-// 所有来自文件和模型的文字一律用 textContent 放进页面。
+// 所有来自文件和模型的文字一律用 textContent 放进页面；整段的派活单、返回结果用 md.js 的 mdView 排版（也只拼文字节点）。
 
 const TOKEN = document.querySelector('meta[name="zk-token"]').content;
 const $ = (id) => document.getElementById(id);
@@ -1877,9 +1877,14 @@ async function openJob(id) {
   jobLogOffset = 0;
   jobLogRaw = '';
   showRawLog = false;
+  jobPainted = false;
   $('jobDetail').hidden = false;
   await renderJobDetail();
 }
+// 在跑的时候每 1.5 秒整块重画，重画前后按顺序对上这几处滚到了哪：面板、任务内容、返回结果和里面的表格。
+// 运行记录不算，它总是滚到最底下
+let jobPainted = false; // 这一项已经画过一次（刚点开的从头看）
+const jobScrollers = () => [...$('jobDetail').querySelectorAll('.sb, .box, .md-table')].filter((el) => !el.classList.contains('log'));
 const RESULT_ST = { success: '成功', error: '出错' };
 // 派活脚本写进记录的「# 」说明行：开头的时间换成本地时间；结束那一行退出码是 0 就不写
 const END_ST = { 完成: '已完成', 失败: '已失败' };
@@ -2170,6 +2175,7 @@ async function renderJobDetail() {
     ? h('div', { class: 'warn' }, j.netRetryAt ? '网络重试已派出。' : '中途卡住，已自动重新派出。', h('button', { class: 'link', type: 'button', text: '看重试任务', title: `编号：${j.retriedBy}`, onclick: () => openJob(j.retriedBy) }))
     : null;
 
+  const spots = jobPainted ? jobScrollers().map((el) => [el.scrollTop, el.scrollLeft]) : [];
   fill(
     $('jobDetail'),
     h(
@@ -2204,8 +2210,8 @@ async function renderJobDetail() {
         return h('div', { class: 'warn', text: w });
       }),
       acts.length ? h('div', { class: 'row-acts' }, ...acts) : null,
-      h('div', {}, h('div', { class: 'block-title', text: '任务内容' }), h('div', { class: 'box', text: j.task })),
-      !active ? h('div', {}, h('div', { class: 'block-title', text: '返回结果' }), h('div', { class: 'box result', text: data.result || '暂无输出' })) : null,
+      h('div', {}, h('div', { class: 'block-title', text: '任务内容' }), h('div', { class: 'box' }, mdView(j.task))),
+      !active ? h('div', {}, h('div', { class: 'block-title', text: '返回结果' }), h('div', { class: 'box result' }, data.result?.trim() ? mdView(data.result) : '暂无输出')) : null,
       j.changes && !j.outcome ? h('div', {}, h('div', { class: 'block-title', text: `改了 ${j.changes.length} 个文件` }), h('div', { class: 'box', text: j.changes.join('\n') || '无' })) : null,
       resumeBox,
       !queued || jobLogRaw.trim()
@@ -2232,6 +2238,8 @@ async function renderJobDetail() {
       h('div', { class: 'kv' }, h('span', {}, '编号 ', h('code', { text: j.id })), j.project ? h('span', { text: j.project }) : null, j.parent ? h('span', {}, '上一轮 ', h('code', { text: j.parent })) : null),
     ),
   );
+  jobPainted = true;
+  if (spots.length) jobScrollers().forEach((el, i) => spots[i] && ([el.scrollTop, el.scrollLeft] = spots[i]));
   logBox.scrollTop = logBox.scrollHeight;
   if (active) detailTimer = setTimeout(renderJobDetail, 1500);
 }
