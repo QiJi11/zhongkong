@@ -7,6 +7,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { platformName } from '../lib/platform.mjs';
 import { api, fixture } from './fixture.mjs';
 
 async function loadSecretary(f) {
@@ -328,7 +329,7 @@ test('restart 自动确认：/healthz 带启动时间；连不上/版本不符/�
   assert.doesNotMatch(hookCtx(f, 'prompt', sessA), /重开了中控/);
 });
 
-test('rebuild 自动确认：只看 Contents/Info.plist 或 Contents/MacOS 可执行文件的修改时间，需晚于提醒且距当前至少 60 秒', async (t) => {
+test('rebuild 自动确认：只看 Contents/Info.plist 或 Contents/MacOS 可执行文件的修改时间，需晚于提醒且距当前至少 60 秒', { skip: platformName() === 'win' && '仅验证 macOS .app 打包目录检查' }, async (t) => {
   const f = await fixture(t);
   const { C } = f;
   const S = await loadSecretary(f);

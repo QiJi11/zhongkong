@@ -119,8 +119,14 @@ test('用已有的文件夹建项目：不搬文件夹，接上中控；归档�
     hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] },
   });
 
-  // 选文件夹的窗口只有 Mac 上有
-  assert.match((await request('/api/pick-folder', 'POST')).body.error, /只有 Mac 上/);
+  // 非 Mac/Windows 上不能弹出选文件夹窗口（临时切到 linux，在 Mac、Windows、Linux 上都走这一分支）
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  try {
+    assert.match((await request('/api/pick-folder', 'POST')).body.error, /当前系统不支持弹出选择窗口/);
+  } finally {
+    Object.defineProperty(process, 'platform', origPlatform);
+  }
 });
 
 test('命令行 zk new --folder 用已有的文件夹建项目，名字可以另起；不是 git 仓库时提醒', async (t) => {
