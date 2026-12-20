@@ -231,7 +231,7 @@ test('PreCompact 钩子：登记、移除、记录 compacting 状态，压缩完
   const settings = C.readJSON(path.join(project, C.PROJECT_SETTINGS));
   assert.ok(Array.isArray(settings.hooks?.PreCompact), '项目设置已登记 PreCompact 钩子');
   assert.ok(
-    settings.hooks.PreCompact.some((m) => (m.hooks || []).some((h) => h.command.includes(' hook compact'))),
+    settings.hooks.PreCompact.some((m) => (m.hooks || []).some((h) => [h.command, ...(h.args || [])].join(' ').includes(' hook compact'))),
     'PreCompact 钩子调用 zk hook compact',
   );
   C.removeProjectSettings(project);

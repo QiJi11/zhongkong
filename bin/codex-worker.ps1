@@ -15,7 +15,8 @@ foreach ($a in $args) {
   }
   $pass += $s
 }
-$utf8 = New-Object System.Text.UTF8Encoding($false)
+# 5.1 里 New-Object 得到的编码对象外面包了一层，$OutputEncoding 认不出来，管道里的中文会变成问号，所以用 ::new
+$utf8 = [System.Text.UTF8Encoding]::new($false)
 $prevOut = $OutputEncoding
 $prevConOut = $null
 $prevConIn = $null

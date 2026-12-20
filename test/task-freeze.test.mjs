@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { fixture, api } from './fixture.mjs';
+import { platformName } from '../lib/platform.mjs';
 
 const url = '/api/projects/甲/tasks';
 const row = (key, after = []) => ({ key, title: '任务 ' + key, who: 'pm', after, desc: '验收 ' + key });
@@ -136,7 +137,10 @@ test('主控的下一次 UserPromptSubmit 按项目各带一次冻结、解冻�
     return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
   };
   // 对话先开着（start 时还没有留言），之后用户在中控里操作
-  assert.equal(zk(['hook', 'start'], '{"session_id":"s"}'), '');
+  // Windows 的开场总会带上两种 shell 的命令写法，别的什么都不带
+  const opening = context('start', 's');
+  if (platformName() === 'win') assert.match(opening, /^在这个对话里直接用 zk、codex-worker、agy-ask 就行[^]* task list$/);
+  else assert.equal(opening, '');
   C.addTask('甲', { title: '先准备' });
   C.addTask('乙', { title: '别的项目', by: 'user', frozen: true });
   C.setTasksFrozen('甲', ['t1'], true);

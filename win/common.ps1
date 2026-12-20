@@ -1,11 +1,11 @@
 ﻿# 中控 Windows 脚本公共函数（兼容 Windows PowerShell 5.1 与 PowerShell 7）
 
-$script:ZkUtf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$script:ZkUtf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $global:ZkLastExitCode = 0
 
 function Get-ZkUtf8NoBom {
     if ($null -eq $script:ZkUtf8NoBom) {
-        $script:ZkUtf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        $script:ZkUtf8NoBom = [System.Text.UTF8Encoding]::new($false)
     }
     return $script:ZkUtf8NoBom
 }

@@ -458,7 +458,7 @@ test('bin/ 下的 .cmd 和 .ps1 入口格式正确：.ps1 单 UTF-8 BOM 且全 C
     assert.ok(psText.includes('\r\n'), `${name}.ps1 必须是 CRLF`);
     assert.equal(psText.replace(/\r\n/g, '').includes('\n'), false, `${name}.ps1 不能混有裸 LF`);
     assert.match(psText, /\$a -is \[array\][\s\S]*-join ','/);
-    assert.match(psText, /UTF8Encoding\(\$false\)/);
+    assert.match(psText, /\[System\.Text\.UTF8Encoding\]::new\(\$false\)/);
     assert.match(psText, /ExpectingInput/);
     assert.match(psText, /\$LASTEXITCODE/);
     assert.doesNotMatch(psText, /^\s*function\s+/m, '不要把 & node 放进函数返回值里');
