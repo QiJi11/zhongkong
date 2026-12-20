@@ -1,0 +1,61 @@
+# 摸底：在干净的 Windows 上用官方命令装三家的命令行，看装到哪、叫什么、不登录时各命令怎么表现。不用任何账号和密钥
+name: Windows 装三家摸底
+on:
+  push:
+    branches: [win]
+    paths: [.github/workflows/probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 系统
+        run: |
+          [Environment]::OSVersion.Version; node -v; git --version; (Get-Command git).Source; (Get-Command bash -All -ErrorAction SilentlyContinue).Source
+          [Console]::OutputEncoding.WebName; chcp
+      - name: 装 Claude Code
+        continue-on-error: true
+        run: |
+          irm https://claude.ai/install.ps1 | iex
+          Get-ChildItem "$env:USERPROFILE\.local\bin" | Format-Table Name, Length
+          & "$env:USERPROFILE\.local\bin\claude.exe" --version
+          & "$env:USERPROFILE\.local\bin\claude.exe" --help | Select-String -Pattern "settings|allowedTools|output-format|input-format|permission-mode|add-dir"
+          "你好" | & "$env:USERPROFILE\.local\bin\claude.exe" -p --output-format stream-json --verbose 2>&1 | Select-Object -First 8
+          echo "exit $LASTEXITCODE"
+      - name: 装 Codex（npm）
+        continue-on-error: true
+        run: |
+          npm install -g @openai/codex --no-audit --no-fund
+          $p = npm prefix -g; Get-ChildItem $p -Filter "codex*" | Format-Table Name, Length; Get-Content "$p\codex.cmd"
+          Get-ChildItem "$p\node_modules\@openai" -Recurse -Filter "codex*.exe" | Select-Object -ExpandProperty FullName
+          codex --version; codex login status; echo "exit $LASTEXITCODE"
+          codex exec --help | Select-String -Pattern "sandbox|json|stdin|output-schema|ignore-user-config|cd"
+          codex sandbox --help; codex sandbox windows --help
+      - name: Codex 沙箱能不能写
+        continue-on-error: true
+        run: |
+          mkdir C:\t\ws -Force | Out-Null; cd C:\t\ws; git init -q
+          echo "--- 工作区里写"; codex sandbox -- cmd /c "echo hi> in.txt & type in.txt"; echo "exit $LASTEXITCODE"
+          echo "--- 工作区外写"; codex sandbox -- cmd /c "echo hi> C:\t\out.txt"; echo "exit $LASTEXITCODE"; Test-Path C:\t\out.txt
+          Get-Content "$env:USERPROFILE\.codex\.sandbox\sandbox.log" -ErrorAction SilentlyContinue | Select-Object -Last 20
+      - name: 装 Antigravity
+        continue-on-error: true
+        run: |
+          irm https://antigravity.google/cli/install.ps1 | iex
+          $c = Get-Command agy -ErrorAction SilentlyContinue; $c.Source
+          Get-ChildItem "$env:LOCALAPPDATA\agy","$env:USERPROFILE\.local\bin","$env:LOCALAPPDATA\Programs" -Recurse -Filter "agy*" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+          $agy = (Get-ChildItem "$env:LOCALAPPDATA","$env:USERPROFILE\.local" -Recurse -Filter "agy.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          echo "用 $agy"; & $agy --version; & $agy --help; & $agy models 2>&1 | Select-Object -First 10; & $agy usage --json 2>&1 | Select-Object -First 10
+      - name: 选文件夹、通知、回收站用的系统组件在不在
+        continue-on-error: true
+        run: |
+          powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName Microsoft.VisualBasic; [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]; 'ok ' + `$PSVersionTable.PSVersion"
