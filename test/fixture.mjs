@@ -8,6 +8,9 @@ import { Readable } from 'node:stream';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+// Windows 的 git 默认会把 LF 换成 CRLF。测试里的 git 和中控起的 git 读的主目录不同，固定成同一份设置，免得一边换一边不换
+Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' });
+
 export const lines = (...rows) => rows.map((r) => typeof r === 'string' ? r : JSON.stringify(r)).join('\n');
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
