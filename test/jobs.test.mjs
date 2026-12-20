@@ -33,7 +33,7 @@ async function geminiFixture(t) {
     `if (prompt.includes('改文件')) for (const row of ${JSON.stringify(WRITES)}) out(row);`,
     `if (prompt.includes('记下')) require('node:fs').writeFileSync(${JSON.stringify(path.join(f.home, 'prompt.txt'))}, prompt);`,
     "setTimeout(() => out({ event: 'result', result: { response: '好了' } }), prompt.includes('慢') ? 2500 : 0);",
-  ].join('\n'));
+  ].join('\n'), { promptInArgs: true });
   f.config({ gemini: { command: fake } });
   const dispatch = (...args) => f.zk(['gemini', ...args]).match(/工单号：(\S+)/)[1];
   const finished = (id) => until(() => f.C.getJob(id)?.status !== 'running' && f.C.getJob(id)?.status);
@@ -79,7 +79,7 @@ test('Antigravity 动了文件先自己核对：没改成的只记一句，改�
     `  for (const row of ${JSON.stringify(steps)}) out(row);`,
     "} else for (const row of " + JSON.stringify(steps.slice(0, 2)) + ") out(row);",
     "out({ event: 'result', result: { response: '好了' } });",
-  ].join('\n'));
+  ].join('\n'), { promptInArgs: true });
   config({ gemini: { command: fake } });
   const finished = (id) => until(() => C.getJob(id)?.status !== 'running' && C.getJob(id)?.status);
   const id = zk(['gemini', 'ask', repo, '都改']).match(/工单号：(\S+)/)[1];

@@ -45,8 +45,8 @@ async function setup(t) {
   git('add', '-A');
   git('commit', '-qm', '起点');
   const cmd = { claude: path.join(home, 'fake-claude.mjs'), codex: path.join(home, 'fake-codex.mjs') };
-  writeCommand(cmd.claude, fakeClaude(path.join(home, 'claude-calls.jsonl')));
-  writeCommand(cmd.codex, fakeCodex(path.join(home, 'codex-calls.jsonl')));
+  writeCommand(cmd.claude, fakeClaude(path.join(home, 'claude-calls.jsonl')), { promptInArgs: true });
+  writeCommand(cmd.codex, fakeCodex(path.join(home, 'codex-calls.jsonl')), { promptInArgs: true });
   f.config({ claude: { command: cmd.claude, model: 'claude-test' }, codex: { command: cmd.codex } });
   // 调研员、核查员、审查官、后端大师、首席财务官都换成 Claude；另加一个 Codex 调研的职位看 Codex 原来的拼法
   const swap = {

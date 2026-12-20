@@ -228,7 +228,7 @@ test('看门狗停掉沉默的进程，只自动派一次；续接和重派保�
   writeCommand(fake, [
     "if (!process.argv.join(' ').includes('无会话')) console.error(JSON.stringify({ type: 'thread.started', thread_id: 'fake-session' }));",
     'setTimeout(() => {}, 6000);',
-  ].join('\n'));
+  ].join('\n'), { promptInArgs: true });
   config({watchdog:{jobSilentMin:.03}, codex:{command:fake}});
   for (const task of ['有会话','无会话']) {
     const taskId = C.addTask('甲',{title:task}).id;

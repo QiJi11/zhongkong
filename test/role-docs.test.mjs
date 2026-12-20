@@ -20,7 +20,7 @@ function captureClaude(f) {
 
     `require('node:fs').writeFileSync(${JSON.stringify(capture)}, process.argv[process.argv.indexOf('-p') + 1]);`,
     `console.log(JSON.stringify({ type: 'result', result: '好了' }));`,
-  ].join('\n'));
+  ].join('\n'), { promptInArgs: true });
   f.config({ claude: { command: fake } });
   return async (id) => {
     assert.equal(await until(() => f.C.getJob(id)?.status !== 'running' && f.C.getJob(id)?.status), 'done');

@@ -27,7 +27,7 @@ async function setup(t, { role, watchdog } = {}) {
     "const waiting = pause && !args.includes('--resume');",
     "for (const row of rows) { if (waiting && row.type === 'result') break; console.log(JSON.stringify(row)); }",
     'if (waiting) setTimeout(() => {}, 15000);',
-  ].join('\n'));
+  ].join('\n'), { promptInArgs: true });
   f.config({ claude: { command: fake, model: 'config-model', contextWindow: 1000 }, watchdog });
   const respond = (rows, pause = false) => C.writeJSON(stream, { rows, pause });
   respond([init, answer]);

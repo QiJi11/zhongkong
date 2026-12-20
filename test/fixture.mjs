@@ -19,15 +19,28 @@ const repo = fileURLToPath(new URL('..', import.meta.url));
 // 有的测试不传 env、直接继承这个进程的环境，所以在测试进程里就去掉
 delete process.env.ZK_JOB;
 
-// Unix 直接执行，Windows 交给平台层按 .mjs 入口启动。
-export function writeCommand(file, program) {
+// Windows 上任务文字走标准输入，Mac 上在参数里。假命令开头加上这一段，把标准输入里的还原到参数里，后面的断言就不用分平台
+const PROMPT_TO_ARGS = [
+  "if (process.platform === 'win32') {",
+  '  const a = process.argv;',
+  "  const read = () => require('node:fs').readFileSync(0, 'utf8');",
+  "  const format = a.indexOf('--input-format');",
+  "  const p = a.indexOf('-p');",
+  "  if (format > 1) { a.splice(format, 2); a.splice(2, 0, '-p', JSON.parse(read()).message.content); }",
+  "  else if (a.at(-1) === '-') a.splice(-1, 1, read());",
+  "  else if (p > 1 && (a[p + 1] ?? '-').startsWith('-')) a.splice(p + 1, 0, read());",
+  '}',
+].join('\n');
+
+// Unix 直接执行，Windows 交给平台层按 .mjs 入口启动。promptInArgs：假命令从参数里读任务文字，两种系统写法一样
+export function writeCommand(file, program, { promptInArgs = false } = {}) {
   const header = [
     '#!/usr/bin/env node',
     "import { createRequire } from 'node:module';",
     'const require = createRequire(import.meta.url);',
     'const __dirname = import.meta.dirname;',
   ];
-  fs.writeFileSync(file, [...header, program].join('\n'), { mode: 0o755 });
+  fs.writeFileSync(file, [...header, ...(promptInArgs ? [PROMPT_TO_ARGS] : []), program].join('\n'), { mode: 0o755 });
   return file;
 }
 

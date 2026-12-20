@@ -45,7 +45,7 @@ async function setup(t) {
   git('commit', '-qm', '起点');
   fs.writeFileSync(path.join(project, 'a.txt'), '改过的');
   const fake = path.join(home, 'fake-codex.mjs');
-  writeCommand(fake, fakeCodex(home));
+  writeCommand(fake, fakeCodex(home), { promptInArgs: true });
   f.config({ codex: { command: fake } });
   writeDefault(C, 'reviewer', '# 审查官\n\n## 一句话\n只拦会出大事的。\n');
   writeDefault(C, 'research', '# 调研员\n\n## 一句话\n查资料。\n');
