@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { fixture } from './fixture.mjs';
+import { fixture, fakeGit } from './fixture.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
 const repo = (dir) => {
@@ -15,20 +15,18 @@ const repo = (dir) => {
   git(dir, 'commit', '-q', '--allow-empty', '-m', '起点');
 };
 function outsideDir(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zk-of-')));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'zk-of-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
 // 假 git：每次调用记一行，再交给真的 git
 function countingGit(t, root) {
-  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
-  assert.ok(real, '找不到 git');
   const bin = path.join(root, 'fake-bin');
   const log = path.join(root, 'git-calls.log');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
-  return { PATH: bin + path.delimiter + process.env.PATH, count: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).length : 0), reset: () => fs.rmSync(log, { force: true }) };
+  const env = fakeGit(bin, "fs.appendFileSync(" + JSON.stringify(log) + ", command.join(' ') + '\\n');");
+  return { env, count: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).length : 0), reset: () => fs.rmSync(log, { force: true }) };
 }
 
 test('项目仓库放在项目外面的 worktree 认得出项目；不属于项目的仓库给 null；每个目录只跑一次 git', async (t) => {
@@ -45,7 +43,7 @@ test('项目仓库放在项目外面的 worktree 认得出项目；不属于项�
     fake.reset();
     const r = spawnSync(process.execPath, ['--input-type=module', '-e',
       `import * as C from ${JSON.stringify(core)}; console.log(JSON.stringify(C.projectOf(${JSON.stringify(dir)})));`],
-    { env: { ...process.env, PATH: fake.PATH }, encoding: 'utf8' });
+    { env: { ...process.env, ...fake.env }, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     return [JSON.parse(r.stdout), fake.count()];
   };
@@ -61,7 +59,7 @@ test('钩子在不属于项目的仓库里：几个候选目录是同一个，�
   repo(other);
   const fake = countingGit(t, root);
   execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', 'prompt'], {
-    cwd: other, env: { ...env, PATH: fake.PATH, CLAUDE_PROJECT_DIR: other },
+    cwd: other, env: { ...env, ...fake.env, CLAUDE_PROJECT_DIR: other },
     input: JSON.stringify({ session_id: 'aaaa1111', cwd: other }), encoding: 'utf8',
   });
   const calls = fs.readFileSync(path.join(root, 'git-calls.log'), 'utf8').trim().split('\n');

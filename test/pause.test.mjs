@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { platformName } from '../lib/platform.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { api, fixture, until } from './fixture.mjs';
+import { api, fixture, until, writeCommand, fakeRunner } from './fixture.mjs';
 
 // 这台机器上真实的 Codex 会话记录不能影响测试
 const NO_CODEX_HOME = path.join(os.tmpdir(), `zk-test-no-codex-${process.pid}`);
@@ -72,37 +73,34 @@ function installFakeEngines(f, { claudeWaitFile = null } = {}) {
     codex: path.join(f.home, 'calls-codex.jsonl'),
     gemini: path.join(f.home, 'calls-gemini.jsonl'),
   };
-  const claude = path.join(f.home, 'fake-claude');
-  const codex = path.join(f.home, 'fake-codex');
-  const gemini = path.join(f.home, 'fake-gemini');
+  const claude = path.join(f.home, 'fake-claude.mjs');
+  const codex = path.join(f.home, 'fake-codex.mjs');
+  const gemini = path.join(f.home, 'fake-gemini.mjs');
   const waitSnippet = claudeWaitFile
     ? `if (args.some((a) => String(a).includes('HOLD_ME'))) { const end = Date.now() + 8000; while (!fs.existsSync(${JSON.stringify(claudeWaitFile)}) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30); }`
     : '';
-  fs.writeFileSync(claude, [
-    '#!/usr/bin/env node',
+  writeCommand(claude, [
     "const fs = require('node:fs');",
     'const args = process.argv.slice(2);',
     `fs.appendFileSync(${JSON.stringify(calls.claude)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
     waitSnippet,
     "console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'claude-session-1' }));",
     "console.log(JSON.stringify({ type: 'result', result: 'Claude Code 做好了', is_error: false }));",
-  ].join('\n'), { mode: 0o755 });
-  fs.writeFileSync(codex, [
-    '#!/usr/bin/env node',
+  ].join('\n'));
+  writeCommand(codex, [
     "const fs = require('node:fs');",
     'const args = process.argv.slice(2);',
     `fs.appendFileSync(${JSON.stringify(calls.codex)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
     "const o = args.indexOf('-o'); if (o >= 0 && args[o + 1]) fs.writeFileSync(args[o + 1], 'Codex 做好了');",
     "console.log(JSON.stringify({ type: 'thread.started', thread_id: 'codex-session-1' }));",
-  ].join('\n'), { mode: 0o755 });
-  fs.writeFileSync(gemini, [
-    '#!/usr/bin/env node',
+  ].join('\n'));
+  writeCommand(gemini, [
     "const fs = require('node:fs');",
     'const args = process.argv.slice(2);',
     `fs.appendFileSync(${JSON.stringify(calls.gemini)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
     "console.log(JSON.stringify({ event: 'init', init: { session_id: 'gemini-session-1' } }));",
     "console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Antigravity 做好了' } }));",
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'));
   const readCalls = (e) => f.C.readText(calls[e], '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   return { claude, codex, gemini, calls, readCalls };
 }
@@ -405,9 +403,8 @@ test('取消排队单时在锁里复查：刚被派出去的照正在跑的停�
   C.saveJob({ id, kind: 'gemini', mode: 'read', status: 'queued', queueReason: 'pause', statusNote: '排队中：额度暂停',
     project: '甲', cwd: project, task: '排队的活', started: C.now(), queuedAt: C.now(), warnings: [] });
   // 假装是被派出去的运行器：单独一个进程组
-  const runner = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore' });
-  t.after(() => { try { process.kill(-runner.pid, 'SIGKILL'); } catch {} });
-  const runnerExit = new Promise((resolve) => runner.once('exit', (code, signal) => resolve(signal)));
+  const runner = fakeRunner(t, C.jobStop(id));
+  const runnerExit = new Promise((resolve) => runner.once('exit', (code, signal) => resolve(signal ?? code)));
 
   // 定时检查正拿着这一单的锁
   const lock = C.jobFile(id) + '.lock';
@@ -433,7 +430,7 @@ test('取消排队单时在锁里复查：刚被派出去的照正在跑的停�
   const job = C.getJob(id);
   assert.deepEqual([job.status, job.stopRequested], ['running', true], '状态留给运行器收尾时写，不被直接盖成已停止');
   const signal = await Promise.race([runnerExit, new Promise((r) => setTimeout(() => r('timeout'), 5000))]);
-  assert.equal(signal, 'SIGTERM', '正在跑的运行器收到了停止信号');
+  assert.equal(signal, platformName() === 'win' ? 0 : 'SIGTERM', '正在跑的运行器收到了停止请求');
 });
 
 test('网页接口：/api/state 返回 pauses，POST /api/pause/resume 和待处理「继续」恢复派活并派出排队任务', async (t) => {
@@ -498,15 +495,14 @@ test('Claude Code 额度最多每 5 分钟读一次：5 分钟内用缓存不重
   const { U } = await load(f);
   const countFile = path.join(f.home, 'probe-count.txt');
   const valFile = path.join(f.home, 'probe-val.json');
-  const fakeProbe = path.join(f.home, 'fake-claude-probe');
+  const fakeProbe = path.join(f.home, 'fake-claude-probe.mjs');
   fs.writeFileSync(valFile, JSON.stringify({ five: 0.42, seven: 0.55 }));
-  fs.writeFileSync(fakeProbe, [
-    '#!/usr/bin/env node',
+  writeCommand(fakeProbe, [
     "const fs = require('node:fs');",
     `fs.appendFileSync(${JSON.stringify(countFile)}, 'x');`,
     `const v = JSON.parse(fs.readFileSync(${JSON.stringify(valFile)}, 'utf8'));`,
     "console.log(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: { utilization: v.five, resetsAt: 1900000000 }, seven_day: { utilization: v.seven, resetsAt: 1900500000 } } } }));",
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'));
   f.config({ claude: { command: fakeProbe } });
 
   const t0 = 1_700_000_000_000;

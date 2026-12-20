@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { api, fixture, until } from './fixture.mjs';
+import { api, fixture, until, writeCommand } from './fixture.mjs';
 
 // 这台机器上真实的 Codex 会话记录不能影响测试
 process.env.CODEX_HOME = path.join(os.tmpdir(), `zk-test-no-codex-${process.pid}`);
@@ -49,12 +49,12 @@ const GOOD_CATALOG = {
 // 自查会读命令行版本；在临时中控里模拟升级后的 Codex 和 agy，不碰本机账号。
 function fakeModelCommands(f) {
   const command = (name, version, args, output) => {
-    const file = path.join(f.root, name);
-    fs.writeFileSync(file, `#!/bin/sh
-if [ "$*" = "--version" ]; then echo '${version}'; exit 0; fi
-[ "$*" = "${args}" ] && echo '${output}'
-`, { mode: 0o755 });
-    return file;
+    return writeCommand(path.join(f.root, name + '.mjs'), [
+      "const cmd = process.argv.slice(2).join(' ');",
+      "if (cmd === '--version') console.log(" + JSON.stringify(version) + ");",
+      "else if (cmd === " + JSON.stringify(args) + ") console.log(" + JSON.stringify(output) + ");",
+      'else process.exit(1);',
+    ].join('\n'));
   };
   const models = [{ slug: 'gpt-6.3-astra' }, ...GOOD_CATALOG.codex.map((m) => ({ slug: m.id, display_name: m.label }))];
   f.config({
@@ -157,7 +157,7 @@ test('同步自查：版本未核实、不一致或目录过期时只提醒，�
   warn({ ...GOOD_CATALOG, versions: {} });
   warn({ ...GOOD_CATALOG, at: Date.now() - 12 * HOUR });
   assert.equal(check(GOOD_CATALOG).level, 'bad');
-  fs.writeFileSync(path.join(f.root, 'codex'), '#!/bin/sh\nexit 1\n');
+  writeCommand(path.join(f.root, 'codex.mjs'), 'process.exit(1);');
   await M.cliVersions(f.C.loadConfig(), { force: true });
   warn({ ...GOOD_CATALOG, versions: { ...GOOD_CATALOG.versions, codex: null } });
 });
@@ -506,9 +506,8 @@ test('真实外派失败立即进待处理（含财务出报失败），同链�
   gitInit(project);
 
   const okFlag = path.join(home, 'allow-succeed');
-  const fakeCodex = path.join(home, 'fake-codex');
-  fs.writeFileSync(fakeCodex, [
-    '#!/usr/bin/env node',
+  const fakeCodex = path.join(home, 'fake-codex.mjs');
+  writeCommand(fakeCodex, [
     "const fs = require('node:fs');",
     'const args = process.argv.slice(2);',
     "console.log(JSON.stringify({ type: 'thread.started', thread_id: 'cx-health-sess' }));",
@@ -517,7 +516,7 @@ test('真实外派失败立即进待处理（含财务出报失败），同链�
     '  process.exit(1);',
     '}',
     "const o = args.indexOf('-o'); if (o >= 0 && args[o + 1]) fs.writeFileSync(args[o + 1], '修好了');",
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'));
 
   f.config({ codex: { command: fakeCodex } });
 
@@ -921,7 +920,7 @@ test('已过三天的出报失败：没补写时待处理保留，点补写就�
 test('报表网络重试用尽：指明期次，调度结算前和文字失败时保留，补写后只收起这一期的网络提醒', async (t) => {
   const f = await fixture(t);
   const { H } = await load(f);
-  const { reportNetworkFailure } = await import(path.join(f.home, 'lib/net-retry.mjs'));
+  const { reportNetworkFailure } = await import(pathToFileURL(path.join(f.home, 'lib/net-retry.mjs')));
   const first = { id: 'cx-first', source: 'finance', kind: 'codex', status: 'failed', role: { id: 'cfo' },
     task: '写最近 7 天报告（2026-12-10 起 7 天）的要点', networkError: true, retriedBy: 'cx-last', netRetryAt: Date.now() };
   const last = { ...first, id: 'cx-last', parent: first.id, task: '接着做', netRetryCount: 3, retriedBy: undefined,

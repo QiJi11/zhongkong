@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { api, fixture } from './fixture.mjs';
+import { api, fixture, writeCommand } from './fixture.mjs';
 
 // 这台机器上真实的 Codex 会话记录不能影响测试
 process.env.CODEX_HOME = path.join(os.tmpdir(), `zk-test-no-codex-${process.pid}`);
@@ -32,12 +32,11 @@ const agyOutput = ({ short = 0.7882, long = 0.7966, shortReset = '2026-12-02T18:
 
 // 假的 agy：body 是 node 代码；只认 usage --json 这两个参数
 function fakeAgy(f, name, body) {
-  const file = path.join(f.home, `fake-agy-${name}`);
-  fs.writeFileSync(file, [
-    '#!/usr/bin/env node',
+  const file = path.join(f.home, `fake-agy-${name}.mjs`);
+  writeCommand(file, [
     "if (process.argv[2] !== 'usage' || process.argv[3] !== '--json') { console.error('wrong args: ' + process.argv.slice(2).join(' ')); process.exit(2); }",
     body,
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'));
   f.config({ gemini: { command: file } });
   return file;
 }
@@ -174,7 +173,7 @@ test('命令拉起的子进程一直占着输出管道：照样按时收尾报�
   ].join('\n'));
   t.after(() => {
     try {
-      process.kill(Number(fs.readFileSync(path.join(f.home, 'fake-agy-stuck.pid'), 'utf8')), 'SIGKILL');
+      process.kill(Number(fs.readFileSync(path.join(f.home, 'fake-agy-stuck.mjs.pid'), 'utf8')), 'SIGKILL');
     } catch {}
   });
   const started = Date.now();

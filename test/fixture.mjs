@@ -1,10 +1,11 @@
 // 测试共用：把中控的代码复制进一个临时目录（ROOT = 临时目录，ZK_HOME = 临时目录/_zk），不碰真实的 state 和项目
 import fs from 'node:fs';
 import os from 'node:os';
+import { platformName, runnerOptions } from '../lib/platform.mjs';
 import path from 'node:path';
 import { once, EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const lines = (...rows) => rows.map((r) => typeof r === 'string' ? r : JSON.stringify(r)).join('\n');
@@ -15,12 +16,59 @@ const repo = fileURLToPath(new URL('..', import.meta.url));
 // 有的测试不传 env、直接继承这个进程的环境，所以在测试进程里就去掉
 delete process.env.ZK_JOB;
 
+// Unix 直接执行，Windows 交给平台层按 .mjs 入口启动。
+export function writeCommand(file, program) {
+  const header = [
+    '#!/usr/bin/env node',
+    "import { createRequire } from 'node:module';",
+    'const require = createRequire(import.meta.url);',
+    'const __dirname = import.meta.dirname;',
+  ];
+  fs.writeFileSync(file, [...header, program].join('\n'), { mode: 0o755 });
+  return file;
+}
+
+// 拦截通过 PATH 找到的 git，未拦截的调用从原 PATH 找真 git。
+export function fakeGit(bin, before) {
+  const file = path.join(bin, 'git.mjs');
+  writeCommand(file, [
+    "const fs = require('node:fs');",
+    "const args = process.argv.slice(2);",
+    "const command = args[1] === 'core.longpaths=true' ? args.slice(2) : args;",
+    before,
+    'process.env.PATH = ' + JSON.stringify(process.env.PATH) + ';',
+    "const result = require('node:child_process').spawnSync('git', args, { stdio: 'inherit', windowsHide: true });",
+    'process.exit(result.status ?? 1);',
+  ].join('\n'));
+  const env = { PATH: bin + path.delimiter + (process.env.PATH || '') };
+  if (platformName() === 'win') env.PATHEXT = '.MJS;' + (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD');
+  else fs.linkSync(file, path.join(bin, 'git'));
+  return env;
+}
+
+// 旧钩子的 shell 语法仍要测，Windows 使用 Git 自带的 sh。
+export function testShell() {
+  if (platformName() !== 'win') return '/bin/sh';
+  const execPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+  return path.resolve(execPath, '../../../usr/bin/sh.exe');
+}
+
+export function fakeRunner(t, stopFile) {
+  const program = [
+    'setTimeout(() => process.exit(2), 30000);',
+    "setInterval(() => { if (require('node:fs').existsSync(process.argv[1])) process.exit(0); }, 50);",
+  ].join('\n');
+  const child = spawn(process.execPath, ['-e', program, stopFile], runnerOptions({ stdio: 'ignore' }));
+  t.after(() => { if (child.exitCode == null && !child.signalCode) child.kill('SIGKILL'); });
+  return child;
+}
+
 export async function fixture(t) {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), '.history-test-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), '.history-test-'));
   // 后台跑的工单进程可能还在往里写最后几行（ENOTEMPTY）：删的时候多试几次
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const home = path.join(root, '_zk');
-  for (const f of ['lib/auto-project.mjs','lib/core.mjs','lib/voices.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/project-stage.mjs','lib/avatar-meta.mjs','lib/sidebar.mjs','lib/meeting.mjs','lib/meeting-brief.mjs','lib/peers.mjs','lib/freeze.mjs','lib/task-plan.mjs','lib/finance.mjs','lib/finance-data.mjs','lib/finance-text.mjs','lib/net-retry.mjs', 'lib/relay.mjs','lib/models.mjs','lib/usage.mjs','lib/pause.mjs','lib/decisions.mjs','lib/secretary.mjs','lib/global-hook.mjs','lib/global-hooks.mjs','lib/team-switch.mjs','lib/health.mjs','rules/MEETING.md','rules/CLAUDE-BG.md','rules/CLAUDE-WRITE.md','rules/CODEX.md','rules/GEMINI.md','rules/review-schema.json','templates/CLAUDE.md']) {
+  for (const f of ['lib/platform.mjs', 'lib/auto-project.mjs','lib/core.mjs','lib/voices.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/project-stage.mjs','lib/avatar-meta.mjs','lib/sidebar.mjs','lib/meeting.mjs','lib/meeting-brief.mjs','lib/peers.mjs','lib/freeze.mjs','lib/task-plan.mjs','lib/finance.mjs','lib/finance-data.mjs','lib/finance-text.mjs','lib/net-retry.mjs', 'lib/relay.mjs','lib/models.mjs','lib/usage.mjs','lib/pause.mjs','lib/decisions.mjs','lib/secretary.mjs','lib/global-hook.mjs','lib/global-hooks.mjs','lib/team-switch.mjs','lib/health.mjs','rules/MEETING.md','rules/CLAUDE-BG.md','rules/CLAUDE-WRITE.md','rules/CODEX.md','rules/GEMINI.md','rules/review-schema.json','templates/CLAUDE.md']) {
     fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });
     fs.copyFileSync(path.join(repo, f), path.join(home, f));
   }
@@ -36,7 +84,7 @@ export async function fixture(t) {
   const config = (more) => C.writeJSON(path.join(home,'config.json'), { notify:{mac:false,jobs:false}, failover:{enabled:false}, pause:{threshold:0}, ...more });
   config({});
   // 外面（比如在 Claude 对话里跑测试）带进来的这几个变量会让钩子认错项目、写到真实对话的环境文件里
-  const env = { ...process.env, HOME: root };
+  const env = { ...process.env, HOME: root, USERPROFILE: root };
   for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND', 'ZK_JOB', 'CODEX_HOME']) delete env[k];
   const zk = (args, input, extraEnv) => execFileSync(process.execPath, [cli,...args], { cwd:project, env: { ...env, ...extraEnv }, input, encoding:'utf8' });
   return { root, home, C, H, project, config, zk, env };

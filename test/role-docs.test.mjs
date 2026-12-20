@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { api, fixture, until } from './fixture.mjs';
+import { api, fixture, until, writeCommand } from './fixture.mjs';
 
 function writeDefault(C, id, text) {
   const dir = path.join(C.RULES, 'roles');
@@ -15,12 +15,12 @@ function writeDefault(C, id, text) {
 
 function captureClaude(f) {
   const capture = path.join(f.home, 'prompt.txt');
-  const fake = path.join(f.home, 'fake-claude');
-  fs.writeFileSync(fake, [
-    '#!/usr/bin/env node',
+  const fake = path.join(f.home, 'fake-claude.mjs');
+  writeCommand(fake, [
+
     `require('node:fs').writeFileSync(${JSON.stringify(capture)}, process.argv[process.argv.indexOf('-p') + 1]);`,
     `console.log(JSON.stringify({ type: 'result', result: '好了' }));`,
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'));
   f.config({ claude: { command: fake } });
   return async (id) => {
     assert.equal(await until(() => f.C.getJob(id)?.status !== 'running' && f.C.getJob(id)?.status), 'done');

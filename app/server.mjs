@@ -3,7 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile, spawn, spawnSync } from 'node:child_process';
+import { execFile, insidePath, openPath, platformName, realPath, samePath, spawnSync, userHome } from '../lib/platform.mjs';
 import { fileURLToPath } from 'node:url';
 import * as C from '../lib/core.mjs';
 import { jobTitle, projectEventStates, projectFeed, projectSessionList, projectSessionStates } from '../lib/feed.mjs';
@@ -281,7 +281,7 @@ function jobDiff(job) {
   if (job.mode === 'review' && job.diffFile) return C.readText(job.diffFile, '（找不到改动记录文件）');
   if (job.worktree && fs.existsSync(job.worktree)) {
     const tracked = C.git(job.worktree, ['diff', 'HEAD']).out;
-    const untracked = C.git(job.worktree, ['ls-files', '--others', '--exclude-standard']).out.split('\n').filter(Boolean);
+    const untracked = C.git(job.worktree, ['ls-files', '--others', '--exclude-standard']).out.split(/\r?\n/).filter(Boolean);
     let extra = '';
     for (const f of untracked.slice(0, 50)) extra += '\n' + C.git(job.worktree, ['diff', '--no-index', '--', '/dev/null', f]).out;
     return (tracked + extra).trim() || '（没有改动）';
@@ -290,7 +290,7 @@ function jobDiff(job) {
   return '（没有可看的改动）';
 }
 
-const HOME = process.env.HOME || '';
+const HOME = userHome();
 
 // ---------- 额度 ----------
 function claudeContexts() {
@@ -374,7 +374,7 @@ function serveFile(res, file, type) {
 
 // 系统的「选择文件夹」窗口（只在 Mac 上）。先 activate，窗口才会出现在最前面；点取消返回 cancelled
 function pickFolder(promptText = '选一个已有的项目文件夹') {
-  if (process.platform !== 'darwin') return Promise.resolve({ error: '只有 Mac 上能弹出选择窗口，请直接填写文件夹名或路径' });
+  if (platformName() !== 'mac') return Promise.resolve({ error: '只有 Mac 上能弹出选择窗口，请直接填写文件夹名或路径' });
   const safe = String(promptText || '选一个已有的项目文件夹').replace(/["\\]/g, '');
   const script = ['activate', `POSIX path of (choose folder with prompt "${safe}")`];
   return new Promise((resolve) => {
@@ -695,7 +695,7 @@ async function handleApi(req, res, url) {
   if (parts[1] === 'skills' && method === 'POST') {
     if (parts[2] === 'open' && !parts[3]) {
       fs.mkdirSync(C.SKILLS, { recursive: true });
-      spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [C.SKILLS], { stdio: 'ignore', detached: true }).unref();
+      openPath(C.SKILLS);
       return send(res, 200, { ok: true });
     }
     if (parts[2] === 'trash' && body.id) return send(res, 200, C.trashSkill(String(body.id)));
@@ -772,7 +772,7 @@ async function handleApi(req, res, url) {
       }
     }
     if (method === 'POST' && action === 'open') {
-      spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [p.dir], { stdio: 'ignore', detached: true }).unref();
+      openPath(p.dir);
       return send(res, 200, { ok: true });
     }
   }
@@ -803,7 +803,7 @@ async function handleApi(req, res, url) {
       const r = runZk([job.kind, 'resume', job.id, '-', ...flags], { input: text });
       if (!r.ok && (b = busy())) return send(res, 409, { error: `${b.id} ${b.status === 'queued' ? '还在排队中' : '还在跑'}，等它结束`, job: b.id });
       // 被拒绝（比如开会期间被会议暂停的）：把原因当报错回给页面
-      if (!r.ok) return send(res, 400, { error: r.out.split('\n').filter(Boolean).pop() || '没能接着做' });
+      if (!r.ok) return send(res, 400, { error: r.out.split(/\r?\n/).filter(Boolean).pop() || '没能接着做' });
       return send(res, 200, r);
     }
   }
@@ -883,11 +883,11 @@ export const server = http.createServer(async (req, res) => {
     }
     if (req.method !== 'GET') return send(res, 405, '不支持', 'text/plain; charset=utf-8');
     if (url.pathname === '/' || url.pathname === '/index.html') {
-      const html = C.readText(path.join(PUBLIC, 'index.html')).replace('__ZK_TOKEN__', TOKEN);
+      const html = C.readText(path.join(PUBLIC, 'index.html')).replaceAll('__ZK_TOKEN__', TOKEN).replaceAll('__ZK_PLATFORM__', platformName());
       return send(res, 200, html, MIME['.html']);
     }
     if (url.pathname === '/sidebar' || url.pathname === '/sidebar.html') {
-      const html = C.readText(path.join(PUBLIC, 'sidebar.html')).replace('__ZK_TOKEN__', TOKEN);
+      const html = C.readText(path.join(PUBLIC, 'sidebar.html')).replaceAll('__ZK_TOKEN__', TOKEN).replaceAll('__ZK_PLATFORM__', platformName());
       return send(res, 200, html, MIME['.html']);
     }
     if (url.pathname.startsWith('/avatars/')) {
@@ -897,7 +897,7 @@ export const server = http.createServer(async (req, res) => {
       return serveFile(res, path.join(AVATARS, name), type);
     }
     const file = path.normalize(path.join(PUBLIC, url.pathname));
-    if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, '不允许', 'text/plain; charset=utf-8');
+    if (!insidePath(file, PUBLIC)) return send(res, 403, '不允许', 'text/plain; charset=utf-8');
     return serveFile(res, file);
   } catch (e) {
     return send(res, e.status || 500, { error: e.message || String(e) });
@@ -909,7 +909,7 @@ server.on('error', (e) => {
   else console.error(e);
   process.exit(1);
 });
-if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && fs.existsSync(process.argv[1]) && samePath(realPath(process.argv[1]), realPath(fileURLToPath(import.meta.url)))) {
   C.ensureDirs();
   C.writeAllProjectSettings();
   // 全局钩子：新文件夹第一个对话就能接上中控。设置项 globalHooks.enabled 是 false 时去掉；顺手清掉 7 天没动静的 autolinked 记录。

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { api, fixture, until } from './fixture.mjs';
+import { api, fixture, until, writeCommand } from './fixture.mjs';
 import { notice } from '../lib/voices.mjs';
 
 // 这台机器上真实的 Codex 会话记录不能影响测试：本进程里读 Codex 额度时指向一个不存在的目录
@@ -24,12 +24,12 @@ async function load(f) {
 
 function captureClaude(f) {
   const capture = path.join(f.home, 'prompt.txt');
-  const fake = path.join(f.home, 'fake-claude');
-  fs.writeFileSync(fake, [
-    '#!/usr/bin/env node',
+  const fake = path.join(f.home, 'fake-claude.mjs');
+  writeCommand(fake, [
+
     `require('node:fs').writeFileSync(${JSON.stringify(capture)}, process.argv[process.argv.indexOf('-p') + 1]);`,
     `console.log(JSON.stringify({ type: 'result', result: '好了' }));`,
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'));
   f.config({ claude: { command: fake } });
   return async (id) => {
     assert.equal(await until(() => f.C.getJob(id)?.status !== 'running' && f.C.getJob(id)?.status), 'done');

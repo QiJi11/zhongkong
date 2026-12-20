@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Readable } from 'node:stream';
 import { EventEmitter, once } from 'node:events';
-import { execFileSync, spawn } from 'node:child_process';
-import { api, fixture, until } from './fixture.mjs';
+import { execFileSync } from 'node:child_process';
+import { api, fixture, until, writeCommand, fakeRunner } from './fixture.mjs';
 import { parseFront, parseManager, parseNotes, parseSummary, visibleMessages } from '../lib/meeting.mjs';
 
 const speech = (who, next = '按顺序') => '[轻重] 建议\n[正文]\n' + who + '发言\n[下一位] ' + next;
@@ -98,9 +99,9 @@ function fakeCommand() {
 
 async function setup(t, meeting = {}) {
   const f = await fixture(t);
-  const M = await import(path.join(f.home, 'lib/meeting.mjs'));
-  const fake = path.join(f.home, 'fake.cjs');
-  fs.writeFileSync(fake, '#!/usr/bin/env node\n(' + fakeCommand.toString() + ')();', { mode:0o755 });
+  const M = await import(pathToFileURL(path.join(f.home, 'lib/meeting.mjs')));
+  const fake = path.join(f.home, 'fake.mjs');
+  writeCommand(fake, '(' + fakeCommand.toString() + ')();');
   f.config({ ...Object.fromEntries(['claude','codex','gemini'].map((k) => [k, { command:fake }])), meeting });
   const models = Object.fromEntries(Object.entries(f.C.loadConfig().meeting.seats).map(([id, s]) => [s.model, id]));
   const briefModel = f.C.loadConfig().meeting.brief.model;
@@ -189,9 +190,9 @@ test('打断旧轮、跳过、发言超时与只请经理收口', async (t) => {
 test('同项目暂停两张真实运行的假工单，散会续接或重派，勾选入图与提醒去重', async (t) => {
   const { C, M, zk, open, plan, home, project, config, fake } = await setup(t);
   plan({}, {}, { summary:withExisting });
-  const cmd = path.join(home, 'worker.cjs');
-  fs.writeFileSync(cmd, [
-    '#!/usr/bin/env node', "const fs = require('node:fs');",
+  const cmd = path.join(home, 'worker.mjs');
+  writeCommand(cmd, [
+    "const fs = require('node:fs');",
     "const args = process.argv.slice(2); const prompt = args.at(-1);",
     "const withSession = prompt.endsWith('记录会话');",
     "const last = args[args.indexOf('-o') + 1];",
@@ -200,7 +201,7 @@ test('同项目暂停两张真实运行的假工单，散会续接或重派，�
     "  if (withSession) console.log(JSON.stringify({ type:'thread.started', thread_id:'session-123' }));",
     "  fs.writeFileSync(marker, '1'); setInterval(() => {}, 1000);",
     "} else { fs.writeFileSync(last, '完成'); }",
-  ].join('\n'), { mode:0o755 });
+  ].join('\n'));
   config({ codex:{command:cmd}, gemini:{command:fake}, claude:{command:fake} });
   const ids = ['记录会话','没有会话'].map((task) => zk(['role','research',project,task]).match(/工单号：(\S+)/)[1]);
   try {
@@ -264,7 +265,7 @@ test('代表的钩子静默，保留原有事件、对话、通知和技能清�
   const before = fs.readdirSync(C.STATE, {recursive:true});
   for (const event of ['start','prompt','permission','stop','tool']) {
     const out = execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', event],
-      { cwd:project, env:{...process.env, HOME:home, ZK_MEETING:'test', CLAUDE_ENV_FILE:envFile},
+      { cwd:project, env:{...process.env, HOME: home, USERPROFILE: home, ZK_MEETING:'test', CLAUDE_ENV_FILE:envFile},
         input:'{"session_id":"meeting-hook"}', encoding:'utf8' });
     assert.equal(out,'');
   }
@@ -298,7 +299,7 @@ test('会议 HTTP 鉴权、附件、断线按 after 补发消息和核实结果'
   fs.mkdirSync(path.join(home, 'app/public'), {recursive:true});
   fs.copyFileSync(new URL('../app/server.mjs', import.meta.url), path.join(home, 'app/server.mjs'));
   fs.writeFileSync(path.join(home, 'app/public/index.html'), '__ZK_TOKEN__');
-  const { server } = await import(path.join(home, 'app/server.mjs'));
+  const { server } = await import(pathToFileURL(path.join(home, 'app/server.mjs')));
   const host = '127.0.0.1:' + (process.env.ZK_PORT || C.loadConfig().port);
   let token;
   async function request(url, method='GET', data, headers={}) {
@@ -346,9 +347,9 @@ test('会议 HTTP 鉴权、附件、断线按 after 补发消息和核实结果'
 
 test('后台关闭时终止忽略 SIGTERM 的代表，重载后从已有记录继续', async (t) => {
   const { C, M, home, project, open, plan, config, fake } = await setup(t);
-  const slow = path.join(home,'slow.cjs');
+  const slow = path.join(home,'slow.mjs');
   const marker = path.join(project, 'pid');
-  fs.writeFileSync(slow, "#!/usr/bin/env node\nprocess.on('SIGTERM',()=>{});\nrequire('fs').writeFileSync('pid', String(process.pid));\nsetInterval(()=>{},1000);\n", {mode:0o755});
+  writeCommand(slow, "process.on('SIGTERM',()=>{});\nrequire('fs').writeFileSync('pid', String(process.pid));\nsetInterval(()=>{},1000);\n");
   config({ claude:{ command:fake }, codex:{ command:slow } });
   const room = open({ seats:['backend','pm'] });
   room.startRound('say', { text:'第一轮' });
@@ -356,7 +357,7 @@ test('后台关闭时终止忽略 SIGTERM 的代表，重载后从已有记录�
   const pid = Number(fs.readFileSync(marker));
   await M.shutdownMeetings();
   assert.equal(C.isAlive(pid),false);
-  const restarted = await import(path.join(home, 'lib/meeting.mjs') + '?restart');
+  const restarted = await import(pathToFileURL(path.join(home, 'lib/meeting.mjs')) + '?restart');
   const restored = restarted.getMeeting(room.meta.id);
   assert.deepEqual(restored.messages.filter((m) => m.kind !== 'brief').map((m) => m.text), ['第一轮']);
   config({ claude:{ command:fake }, codex:{ command:fake } });
@@ -380,17 +381,17 @@ test('zk meeting start 把议题、前情、项目和口令交给后台并打印
     "  return Response.json({id:'mt-0101-123456-0001',topic:'议题甲'});",
     "};",
   ].join('\n'));
-  const out = execFileSync(process.execPath, ['--import',transport,path.join(home, 'lib/zk.mjs'),
+  const out = execFileSync(process.execPath, ['--import',pathToFileURL(transport).href,path.join(home, 'lib/zk.mjs'),
     'meeting','start','--project',project,'议题甲','--brief','前情乙'],
-  { cwd:home, env:{...process.env, HOME:home, ZK_PORT:'7788'}, encoding:'utf8' });
+  { cwd:home, env:{...process.env, HOME: home, USERPROFILE: home, ZK_PORT:'7788'}, encoding:'utf8' });
   assert.equal(out, '会议号：mt-0101-123456-0001\n中控地址：http://127.0.0.1:7788\n');
 });
 
-// 假的「正在运行的外派任务」：真起一个独立进程组的 sleep 当运行进程，工单文件直接写进 state
+// 假运行器和真实运行器一样响应停止信号或停止请求文件。
 function runningJob(t, C, fields = {}) {
-  const child = spawn('sleep', ['30'], { detached:true, stdio:'ignore' });
-  t.after(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} });
-  return C.saveJob({ id:C.newId('cx'), kind:'codex', mode:'read', project:'甲', task:'原来的任务', status:'running',
+  const id = C.newId('cx');
+  const child = fakeRunner(t, C.jobStop(id));
+  return C.saveJob({ id, kind:'codex', mode:'read', project:'甲', task:'原来的任务', status:'running',
     pid:child.pid, started:C.now(), warnings:[], ...fields });
 }
 
@@ -406,7 +407,13 @@ test('开会暂停：没有进程号、停止信号发不出去的记进 pauseFa
     if (signal === 'SIGTERM' && Math.abs(pid) === blocked.pid) throw Object.assign(new Error('不许'), { code:'EPERM' });
     return kill.call(process, pid, signal);
   };
+  const write = fs.writeFileSync;
+  const stub = t.mock.method(fs, 'writeFileSync', (file, ...args) => {
+    if (file === C.jobStop(blocked.id)) throw Object.assign(new Error('不许'), { code:'EPERM' });
+    return write(file, ...args);
+  });
   const room = open();
+  stub.mock.restore();
   process.kill = kill;
   assert.deepEqual(room.meta.pausedJobs, [paused.id]);
   assert.deepEqual(room.meta.pauseFailed.toSorted((a, b) => a.job.localeCompare(b.job)),
@@ -451,7 +458,7 @@ test('散会恢复外派任务：开会期间不许手动续接；已有续接�
   // 散会以后不再拦（这一项没有会话号，换成这句）
   assert.match(refusal(manual.id), /没有记录到会话号/);
   // 原来的进程到点还没退出：算失败，不杀它
-  const { resumeMeetingJob } = await import(path.join(home, 'lib/zk.mjs'));
+  const { resumeMeetingJob } = await import(pathToFileURL(path.join(home, 'lib/zk.mjs')));
   const alive = runningJob(t, C, { cwd:project, pausedByMeeting:'mt-0101-000000-abcd', stopRequested:true });
   await assert.rejects(resumeMeetingJob(alive.id, 'mt-0101-000000-abcd', { deadline:Date.now() + 100 }), { message:'原来的进程还没退出' });
   assert.ok(C.isAlive(alive.pid));
@@ -502,7 +509,7 @@ test('后台重启后：没走完的散会和纪要改成失败提示，再点�
   await room.briefing;
   const file = path.join(room.dir, 'meta.json');
   C.writeJSON(file, { ...C.readJSON(file), ending:true, summarizing:true });
-  const restarted = await import(path.join(home, 'lib/meeting.mjs') + '?restart-ending');
+  const restarted = await import(pathToFileURL(path.join(home, 'lib/meeting.mjs')) + '?restart-ending');
   const again = restarted.getMeeting(room.meta.id);
   assert.deepEqual([again.meta.ending, again.meta.summarizing, again.meta.endError, again.meta.summaryError],
     [false, false, '中控后台重启了，散会没走完，请再点一次「散会」', '中控后台重启了，纪要没写完，请重新生成']);

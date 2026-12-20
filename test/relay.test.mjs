@@ -5,11 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { fixture, until } from './fixture.mjs';
+import { fixture, until, writeCommand } from './fixture.mjs';
 
 // 假的 Codex：写代码时先在副本里留一个半成品，然后报额度用完退出
 const FAKE_CODEX = [
-  '#!/usr/bin/env node',
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
   "console.log(JSON.stringify({ type: 'thread.started', thread_id: 'codex-session' }));",
@@ -20,7 +19,6 @@ const FAKE_CODEX = [
 
 // 假的 Claude：每次调用记下参数；能改文件时在副本里接着写；审查时交回 json 代码块
 const fakeClaude = (calls) => [
-  '#!/usr/bin/env node',
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
   "const prompt = args[args.indexOf('-p') + 1];",
@@ -40,11 +38,11 @@ async function setup(t) {
   fs.writeFileSync(path.join(project, 'a.txt'), '原来的');
   git('add', '-A');
   git('commit', '-qm', '起点');
-  const codex = path.join(home, 'fake-codex');
-  const claude = path.join(home, 'fake-claude');
+  const codex = path.join(home, 'fake-codex.mjs');
+  const claude = path.join(home, 'fake-claude.mjs');
   const calls = path.join(home, 'claude-calls.jsonl');
-  fs.writeFileSync(codex, FAKE_CODEX, { mode: 0o755 });
-  fs.writeFileSync(claude, fakeClaude(calls), { mode: 0o755 });
+  writeCommand(codex, FAKE_CODEX);
+  writeCommand(claude, fakeClaude(calls));
   // 写代码的位子默认先找 Gemini：这里的测试测 Claude 接着写，只留 Claude（Gemini 接的在 seats.test.mjs 里测）
   f.config({ failover: { enabled: true, writeOrder: ['claude'] }, codex: { command: codex }, claude: { command: claude, model: 'claude-test' } });
   const R = await import(pathToFileURL(path.join(home, 'lib/relay.mjs')));
@@ -116,7 +114,7 @@ test('写代码的额度用完：Claude Code 在同一个副本里接着写，�
   assert.deepEqual(sub.changes.sort(), ['?? half.txt', '?? rest.txt']);
   // 接替的 Claude：只能在副本里改文件、不能跑命令；看得到接替说明、前一位留下的改动和原派活单
   const [call] = claudeCalls();
-  assert.equal(fs.realpathSync(call.cwd), fs.realpathSync(orig.worktree));
+  assert.equal(fs.realpathSync.native(call.cwd), fs.realpathSync.native(orig.worktree));
   assert.equal(call.args[call.args.indexOf('--permission-mode') + 1], 'acceptEdits');
   assert.equal(call.args[call.args.indexOf('--tools') + 1], 'Read,Glob,Grep,Edit,Write,MultiEdit');
   assert.equal(call.args[call.args.indexOf('--disallowedTools') + 1], 'Bash');
@@ -172,9 +170,9 @@ test('任务这期间被对话 B 用 --take 接走：对话 A 派的那一单额
   for (const session of [A, B]) C.writeSessionState({ session, project: '甲', event: 'prompt', t: Date.now() });
   // 这个假 Codex 等到 go 文件出现才报额度用完，好让 B 先把任务接走
   const go = path.join(home, 'go');
-  const codex = path.join(home, 'fake-codex-wait');
-  fs.writeFileSync(codex, FAKE_CODEX.replace("const args = process.argv.slice(2);",
-    `const args = process.argv.slice(2);\nconst end = Date.now() + 8000;\nwhile (!fs.existsSync(${JSON.stringify(go)}) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);`), { mode: 0o755 });
+  const codex = path.join(home, 'fake-codex-wait.mjs');
+  writeCommand(codex, FAKE_CODEX.replace("const args = process.argv.slice(2);",
+    `const args = process.argv.slice(2);\nconst end = Date.now() + 8000;\nwhile (!fs.existsSync(${JSON.stringify(go)}) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);`));
   config({ failover: { enabled: true, writeOrder: ['claude'] }, codex: { command: codex }, claude: C.loadConfig().claude });
   C.addTask('甲', { title: '做个功能', who: 'backend' });
   const id = zk(['codex', 'write', project, '做个功能', '--task', 't1'], undefined, { ZK_SESSION: A }).match(/工单号：(\S+)/)[1];

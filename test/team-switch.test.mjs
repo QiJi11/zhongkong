@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { api, fixture, until } from './fixture.mjs';
+import { api, fixture, until, writeCommand } from './fixture.mjs';
 
 // 这台机器上真实的 Codex 会话记录不能影响测试
 process.env.CODEX_HOME = path.join(os.tmpdir(), `zk-test-no-codex-${process.pid}`);
@@ -33,8 +33,8 @@ const pick = (r) => ({ engine: r.engine, mode: r.mode, model: r.model, ...(r.eff
 function installFakeEngines(f) {
   const calls = Object.fromEntries(['claude', 'codex', 'gemini'].map((e) => [e, path.join(f.home, `calls-${e}.jsonl`)]));
   const write = (name, body) => {
-    const file = path.join(f.home, name);
-    fs.writeFileSync(file, ['#!/usr/bin/env node', "const fs = require('node:fs');", 'const args = process.argv.slice(2);', ...body].join('\n'), { mode: 0o755 });
+    const file = path.join(f.home, name + '.mjs');
+    writeCommand(file, ["const fs = require('node:fs');", 'const args = process.argv.slice(2);', ...body].join('\n'));
     return file;
   };
   const claude = write('fake-claude', [
@@ -342,7 +342,7 @@ test('停用前已经在排队的 Codex 单：派出时换别家、不起 Codex�
   assert.ok(resumed.warnings.some((w) => /续接改成在同一个隔离副本里换小时工接着做/.test(w)), resumed.warnings.join('\n'));
   const call = fake.readCalls('claude').at(-1);
   assert.equal(call.args.includes('--resume'), false, '不续 Codex 的会话');
-  assert.equal(fs.realpathSync(call.cwd), fs.realpathSync(first.worktree), '在原来的隔离副本里做');
+  assert.equal(fs.realpathSync.native(call.cwd), fs.realpathSync.native(first.worktree), '在原来的隔离副本里做');
   assert.equal(fake.readCalls('codex').length, codexCalls);
 
   // 一时没人能接（Claude、Gemini 都冷却）才排队，写「排队中：工具停用」

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { eventState, projectEventStates, projectSessionStates } from '../lib/feed.mjs';
 import { watchdogSessions } from '../lib/history.mjs';
-import { api, fixture } from './fixture.mjs';
+import { api, fixture, testShell } from './fixture.mjs';
 
 const rec = (session, event, t, more = {}) => ({ session, project: '甲', event, t, transcript: `/对话/${session}.jsonl`, ...more });
 
@@ -289,7 +289,7 @@ test('全局钩子出错时退出码 0、什么都不输出：输入坏了、重
   quiet(run(brokenEntry, 'start', JSON.stringify({ session_id: 'gbroken2', cwd: fresh }), { CLAUDE_PROJECT_DIR: fresh }), '新对话');
   // 装进设置里的完整命令（带 2>/dev/null || true）：入口文件不在了也不报错
   const G = await import(pathToFileURL(path.join(home, 'lib/global-hooks.mjs')));
-  const gone = spawnSync('/bin/sh', ['-c', G.globalHookCommand('start', path.join(root, '_不存在的中控'))], { env, input: '{}', encoding: 'utf8' });
+  const gone = spawnSync(testShell(), ['-c', G.globalHookCommand('start', path.join(root, '_不存在的中控'))], { env, input: '{}', encoding: 'utf8' });
   assert.deepEqual([gone.status, gone.stdout, gone.stderr], [0, '', '']);
 });
 

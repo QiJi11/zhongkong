@@ -11,7 +11,7 @@ import { fixture } from './fixture.mjs';
 const REAL_SETTINGS = path.join(os.homedir(), '.claude', 'settings.json');
 
 function tempSettings(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zk-global-hooks-')));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'zk-global-hooks-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, '.claude', 'settings.json');
   assert.notEqual(file, REAL_SETTINGS);
@@ -75,7 +75,7 @@ test('合并时保留用户设置和别人的钩子；反复写只有一份、�
   G.installGlobalHooks({ settingsFile: file, zkHome: '/新位置/_zhongkong' });
   const moved = read(file);
   assert.equal(mineCount(moved), 7);
-  assert.ok(moved.hooks.SessionStart[0].hooks[0].command.includes('/新位置/_zhongkong/lib/global-hook.mjs'));
+  assert.ok(moved.hooks.SessionStart[0].hooks[0].command.includes(path.join('/新位置/_zhongkong', 'lib', 'global-hook.mjs')));
   assert.deepEqual(moved.hooks.Stop[0], USER_SETTINGS.hooks.Stop[0]);
 });
 

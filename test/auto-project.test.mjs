@@ -9,11 +9,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as Auto from '../lib/auto-project.mjs';
 import { projectFeed } from '../lib/feed.mjs';
 import { jobNotice } from '../lib/voices.mjs';
-import { api, fixture, until } from './fixture.mjs';
+import { api, fixture, until, writeCommand } from './fixture.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const COPY_FILES = [
-  'lib/auto-project.mjs', 'lib/core.mjs', 'lib/voices.mjs', 'lib/history.mjs', 'lib/zk.mjs',
+  'lib/platform.mjs', 'lib/auto-project.mjs', 'lib/core.mjs', 'lib/voices.mjs', 'lib/history.mjs', 'lib/zk.mjs',
   'lib/feed.mjs', 'lib/project-stage.mjs', 'lib/avatar-meta.mjs', 'lib/sidebar.mjs',
   'lib/meeting.mjs', 'lib/meeting-brief.mjs', 'lib/peers.mjs', 'lib/freeze.mjs',
   'lib/task-plan.mjs', 'lib/finance.mjs', 'lib/finance-data.mjs', 'lib/finance-text.mjs',
@@ -35,7 +35,7 @@ function initRepo(dir, file = 'README.md', content = '起点\n') {
 }
 
 function makeTempDir(t, prefix = 'zk-auto-') {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return dir;
 }
@@ -79,7 +79,6 @@ function fireProject(home, env, event, dir, session) {
 const sessionEvents = (C, session) => C.recentEvents().filter((e) => e.session === session).map((e) => e.event);
 
 const FAKE_CODEX = [
-  '#!/usr/bin/env node',
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
   "console.log(JSON.stringify({ type: 'thread.started', thread_id: 'cx-thread-auto' }));",
@@ -111,7 +110,7 @@ test('新文件夹开对话自动注册：建任务图、写设置且不弄脏 g
   const found = C.listProjects().find((p) => p.name === '星图');
   assert.ok(found, 'listProjects 应包含自动注册的新项目');
   assert.equal(found.auto, true);
-  assert.equal(fs.realpathSync(found.dir), fs.realpathSync(fresh));
+  assert.equal(fs.realpathSync.native(found.dir), fs.realpathSync.native(fresh));
 
   const request = await api(f);
   const state = await request('/api/state');
@@ -189,7 +188,7 @@ test('项目/ 两层布局、中控位于本体/下、以及自定义 roots 都�
   assert.equal(C.listProjects().some((p) => p.name === '新星尘'), false, '开对话前项目/ 下的空文件夹还未注册');
 
   fireStart(home, env, newInSub, 'sub-new');
-  assert.ok(C.listProjects().some((p) => p.name === '新星尘' && fs.realpathSync(p.dir) === fs.realpathSync(newInSub)));
+  assert.ok(C.listProjects().some((p) => p.name === '新星尘' && fs.realpathSync.native(p.dir) === fs.realpathSync.native(newInSub)));
   assert.equal(C.projectOf(newInSub), '新星尘');
   assert.ok(fs.existsSync(C.tasksFile('新星尘')));
 
@@ -214,7 +213,7 @@ test('项目/ 两层布局、中控位于本体/下、以及自定义 roots 都�
   config({ projects: { roots: [root, extraRoot], ignore: [] } });
 
   const extOut = fireStart(home, env, extNew, 'ext-new');
-  assert.ok(C.listProjects().some((p) => p.name === '外置项目' && fs.realpathSync(p.dir) === fs.realpathSync(extNew)));
+  assert.ok(C.listProjects().some((p) => p.name === '外置项目' && fs.realpathSync.native(p.dir) === fs.realpathSync.native(extNew)));
   assert.match(JSON.parse(extOut).hookSpecificOutput.additionalContext, /团队总规则测试/);
 
   // 3. 完整两层布局沙箱：中控放在 <sandbox>/本体/_zk，项目在 <sandbox>/项目/，其他工具在 <sandbox>/本体/
@@ -227,9 +226,9 @@ test('项目/ 两层布局、中控位于本体/下、以及自定义 roots 都�
   const C2 = await import(pathToFileURL(path.join(zkInCore, 'lib/core.mjs')).href);
   C2.ensureDirs();
   C2.writeJSON(path.join(zkInCore, 'config.json'), { notify: { mac: false, jobs: false }, failover: { enabled: false }, pause: { threshold: 0 } });
-  assert.equal(fs.realpathSync(C2.ROOT), sandbox, '中控放在本体/下时 ROOT 应指向总文件夹');
+  assert.equal(fs.realpathSync.native(C2.ROOT), sandbox, '中控放在本体/下时 ROOT 应指向总文件夹');
 
-  const env2 = { ...process.env, HOME: sandbox };
+  const env2 = { ...process.env, HOME: sandbox, USERPROFILE: sandbox };
   for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND', 'CODEX_HOME']) delete env2[k];
 
   const appDir = path.join(sandbox, '项目', '飞船');
@@ -311,7 +310,7 @@ test('General 下平铺、没有 .zhongkong.json 的老项目开对话：不新�
   const mtimeBefore = fs.statSync(settingsFile).mtimeMs;
 
   for (const dir of [withTasks, withSettings]) {
-    assert.ok(C.listProjects().some((p) => !p.missing && fs.realpathSync(p.dir) === fs.realpathSync(dir)), '开对话前已经在项目列表里');
+    assert.ok(C.listProjects().some((p) => !p.missing && fs.realpathSync.native(p.dir) === fs.realpathSync.native(dir)), '开对话前已经在项目列表里');
   }
   fireStart(home, env, withTasks, 'old-1');
   fireStart(home, env, withTasks, 'old-2');
@@ -343,8 +342,8 @@ test('跨项目派活记到发起的项目：targetProject、任务图、事件�
   C.writeJSON(path.join(dirA, C.PROJECT_META), { created: C.now() });
   C.writeJSON(path.join(dirB, C.PROJECT_META), { created: C.now() });
 
-  const fakeCodex = path.join(home, 'fake-codex');
-  fs.writeFileSync(fakeCodex, FAKE_CODEX, { mode: 0o755 });
+  const fakeCodex = path.join(home, 'fake-codex.mjs');
+  writeCommand(fakeCodex, FAKE_CODEX);
   config({ codex: { command: fakeCodex } });
   const R = await import(pathToFileURL(path.join(home, 'lib/relay.mjs')).href);
 
@@ -363,7 +362,7 @@ test('跨项目派活记到发起的项目：targetProject、任务图、事件�
   const job = C.getJob(id);
   assert.equal(job.project, '项目A', 'job.project 应记到发起的项目A');
   assert.equal(job.targetProject, '项目B', 'job.targetProject 应记下目标目录的项目B');
-  assert.equal(fs.realpathSync(job.repo), fs.realpathSync(dirB), '实际改动的工作树应在项目B仓库');
+  assert.equal(fs.realpathSync.native(job.repo), fs.realpathSync.native(dirB), '实际改动的工作树应在项目B仓库');
 
   // 任务图按 job.project 走（项目A挂上，项目B不受影响）
   const taskA = C.loadTasks('项目A').tasks.find((x) => x.id === 't1');
@@ -575,7 +574,7 @@ test('全局钩子：新文件夹第一个对话就接上（注册、写设置�
   assert.equal(found.auto, true);
   assert.ok(fs.existsSync(C.tasksFile('zhongkong222')), '有任务图');
   const settings = C.readJSON(path.join(fresh, C.PROJECT_SETTINGS));
-  assert.ok(settings?.hooks?.SessionStart?.some((m) => m.hooks.some((h) => h.command.includes('/_zk/bin/zk') && h.command.endsWith(' hook start'))), '项目设置里有中控钩子');
+  assert.ok(settings?.hooks?.SessionStart?.some((m) => m.hooks.some((h) => h.command.includes(path.join(home, 'bin', 'zk')) && h.command.endsWith(' hook start'))), '项目设置里有中控钩子');
   assert.ok(settings.permissions.allow.includes('Bash(zk:*)'));
   const reg = C.recentEvents().filter((e) => e.event === 'project' && e.action === 'register');
   assert.deepEqual(reg.map((e) => e.text), ['新项目接上了：zhongkong222']);
@@ -583,7 +582,7 @@ test('全局钩子：新文件夹第一个对话就接上（注册、写设置�
   assert.ok(fs.existsSync(path.join(C.STATE, 'autolinked', 'gfirst01')), '对话号记进 autolinked');
   assert.equal(C.isAutolinked('gfirst01'), true);
   const envText = fs.readFileSync(envFile, 'utf8');
-  assert.match(envText, /export PATH='[^']*\/_zk\/bin':"\$PATH"/, '这个对话里 zk 能用');
+  assert.ok(envText.includes("export PATH='" + C.BIN + "':\"$PATH\""), '这个对话里 zk 能用');
   assert.match(envText, /^export ZK_SESSION=gfirst01$/m);
 
   assert.deepEqual(sessionEvents(C, 'gfirst01'), ['start']);

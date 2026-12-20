@@ -4,14 +4,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { platformName } from '../lib/platform.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { fixture, api } from './fixture.mjs';
+import { fixture, api, writeCommand } from './fixture.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 
 // 不走访达（会真的进废纸篓）：删除时挪进 General/_已删除
 function noFinder(t) {
+  if (platformName() !== 'mac') return;
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'linux' });
   t.after(() => Object.defineProperty(process, 'platform', platform));
@@ -30,7 +32,7 @@ function outsideFolder(t, name = '旧项目', baseDir = repo) {
     hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] },
   }));
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
-  return fs.realpathSync(dir);
+  return fs.realpathSync.native(dir);
 }
 
 test('用已有的文件夹建项目：不搬文件夹，接上中控；归档、移出中控都不动它', async (t) => {
@@ -81,7 +83,7 @@ test('用已有的文件夹建项目：不搬文件夹，接上中控；归档�
   assert.equal(C.projectOf(path.dirname(ext)), null);
   assert.equal(C.projectDir('旧项目'), ext);
 
-  const env = { ...process.env, HOME: root };
+  const env = { ...process.env, HOME: root, USERPROFILE: root };
   for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
   const hook = (event) => execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', event],
     { cwd: ext, env, input: JSON.stringify({ session_id: 'old', cwd: ext }), encoding: 'utf8' });
@@ -153,15 +155,9 @@ test('模型列表：Codex、Antigravity 问它们自己，Claude Code 用固定
   // 假的 codex、agy：照真的格式打印
   const bin = path.join(f.root, '_bin');
   fs.mkdirSync(bin);
-  const script = (name, body) => {
-    const file = path.join(bin, name);
-    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-    return file;
-  };
-  fs.writeFileSync(path.join(bin, 'codex.json'), JSON.stringify(codexJson));
-  const codex = script('codex', `[ "$1 $2" = "debug models" ] && cat "${path.join(bin, 'codex.json')}"`);
-  fs.writeFileSync(path.join(bin, 'agy.txt'), agyText);
-  const agy = script('agy', `[ "$1" = "models" ] && cat "${path.join(bin, 'agy.txt')}"`);
+  const script = (name, body) => writeCommand(path.join(bin, name + '.mjs'), body);
+  const codex = script('codex', "if (process.argv.slice(2).join(' ') === 'debug models') console.log(" + JSON.stringify(JSON.stringify(codexJson)) + ");");
+  const agy = script('agy', "if (process.argv[2] === 'models') console.log(" + JSON.stringify(agyText) + ");");
   f.config({ codex: { command: codex }, gemini: { command: agy } });
   const request = await api(f);
   const cat = (await request('/api/models')).body;
@@ -174,7 +170,7 @@ test('模型列表：Codex、Antigravity 问它们自己，Claude Code 用固定
   assert.equal((await request('/api/state')).body.modelLabels['gpt-5.6-terra'], 'GPT-5.6-Terra');
 
   // 查不到（命令报错）：用设置里的默认模型，带上原因；没加 refresh 时用 12 小时内的缓存
-  const broken = script('codex-broken', 'echo "Not logged in" >&2; exit 1');
+  const broken = script('codex-broken', 'console.error("Not logged in"); process.exit(1);');
   f.config({ codex: { command: broken, write: { model: 'w-model' }, review: { model: 'r-model' } }, gemini: { command: agy } });
   assert.equal((await request('/api/models')).body.engines.codex.detected, true);
   const again = (await request('/api/models?refresh=1')).body.engines.codex;
@@ -187,15 +183,13 @@ async function modelFixture(t) {
   const M = await import(pathToFileURL(path.join(f.home, 'lib/models.mjs')));
   const file = path.join(f.C.STATE, 'models.json');
   const command = (name, version, args, models) => {
-    const cmd = path.join(f.root, name);
-    fs.writeFileSync(cmd, `#!/bin/sh
-echo "$*" >> "$0.calls"
-case "$*" in
-  --version) cat "$0.version" ;;
-  "${args}") cat "$0.models" ;;
-  *) exit 1 ;;
-esac
-`, { mode: 0o755 });
+    const cmd = writeCommand(path.join(f.root, name + '.mjs'), [
+      "const fs = require('node:fs'), file = process.argv[1], cmd = process.argv.slice(2).join(' ');",
+      "fs.appendFileSync(file + '.calls', cmd + '\\n');",
+      "if (cmd === '--version') process.stdout.write(fs.readFileSync(file + '.version'));",
+      "else if (cmd === " + JSON.stringify(args) + ") process.stdout.write(fs.readFileSync(file + '.models'));",
+      'else process.exit(1);',
+    ].join('\n'));
     fs.writeFileSync(cmd + '.version', version);
     fs.writeFileSync(cmd + '.models', models);
     return cmd;
@@ -225,7 +219,7 @@ test('模型列表：Codex 从 0.173.0 升到 0.177.4，刷新未满 12 小时�
   assert.equal(M.modelLabels()['gpt-6.3-astra'], 'GPT-6.3 Astra');
   const request = await api(f);
   const { engines } = (await request('/api/models')).body;
-  assert.deepEqual([engines.codex.cli, engines.codex.version, engines.gemini.cli, engines.gemini.version], ['codex', '0.177.4', 'agy', '1.5.21']);
+  assert.deepEqual([engines.codex.cli, engines.codex.version, engines.gemini.cli, engines.gemini.version], ['codex.mjs', '0.177.4', 'agy.mjs', '1.5.21']);
   assert.deepEqual(calls(codex), ['--version', 'debug models']);
   assert.deepEqual(calls(agy), ['--version', 'models']);
 });
@@ -294,12 +288,12 @@ test('General 里 _ 开头的文件夹（比如中控自己的 _zhongkong）可�
   // 默认名字去掉开头的 _
   const made = await request('/api/projects', 'POST', { folder: tool });
   assert.equal(made.code, 200);
-  assert.deepEqual([made.body.name, made.body.dir], ['tool', fs.realpathSync(tool)]);
+  assert.deepEqual([made.body.name, made.body.dir], ['tool', fs.realpathSync.native(tool)]);
   assert.equal(C.projectOf(path.join(tool, 'src')), 'tool');
   assert.equal(C.projectOf(path.join(root, '甲')), '甲');
 
   // 在 General 里面，Claude 自己会读 General/CLAUDE.md：对话开始时不再重复带
-  const env = { ...process.env, HOME: root };
+  const env = { ...process.env, HOME: root, USERPROFILE: root };
   for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
   const out = execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', 'start'],
     { cwd: tool, env, input: JSON.stringify({ session_id: 'tool', cwd: tool }), encoding: 'utf8' });

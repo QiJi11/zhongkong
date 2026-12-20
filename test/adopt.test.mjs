@@ -4,15 +4,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathKey } from '../lib/platform.mjs';
 import crypto from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
-import { fixture, until } from './fixture.mjs';
+import { fixture, until, writeCommand } from './fixture.mjs';
 
 // 假的 Codex：派活单里最后一个「【写 文件：内容】」写进当前目录（副本）
 const FAKE_CODEX = [
-  '#!/usr/bin/env node',
   "const fs = require('node:fs');",
   'const prompt = process.argv[process.argv.length - 1];',
   'const all = [...prompt.matchAll(/【写 ([^：】]+)：([^】]*)】/g)];',
@@ -30,8 +30,8 @@ async function setup(t) {
   for (const [n, s] of [['a.txt', 'a'], ['b.txt', 'b'], ['README.md', '第一行']]) fs.writeFileSync(path.join(project, n), s + '\n');
   git(project, 'add', '-A');
   git(project, 'commit', '-qm', '起点');
-  const fake = path.join(home, 'fake-codex');
-  fs.writeFileSync(fake, FAKE_CODEX, { mode: 0o755 });
+  const fake = path.join(home, 'fake-codex.mjs');
+  writeCommand(fake, FAKE_CODEX);
   f.config({ codex: { command: fake } });
   const write = async (dir, file, content, ...more) => {
     const id = f.zk(['codex', 'write', dir, `【写 ${file}：${content}】`, ...more]).match(/工单号：(\S+)/)[1];
@@ -51,7 +51,7 @@ async function setup(t) {
   const read = (dir, n) => fs.readFileSync(path.join(dir, n), 'utf8');
   const status = (dir = project) => git(dir, 'status', '--porcelain');
   const hasBranch = (dir, b) => spawnSync('git', ['rev-parse', '-q', '--verify', b], { cwd: dir }).status === 0;
-  const lockDir = (dir) => path.join(C.STATE, 'locks', crypto.createHash('sha1').update(fs.realpathSync(dir)).digest('hex').slice(0, 12) + '.lock');
+  const lockDir = (dir) => path.join(C.STATE, 'locks', crypto.createHash('sha1').update(pathKey(fs.realpathSync.native(dir))).digest('hex').slice(0, 12) + '.lock');
   return { ...f, git, write, run, runAsync, read, status, hasBranch, lockDir };
 }
 
@@ -208,7 +208,7 @@ test('主控对话开在项目外面的 git worktree 里：认得出项目，派
   C.addTask('甲', { title: '在副本里做' });
   const id = await write(wt, 'a.txt', '副本对话改的', '--task', 't1');
   const job = C.getJob(id);
-  assert.deepEqual([job.project, job.taskId, fs.realpathSync(job.repo)], ['甲', 't1', fs.realpathSync(wt)]);
+  assert.deepEqual([job.project, job.taskId, fs.realpathSync.native(job.repo)], ['甲', 't1', fs.realpathSync.native(wt)]);
   assert.ok(C.readText(path.join(project, '.git', 'info', 'exclude')).split('\n').includes(`${C.WORKTREE_DIR}/`));
   assert.equal(status(wt), '');
   const r = run(['adopt', id, '副本里的改动']);

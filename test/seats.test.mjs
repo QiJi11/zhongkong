@@ -9,14 +9,13 @@ import { pathToFileURL } from 'node:url';
 import { geminiAbort, splitGeminiExtra, GEMINI_GUARDED, GEMINI_SWITCHES } from '../lib/zk.mjs';
 import { commandFor } from '../lib/meeting.mjs';
 import * as CORE from '../lib/core.mjs';
-import { fixture, until, api } from './fixture.mjs';
+import { fixture, until, api, writeCommand, fakeGit } from './fixture.mjs';
 
 // agy 在无人值守时碰到要人点头的权限，整单停下，输出只剩这一行（退出码 0）
 const JETSKI = (perm) => `jetski: no output produced — a tool required the "${perm}" permission that headless mode cannot prompt for, so it was auto-denied. Re-run interactively or allow it in --settings.`;
 
 // 派活单在提示词最后；前面的共享上下文里会出现别的单的任务名，不能拿整段认
 const fakeAgy = (calls) => [
-  '#!/usr/bin/env node',
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
   "const prompt = args[args.indexOf('-p') + 1];",
@@ -39,7 +38,6 @@ const fakeAgy = (calls) => [
 
 // 假的 Codex：任务以「额度」结尾时先在副本里留半成品再报额度用完；能写时在副本里写 cx.txt
 const fakeCodex = (calls) => [
-  '#!/usr/bin/env node',
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
   `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
@@ -56,7 +54,6 @@ const fakeCodex = (calls) => [
 
 // 假的 Claude：审查时交回 json 代码块
 const fakeClaude = (calls) => [
-  '#!/usr/bin/env node',
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
   "const prompt = args[args.indexOf('-p') + 1];",
@@ -76,8 +73,8 @@ async function setup(t, more = {}) {
   git('commit', '-qm', '起点');
   const cmd = {};
   for (const [name, make] of [['agy', fakeAgy], ['codex', fakeCodex], ['claude', fakeClaude]]) {
-    cmd[name] = path.join(home, 'fake-' + name);
-    fs.writeFileSync(cmd[name], make(path.join(home, name + '-calls.jsonl')), { mode: 0o755 });
+    cmd[name] = path.join(home, 'fake-' + name + '.mjs');
+    writeCommand(cmd[name], make(path.join(home, name + '-calls.jsonl')));
   }
   f.config({ gemini: { command: cmd.agy }, codex: { command: cmd.codex }, claude: { command: cmd.claude, model: 'claude-test' }, ...more });
   const R = await import(pathToFileURL(path.join(home, 'lib/relay.mjs')));
@@ -89,7 +86,7 @@ async function setup(t, more = {}) {
   const idOf = (out) => out.match(/工单号：(\S+)/)[1];
   const promptOf = (call) => call.args[call.args.indexOf('-p') + 1];
   const argOf = (call, flag) => call.args[call.args.indexOf(flag) + 1];
-  const real = (p) => fs.realpathSync(p);
+  const real = (p) => fs.realpathSync.native(p);
   return { ...f, git, R, calls, settled, idOf, promptOf, argOf, real };
 }
 
@@ -288,7 +285,7 @@ test('config 里 gemini.extraArgs 放宽工作区或权限的参数不带上（�
   assert.deepEqual(splitGeminiExtra(['--remote-agent', '--effort', 'high', '--conversation', 'abc', '-p', '别的提示', '--output-format=text', '--continue', '--agent', 'x']),
     { kept: ['--effort', 'high'], dropped: ['--remote-agent', '--conversation abc', '-p 别的提示', '--output-format=text', '--continue', '--agent x'] });
   const extra = ['--add-dir', '/x', '--mode', 'auto', '--settings={"permissions":{"allow":["command(*)"]}}', '--yolo', '--print-timeout', '30m'];
-  config({ gemini: { command: path.join(home, 'fake-agy'), extraArgs: extra } });
+  config({ gemini: { command: path.join(home, 'fake-agy.mjs'), extraArgs: extra } });
 
   const write = await settled(idOf(zk(['role', '前端大师', project, '写个页面'])));
   const ask = await settled(idOf(zk(['gemini', 'ask', project, '问一句'])));
@@ -335,7 +332,7 @@ test('extraArgs 的单横线长选项也去掉（agy 是 Go 风格解析）：�
   // - 和 -- 本身不是选项名，照留
   assert.deepEqual(splitGeminiExtra(['--', '-']), { kept: ['--', '-'], dropped: [] });
 
-  config({ gemini: { command: path.join(home, 'fake-agy'), extraArgs: ['-add-dir', '/x', '-mode=auto', '-settings', '{}', '-y', '-print-timeout', '30m'] } });
+  config({ gemini: { command: path.join(home, 'fake-agy.mjs'), extraArgs: ['-add-dir', '/x', '-mode=auto', '-settings', '{}', '-y', '-print-timeout', '30m'] } });
   const write = await settled(idOf(zk(['role', '前端大师', project, '写个页面'])));
   const ask = await settled(idOf(zk(['gemini', 'ask', project, '问一句'])));
   assert.deepEqual([write.status, ask.status], ['done', 'done']);
@@ -629,7 +626,7 @@ test('--engines 两份写代码挂同一任务，第一份交回时仍在做，�
   const a = await settled(ids[0]);
   assert.deepEqual([task().session, task().jobs, task().status], ['same-owner', ids, 'doing']);
   assert.equal(C.getJob(ids[1]).status, 'running');
-  fs.writeFileSync(path.join(home, 'fake-agy.go'), '');
+  fs.writeFileSync(path.join(home, 'fake-agy.mjs.go'), '');
   const b = await settled(ids[1]);
   assert.deepEqual([a.siblings, b.siblings, a.taskId, b.taskId, a.task, b.task], [[b.id], [a.id], 't1', 't1', '等放行', '等放行']);
   assert.notEqual(a.worktree, b.worktree);
@@ -673,20 +670,14 @@ test('指定引擎的错误一次拦下，没派出工单也不留工作树', as
 
 test('单份派活建工作树失败或只读目录不存在时仅显示原因，后台拆任务仍能捕获异常', async (t) => {
   const { C, home, env, project } = await setup(t);
-  fs.writeFileSync(path.join(home, 'git'), `#!/bin/sh
-if [ "$1" = worktree ] && [ "$2" = add ]; then
-  echo "模拟建副本失败" >&2
-  exit 1
-fi
-PATH="\${PATH#*:}" exec git "$@"
-`, { mode: 0o755 });
+  const gitEnv = fakeGit(home, "if (command[0] === 'worktree' && command[1] === 'add') { console.error('模拟建副本失败'); process.exit(1); }");
   const missing = path.join(project, '没有这个目录');
   for (const [args, message] of [
     [['后端大师', '.', '写代码'], '建工作树失败：模拟建副本失败'],
     [['核查员', missing, '查资料', '--engine', 'gemini'], '目录不存在：' + missing],
   ]) {
     const r = spawnSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'role', ...args],
-      { cwd: project, env: { ...env, PATH: home + path.delimiter + env.PATH }, encoding: 'utf8' });
+      { cwd: project, env: { ...env, ...gitEnv }, encoding: 'utf8' });
     assert.equal(r.status, 1);
     assert.equal(r.stderr, message + '\n');
   }
@@ -732,7 +723,7 @@ test('多家派活预检命令和任务号，失败不留半批单或分支', as
   const dispatch = () => spawnSync(process.execPath, args, { cwd: project, env, encoding: 'utf8' });
   assert.match(dispatch().stderr, /没有任务 t1/);
   C.addTask('甲', { title: '预检' });
-  fs.chmodSync(path.join(home, 'fake-agy'), 0o644);
+  fs.unlinkSync(path.join(home, 'fake-agy.mjs'));
   const result = dispatch();
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Antigravity 的命令.*不能执行/);
