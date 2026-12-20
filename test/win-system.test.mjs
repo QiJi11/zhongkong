@@ -155,7 +155,7 @@ test('parseToastResult、winNotifyPort 与 Windows 分支 notify()：走 stdin J
   assert.equal(winNotifyPort(home, {}), 7701);
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ port: 7702 }));
   assert.equal(winNotifyPort(home, {}), 7702);
-  fs.writeFileSync(path.join(home, 'state', 'settings.json'), JSON.stringify({ port: 7703 }));
+  fs.writeFileSync(path.join(home, 'state', 'settings.json'), '\uFEFF' + JSON.stringify({ port: 7703 }));
   assert.equal(winNotifyPort(home, {}), 7703);
   assert.equal(winNotifyPort(home, { ZK_PORT: '7704' }), 7704);
   assert.equal(winNotifyPort(home, { ZK_PORT: 'bad' }), 7703);

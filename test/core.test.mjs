@@ -78,6 +78,41 @@ test('项目设置挂上用完工具的钩子；只清旧版生成的 PATH', asy
   assert.equal(write({ PATH: mine }).env.PATH, mine);
 });
 
+test('项目设置带 BOM 时合并和移除保留用户内容，坏文件逐字节不动', async (t) => {
+  const { C, project } = await fixture(t);
+  const file = path.join(project, C.PROJECT_SETTINGS);
+  fs.mkdirSync(path.dirname(file));
+  const user = { env: { MY_SETTING: '中文' }, permissions: { allow: ['Bash(ls:*)'] } };
+  fs.writeFileSync(file, '\uFEFF' + JSON.stringify(user));
+  assert.deepEqual(C.readJSON(file), user);
+  assert.equal(C.writeProjectSettings(project), true);
+  const merged = C.readJSON(file);
+  assert.deepEqual(merged.env, user.env);
+  assert.ok(merged.permissions.allow.includes('Bash(ls:*)'));
+  assert.ok(merged.hooks.SessionStart);
+  fs.writeFileSync(file, '\uFEFF' + JSON.stringify(merged));
+  assert.equal(C.removeProjectSettings(project), true);
+  assert.deepEqual(C.readJSON(file).permissions, user.permissions);
+  assert.deepEqual(C.readJSON(file).env, user.env);
+  for (const text of ['', '\uFEFF\r\n']) {
+    fs.writeFileSync(file, text);
+    assert.equal(C.writeProjectSettings(project), true);
+    assert.ok(C.readJSON(file).hooks.SessionStart);
+  }
+  for (const text of ['\uFEFF{\r\n  "用户": "值",\r\n}', 'null', '[]', '123', '"文字"']) {
+    const original = Buffer.from(text);
+    fs.writeFileSync(file, original);
+    assert.equal(C.writeProjectSettings(project), null);
+    assert.equal(C.removeProjectSettings(project), null);
+    assert.deepEqual(fs.readFileSync(file), original);
+  }
+  fs.renameSync(file, file + '.bak');
+  fs.mkdirSync(file);
+  assert.equal(C.writeProjectSettings(project), null);
+  assert.equal(C.removeProjectSettings(project), null);
+  assert.ok(fs.statSync(file).isDirectory());
+});
+
 test('职位表读出来的颜色统一成 #RRGGBB', async (t) => {
   const { C } = await fixture(t);
   C.writeJSON(C.ROLES_FILE, [

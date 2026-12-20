@@ -85,6 +85,46 @@ function baseOpts(overrides = {}) {
   };
 }
 
+test('批量写设置跳过坏文件，其他项目照写，启动和定时自查只提醒一次，修好自动关闭', async (t) => {
+  const f = await fixture(t);
+  const { C } = f;
+  const { H } = await load(f);
+  const bad = path.join(f.project, C.PROJECT_SETTINGS);
+  const good = path.join(f.root, '乙', C.PROJECT_SETTINGS);
+  for (const file of [bad, good]) fs.mkdirSync(path.dirname(file), { recursive: true });
+  const bytes = Buffer.from('{"用户": 1,}');
+  fs.writeFileSync(bad, bytes);
+  fs.writeFileSync(good, '\uFEFF{"用户": 2}');
+  const notices = [];
+  const opts = baseOpts({ notify: (...args) => notices.push(args) });
+  const unrelated = C.addInbox({ key: 'health:job:keep', title: '其他问题', source: 'zk' });
+  const invalid = C.writeAllProjectSettings();
+  assert.deepEqual(invalid.map((p) => p.name), ['甲']);
+  H.syncProjectSettingsInbox(invalid, opts);
+  H.syncProjectSettingsInbox(C.writeAllProjectSettings(), opts);
+  assert.deepEqual(fs.readFileSync(bad), bytes);
+  assert.equal(C.readJSON(good).用户, 2);
+  assert.ok(C.readJSON(good).hooks.SessionStart);
+  assert.equal(C.getInbox(unrelated.id).status, 'open');
+  const item = C.listInbox().find((i) => i.project === '甲');
+  assert.match(item.title, /甲.*格式有误/);
+  assert.match(item.detail, /settings\.local\.json/);
+  assert.equal(H.syncHealthInbox(H.runHealthCheck(opts), opts).opened.length, 0);
+  assert.equal(C.getInbox(item.id).status, 'open');
+  assert.equal(notices.length, 1);
+  fs.writeFileSync(bad, '\uFEFF{"用户": 3}');
+  assert.deepEqual(H.resolveFixedHealthInbox(opts), [item.id]);
+  assert.equal(C.getInbox(item.id).resolvedBy, 'health');
+  assert.equal(C.readJSON(bad).用户, 3);
+  fs.writeFileSync(bad, '[]');
+  H.syncProjectSettingsInbox(C.writeAllProjectSettings(), opts);
+  assert.equal(notices.length, 2);
+  assert.equal(C.getInbox(item.id).status, 'open');
+  fs.writeFileSync(bad, '{}');
+  H.syncProjectSettingsInbox(C.writeAllProjectSettings(), opts);
+  assert.equal(C.getInbox(item.id).status, 'resolved');
+});
+
 test('职位模型检查：不在可用列表里标严重并给页面修法（不写命令和模型 id）；命令仅在 cmd 与 zk health 输出；读不到列表按未知不误报；主控处理与停用工具跳过', async (t) => {
   const f = await fixture(t);
   fakeModelCommands(f);

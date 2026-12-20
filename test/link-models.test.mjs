@@ -35,6 +35,20 @@ function outsideFolder(t, name = '旧项目', baseDir = repo) {
   return fs.realpathSync.native(dir);
 }
 
+test('关联坏设置的已有文件夹时提示具体项目，保留原文件且不留下关联记录', async (t) => {
+  const f = await fixture(t);
+  const request = await api(f);
+  const folder = outsideFolder(t);
+  const file = path.join(folder, f.C.PROJECT_SETTINGS);
+  const bytes = Buffer.from('{"我的设置":');
+  fs.writeFileSync(file, bytes);
+  const res = await request('/api/projects', 'POST', { folder, name: '待关联' });
+  assert.equal(res.code, 400);
+  assert.match(res.body.error, /待关联.*settings\.local\.json.*格式有误/);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  assert.equal(fs.existsSync(path.join(f.root, '待关联')), false);
+});
+
 test('用已有的文件夹建项目：不搬文件夹，接上中控；归档、移出中控都不动它', async (t) => {
   const f = await fixture(t);
   const { C, root, home } = f;

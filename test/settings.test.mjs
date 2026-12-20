@@ -296,11 +296,13 @@ test('POST /api/config 校验不合法的值和换人顺序回 400 并写清原�
   assert.equal(fs.readFileSync(settingsPath, 'utf8'), originalSettings);
 
   // state/settings.json 损坏时拒绝覆盖
-  fs.writeFileSync(settingsPath, '{ broken json');
-  const brokenRes = await request('/api/config', 'POST', { 'failover.warnAt': 75 });
-  assert.equal(brokenRes.code, 400);
-  assert.match(brokenRes.body.error, /格式有误/);
-  assert.equal(fs.readFileSync(settingsPath, 'utf8'), '{ broken json');
+  for (const text of ['{ broken json', '\uFEFF{"port":', '[]x']) {
+    fs.writeFileSync(settingsPath, text);
+    const brokenRes = await request('/api/config', 'POST', { 'failover.warnAt': 75 });
+    assert.equal(brokenRes.code, 400);
+    assert.match(brokenRes.body.error, /格式有误/);
+    assert.equal(fs.readFileSync(settingsPath, 'utf8'), text);
+  }
   assert.equal(fs.readFileSync(cfgPath, 'utf8'), originalConfig);
 });
 
@@ -322,8 +324,11 @@ test('lib/global-hook.mjs 的 lightConfig 与全局钩子执行均读取 state/s
   const request = await api(f);
 
   // 通过页面设置把「页忽略」加进忽略名单（写入 state/settings.json，不改 config.json）
+  fs.writeFileSync(f.C.SETTINGS_FILE, '\uFEFF{"sidebar":{"enabled":false}}');
   const r1 = await request('/api/config', 'POST', { 'projects.ignore': ['甲忽略', '页忽略'] });
   assert.equal(r1.code, 200);
+  assert.equal(f.C.readJSON(f.C.SETTINGS_FILE).sidebar.enabled, false);
+  fs.writeFileSync(f.C.SETTINGS_FILE, '\uFEFF' + fs.readFileSync(f.C.SETTINGS_FILE, 'utf8'));
   assert.deepEqual(GH.lightConfig(f.root).projects.ignore, ['甲忽略', '页忽略']);
   assert.deepEqual(fs.readFileSync(cfgPath), cfgBytesBefore);
 

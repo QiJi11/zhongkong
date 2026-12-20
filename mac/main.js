@@ -117,19 +117,13 @@ function sidebarEnabled() {
 }
 
 function saveSidebarEnabled(enabled) {
-  if (!ZK) return;
+  if (!ZK) return false;
   const file = path.join(ZK, 'state', 'settings.json');
-  const cur = readJSON(file);
-  const next = {
-    ...cur,
-    sidebar: {
-      ...(cur.sidebar && typeof cur.sidebar === 'object' ? cur.sidebar : {}),
-      enabled: !!enabled,
-    },
-  };
   try {
-    P.writeJsonFile(file, next);
-  } catch {}
+    return P.saveSidebarEnabled(file, enabled);
+  } catch {
+    return false;
+  }
 }
 
 const { DEFAULT_COLLAPSED_SIZE, collapsedSize } = require('./sidebar-size.js');
@@ -611,8 +605,8 @@ function setAutoLaunch(enabled) {
 
 function toggleSidebarFromTray() {
   const shown = !!(sidebarWin && !sidebarWin.isDestroyed());
+  if (!saveSidebarEnabled(!shown)) return refreshTrayMenu();
   if (shown) {
-    saveSidebarEnabled(false);
     clearInterval(sidebarWatch);
     sidebarWatch = null;
     sidebarExpanded = false;
@@ -621,7 +615,6 @@ function toggleSidebarFromTray() {
     } catch {}
     sidebarWin = null;
   } else {
-    saveSidebarEnabled(true);
     createSidebarWindow();
   }
   refreshTrayMenu();

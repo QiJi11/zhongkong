@@ -56,10 +56,10 @@ test('文件不存在时新建；只注册六种事件、不注册 PostToolUse�
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['settings.json']);
 });
 
-test('合并时保留用户设置和别人的钩子；反复写只有一份、内容不变', (t) => {
+test('合并带 BOM 的设置时保留用户设置和别人的钩子；反复写只有一份、内容不变', (t) => {
   const { file } = tempSettings(t);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(USER_SETTINGS, null, 2));
+  fs.writeFileSync(file, '\uFEFF' + JSON.stringify(USER_SETTINGS, null, 2));
 
   assert.equal(G.installGlobalHooks({ settingsFile: file }).changed, true);
   const once = read(file);

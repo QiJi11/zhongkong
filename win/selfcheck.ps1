@@ -42,6 +42,9 @@ function Resolve-SelfcheckTool {
         [string]$ConfiguredCommand,
         [string]$Kind
     )
+    if ($Kind -eq 'claude') {
+        return (Find-ZkClaude -NodePath $nodeBin -Command $ConfiguredCommand)
+    }
     if (-not [string]::IsNullOrWhiteSpace($ConfiguredCommand)) {
         if ([System.IO.File]::Exists($ConfiguredCommand)) {
             return $ConfiguredCommand
@@ -58,7 +61,6 @@ function Resolve-SelfcheckTool {
             return $inPath
         }
     }
-    if ($Kind -eq 'claude') { return (Find-ZkClaude) }
     if ($Kind -eq 'codex') { return (Find-ZkCodex -NodePath $nodeBin) }
     if ($Kind -eq 'gemini') { return (Find-ZkAgy) }
     return $null

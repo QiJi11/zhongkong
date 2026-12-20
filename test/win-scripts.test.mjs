@@ -85,6 +85,9 @@ test('install.ps1、start.ps1、selfcheck.ps1 包含派活单要求的参数与�
   assert.ok(common.includes('$global:ZkLastExitCode'), 'common.ps1 的 Invoke-ZkPassthrough 应通过 $global:ZkLastExitCode 传递退出码');
 
   const install = readPs1('win/install.ps1');
+  for (const [folder, filter] of [['win', '*.ps1'], ['bin', '*.ps1'], ['bin', '*.cmd'], ['lib\\win', '*.ps1']]) {
+    assert.ok(install.includes("Dir = (Join-Path $zkHome '" + folder + "'); Filter = '" + filter + "'"), folder + '\\' + filter);
+  }
   for (const token of [
     '[switch]$Yes',
     '[switch]$NoPause',

@@ -149,6 +149,42 @@ test('找中控的顺序（Mac）：保持原逻辑，先看 zk-home.json，找�
   );
 });
 
+test('托盘切换侧边胶囊保留带 BOM 的设置，读取或改名失败时原文件不变', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zk-tray-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const file = path.join(tmp, 'settings.json');
+  assert.equal(P.saveSidebarEnabled(file, false), true);
+  assert.deepEqual(P.readJsonFile(file), { sidebar: { enabled: false } });
+  fs.writeFileSync(file, '\uFEFF{"port":8888,"sidebar":{"extra":1}}');
+  assert.equal(P.saveSidebarEnabled(file, true), true);
+  assert.deepEqual(P.readJsonFile(file), { port: 8888, sidebar: { extra: 1, enabled: true } });
+  const original = fs.readFileSync(file);
+  assert.equal(P.saveSidebarEnabled(file, false, {
+    ...fs,
+    readFileSync() { throw Object.assign(new Error('拒绝访问'), { code: 'EACCES' }); },
+  }), false);
+  assert.throws(() => P.saveSidebarEnabled(file, false, {
+    ...fs,
+    renameSync(from, to) {
+      assert.equal(to, file);
+      assert.notEqual(from, file);
+      assert.equal(P.readJsonFile(from).sidebar.enabled, false);
+      assert.deepEqual(fs.readFileSync(file), original);
+      throw new Error('改名失败');
+    },
+  }), /改名失败/);
+  assert.deepEqual(fs.readdirSync(tmp), ['settings.json']);
+  assert.deepEqual(fs.readFileSync(file), original);
+  fs.writeFileSync(file, '');
+  assert.equal(P.saveSidebarEnabled(file, false), true);
+  assert.deepEqual(P.readJsonFile(file), { sidebar: { enabled: false } });
+  for (const text of ['{', '[]', 'null']) {
+    fs.writeFileSync(file, text);
+    assert.equal(P.saveSidebarEnabled(file, false), false);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+  }
+});
+
 test('validateZkHome 与 saveHomeConfig/readHomeConfig：校验缺什么并能读写 home.json', (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zk-mac-platform-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
