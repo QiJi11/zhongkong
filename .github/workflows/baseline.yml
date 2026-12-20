@@ -3,6 +3,7 @@ name: Windows 摸底
 on:
   push:
     branches: [win]
+    paths: [.github/workflows/baseline.yml]
 permissions:
   contents: read
 jobs:

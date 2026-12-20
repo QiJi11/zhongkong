@@ -1,14 +1,13 @@
-# 摸底：在干净的 Windows 上用官方命令装三家的命令行，看装到哪、叫什么、不登录时各命令怎么表现。不用任何账号和密钥
+# 摸底：在干净的 Windows 上看三家命令行的实际表现。不登录，不用任何账号和密钥
 name: Windows 装三家摸底
 on:
   push:
     branches: [win]
     paths: [.github/workflows/probe.yml]
-  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  probe:
+  codex:
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -18,44 +17,95 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: 系统
-        run: |
-          [Environment]::OSVersion.Version; node -v; git --version; (Get-Command git).Source; (Get-Command bash -All -ErrorAction SilentlyContinue).Source
-          [Console]::OutputEncoding.WebName; chcp
-      - name: 装 Claude Code
+      - run: npm install -g @openai/codex --no-audit --no-fund
+      - name: 沙箱三种选法，各写工作区里、工作区外、联网、跑 node 和 git
         continue-on-error: true
         run: |
-          irm https://claude.ai/install.ps1 | iex
-          Get-ChildItem "$env:USERPROFILE\.local\bin" | Format-Table Name, Length
-          & "$env:USERPROFILE\.local\bin\claude.exe" --version
-          & "$env:USERPROFILE\.local\bin\claude.exe" --help | Select-String -Pattern "settings|allowedTools|output-format|input-format|permission-mode|add-dir"
-          "你好" | & "$env:USERPROFILE\.local\bin\claude.exe" -p --output-format stream-json --verbose 2>&1 | Select-Object -First 8
-          echo "exit $LASTEXITCODE"
-      - name: 装 Codex（npm）
+          $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
+          mkdir C:\t\ws -Force | Out-Null; Set-Location C:\t\ws; git init -q
+          foreach ($w in @('', 'unelevated', 'elevated', 'mxc')) {
+            foreach ($m in @('read-only', 'workspace-write')) {
+              echo "=== windows.sandbox=[$w] sandbox_mode=$m"
+              $a = @('sandbox', '-c', "sandbox_mode=`"$m`""); if ($w) { $a += @('-c', "windows.sandbox=`"$w`"") }
+              Remove-Item in.txt, C:\t\out.txt -ErrorAction SilentlyContinue
+              & codex @a -- cmd /c "echo hi> in.txt" 2>&1 | Select-Object -First 4; echo "里面写：$(Test-Path in.txt)"
+              & codex @a -- cmd /c "echo hi> C:\t\out.txt" 2>&1 | Select-Object -First 4; echo "外面写：$(Test-Path C:\t\out.txt)"
+              & codex @a -- node -e "console.log('node ok', process.version)" 2>&1 | Select-Object -First 4
+              & codex @a -- git status --short 2>&1 | Select-Object -First 4
+              & codex @a -- curl.exe -sS -m 8 -o NUL -w "%{http_code}" https://example.com 2>&1 | Select-Object -First 3
+            }
+          }
+          echo "=== 日志"; Get-ChildItem "$env:USERPROFILE\.codex" -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 30 -ExpandProperty FullName
+          Get-Content "$env:USERPROFILE\.codex\.sandbox\sandbox.log" -ErrorAction SilentlyContinue | Select-Object -Last 25
+      - name: 没登录时从标准输入读长任务
         continue-on-error: true
         run: |
-          npm install -g @openai/codex --no-audit --no-fund
-          $p = npm prefix -g; Get-ChildItem $p -Filter "codex*" | Format-Table Name, Length; Get-Content "$p\codex.cmd"
-          Get-ChildItem "$p\node_modules\@openai" -Recurse -Filter "codex*.exe" | Select-Object -ExpandProperty FullName
-          codex --version; codex login status; echo "exit $LASTEXITCODE"
-          codex exec --help | Select-String -Pattern "sandbox|json|stdin|output-schema|ignore-user-config|cd"
-          codex sandbox --help; codex sandbox windows --help
-      - name: Codex 沙箱能不能写
-        continue-on-error: true
-        run: |
-          mkdir C:\t\ws -Force | Out-Null; cd C:\t\ws; git init -q
-          echo "--- 工作区里写"; codex sandbox -- cmd /c "echo hi> in.txt & type in.txt"; echo "exit $LASTEXITCODE"
-          echo "--- 工作区外写"; codex sandbox -- cmd /c "echo hi> C:\t\out.txt"; echo "exit $LASTEXITCODE"; Test-Path C:\t\out.txt
-          Get-Content "$env:USERPROFILE\.codex\.sandbox\sandbox.log" -ErrorAction SilentlyContinue | Select-Object -Last 20
-      - name: 装 Antigravity
-        continue-on-error: true
+          $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
+          Set-Location C:\t\ws
+          ("中文长任务 " * 8000) | codex exec --json --skip-git-repo-check -s read-only - 2>&1 | Select-Object -First 12 | ForEach-Object { "$_".Substring(0, [Math]::Min(300, "$_".Length)) }
+          Get-ChildItem "$env:USERPROFILE\.codex\sessions" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+  agy:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: 装 Antigravity，看各命令
         run: |
           irm https://antigravity.google/cli/install.ps1 | iex
-          $c = Get-Command agy -ErrorAction SilentlyContinue; $c.Source
-          Get-ChildItem "$env:LOCALAPPDATA\agy","$env:USERPROFILE\.local\bin","$env:LOCALAPPDATA\Programs" -Recurse -Filter "agy*" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
-          $agy = (Get-ChildItem "$env:LOCALAPPDATA","$env:USERPROFILE\.local" -Recurse -Filter "agy.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-          echo "用 $agy"; & $agy --version; & $agy --help; & $agy models 2>&1 | Select-Object -First 10; & $agy usage --json 2>&1 | Select-Object -First 10
-      - name: 选文件夹、通知、回收站用的系统组件在不在
+          $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
+          $agy = "$env:LOCALAPPDATA\agy\bin\agy.exe"
+          Get-ChildItem "$env:LOCALAPPDATA\agy" -Recurse | Select-Object -First 20 -ExpandProperty FullName
+          "用户 PATH：" + [Environment]::GetEnvironmentVariable('Path', 'User')
+          & $agy --version; & $agy --help
+          echo "=== models"; & $agy models 2>&1 | Select-Object -First 10; echo "exit $LASTEXITCODE"
+          echo "=== usage"; & $agy usage --json 2>&1 | Select-Object -First 10; echo "exit $LASTEXITCODE"
+      - name: 没登录时 -p
+        timeout-minutes: 2
         continue-on-error: true
         run: |
-          powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName Microsoft.VisualBasic; [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]; 'ok ' + `$PSVersionTable.PSVersion"
+          $agy = "$env:LOCALAPPDATA\agy\bin\agy.exe"; mkdir C:\t -Force | Out-Null; Set-Location C:\t
+          "" | & $agy -p "hi" --output-format stream-json 2>&1 | Select-Object -First 10
+          Get-ChildItem "$env:USERPROFILE\.gemini","$env:USERPROFILE\.antigravity","$env:APPDATA\Antigravity" -Recurse -Force -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 30 -ExpandProperty FullName
+  claude:
+    strategy:
+      fail-fast: false
+      matrix:
+        gitbash: [有, 没有]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 装 Claude Code，试 args 写法的钩子（中文加空格的路径）
+        run: |
+          irm https://claude.ai/install.ps1 | iex
+          $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
+          $claude = "$env:USERPROFILE\.local\bin\claude.exe"
+          $dir = "C:\t\我的 项目"; mkdir "$dir\.claude" -Force | Out-Null; Set-Location $dir
+          @'
+          const fs = require('fs'), path = require('path');
+          let s = ''; process.stdin.on('data', (d) => s += d).on('end', () => {
+            const out = { 种类: process.argv[2], argv: process.argv.slice(1), cwd: process.cwd(), envFile: process.env.CLAUDE_ENV_FILE || null, projectDir: process.env.CLAUDE_PROJECT_DIR || null, stdin: s.slice(0, 600) };
+            fs.appendFileSync(path.join(__dirname, 'out.jsonl'), JSON.stringify(out) + '\n');
+            if (process.env.CLAUDE_ENV_FILE) fs.appendFileSync(process.env.CLAUDE_ENV_FILE, "export ZK_PROBE='ok'\n");
+          });
+          '@ | Set-Content -Encoding utf8 "$dir\hook.js"
+          $node = (Get-Command node).Source
+          $h = @{ hooks = @{
+            SessionStart = @(@{ hooks = @(@{ type = 'command'; command = $node; args = @("$dir\hook.js", 'SessionStart-args'); onFailure = 'continue' }, @{ type = 'command'; command = "`"$($node -replace '\\','/')`" `"$($dir -replace '\\','/')/hook.js`" SessionStart-shell" }) })
+            UserPromptSubmit = @(@{ hooks = @(@{ type = 'command'; command = 'node'; args = @("$dir\hook.js", 'UserPromptSubmit-args') }) }) } }
+          $h | ConvertTo-Json -Depth 9 | Set-Content -Encoding utf8 "$dir\.claude\settings.local.json"
+          if ('${{ matrix.gitbash }}' -eq '没有') {
+            Rename-Item 'C:\Program Files\Git' 'C:\Program Files\Git-off'
+            $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch '\\Git\\|msys|mingw|cygwin' }) -join ';'
+          }
+          "bash：" + ((Get-Command bash -All -ErrorAction SilentlyContinue | ForEach-Object Source) -join '、')
+          "你好，第一句" | & $claude -p --output-format stream-json --verbose --include-hook-events 2>&1 | ForEach-Object { "$_".Substring(0, [Math]::Min(900, "$_".Length)) } | Select-Object -First 14
+          echo "=== 钩子收到的"; Get-Content "$dir\out.jsonl" -Encoding utf8 -ErrorAction SilentlyContinue
+          echo "=== 对话记录"; Get-ChildItem "$env:USERPROFILE\.claude\projects" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 12 -ExpandProperty FullName
