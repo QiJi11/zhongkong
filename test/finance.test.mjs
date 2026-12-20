@@ -322,7 +322,7 @@ test('两份交稿的字段、字数、心情、引用、建议顺序及图下�
   }
 });
 
-test('额度每小时认领一次：只在 Claude 真有用量时探测，探针关掉钩子、到期杀掉、挂住和重启不重起；Codex 按数据时间只记一次', async (t) => {
+test('额度每小时认领一次：只在 Claude Code 真有用量时探测，探针关掉钩子、到期杀掉、挂住和重启不重起；Codex 按数据时间只记一次', async (t) => {
   const f = await setup(t);
   const file = path.join(f.C.STATE, 'usage-claude.json');
   const before = { model: '本机配置', contexts: { 甲: { session: 's', size: 500 } }, updated: 1, rate_limits: {} };

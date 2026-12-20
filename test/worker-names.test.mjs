@@ -26,7 +26,7 @@ function page(jobs, events = []) {
   for (const file of ['app.js', 'monitor.js', 'now.js']) {
     run(readFileSync(new URL('../app/public/' + file, import.meta.url), 'utf8'));
   }
-  run("Object.assign(S, { jobs, roles, engines: { codex: { label: 'Codex' }, gemini: { label: 'Gemini' } } }); T.project = project.name; MON.events = events;");
+  run("Object.assign(S, { jobs, roles, engines: { codex: { label: 'Codex' }, gemini: { label: 'Antigravity' } } }); T.project = project.name; MON.events = events;");
   return run;
 }
 
@@ -35,33 +35,33 @@ test('接替只看 coveringFor，实际工作的人、接替的位子和换人�
   assert.notEqual(run('jobWorker(jobs[0]).id'), 'temp');
   assert.equal(run('jobWorker(jobs[0]).engine'), 'gemini');
   assert.equal(run('seatRole(jobs[0]).id'), 'backend');
-  assert.equal(run('jobWorkerName(jobs[0]) + coverText(jobs[0])'), '替班（Gemini）接替后端大师');
+  assert.equal(run('jobWorkerName(jobs[0]) + coverText(jobs[0])'), '替班（Antigravity）接替后端大师');
   assert.equal(run('jobKindText(jobs[0])'), '写代码（接替后端大师）');
-  assert.equal(run('handText(jobs[0])'), '后端大师的任务由替班（Gemini）接替（Codex 额度用完了，换替班（Gemini）接着做）');
+  assert.equal(run('handText(jobs[0])'), '后端大师的任务由替班（Antigravity）接替（Codex 额度用完了，换替班（Antigravity）接着做）');
   assert.equal(run("handText({ ...jobs[0], substituteFor: null, kind: 'claude' })"), '后端大师的任务由替班接替');
   assert.equal(run('jobWorkerName({ ...jobs[0], coveringFor: null })'), '后端大师');
   assert.equal(run('memberStatus(roles[1], project).text'), '空闲');
   assert.equal(run('memberStatus(roles[0], project).cls'), 'busy');
-  assert.match(run('memberStatus(roles[0], project).text'), /^替班（Gemini）顶班 · 核对结果 · /);
+  assert.match(run('memberStatus(roles[0], project).text'), /^替班（Antigravity）顶班 · 核对结果 · /);
   run("jobs[1].status = 'running'");
-  assert.match(run('memberStatus(roles[0], project).text'), /^2 项外派任务 · 替班（Gemini）顶班/);
+  assert.match(run('memberStatus(roles[0], project).text'), /^2 项外派任务 · 替班（Antigravity）顶班/);
   assert.equal(run('memberStatus(roles[1], project).cls'), '');
 });
 
 test('派活、提交、采纳和任务进程使用实际干活的人，旧事件保留原来的人', () => {
   const run = page([cover, { ...original }]);
   assert.equal(run("eventLine({ event: 'dispatch', job: 'b', text: '核对结果' }).text"), '接替后端大师 · 核对结果');
-  assert.equal(run("eventLine({ event: 'dispatch', job: 'b', text: '核对结果' }, true).text"), '→ 替班（Gemini）（接替后端大师）：核对结果');
-  assert.equal(run("eventLine({ event: 'return', job: 'b' }).who.name"), '替班（Gemini）');
+  assert.equal(run("eventLine({ event: 'dispatch', job: 'b', text: '核对结果' }, true).text"), '→ 替班（Antigravity）（接替后端大师）：核对结果');
+  assert.equal(run("eventLine({ event: 'return', job: 'b' }).who.name"), '替班（Antigravity）');
   assert.equal(run("eventLine({ event: 'return', role: roles[0] }).who.id"), 'backend');
-  assert.equal(run("eventLine({ event: 'adopt', job: 'b' }).text"), '采纳了替班（Gemini）（接替后端大师）的改动');
+  assert.equal(run("eventLine({ event: 'adopt', job: 'b' }).text"), '采纳了替班（Antigravity）（接替后端大师）的改动');
   const process = () => run("processSteps({ id: 't20', status: 'done' }).map(s => s.what)").join('\n');
-  assert.match(process(), /派给替班（Gemini）（接替后端大师）：写代码/);
-  assert.match(process(), /替班（Gemini）在写代码/);
+  assert.match(process(), /派给替班（Antigravity）（接替后端大师）：写代码/);
+  assert.match(process(), /替班（Antigravity）在写代码/);
   run("jobs[0] = { ...jobs[0], status: 'failed', quota: { reason: '周期额度用完了' } }");
   // 顶班单本身额度用完：主语写被顶的原职位，额度是哪一家的放在后面
-  assert.match(process(), /后端大师的 Gemini 周期额度用完了，其他工具均不可用，已暂停等待/);
-  assert.equal(run("eventLine({ event: 'return', job: 'b', status: 'failed' }).text"), '后端大师的 Gemini 周期额度用完了，没做完');
+  assert.match(process(), /后端大师的 Antigravity 周期额度用完了，其他工具均不可用，已暂停等待/);
+  assert.equal(run("eventLine({ event: 'return', job: 'b', status: 'failed' }).text"), '后端大师的 Antigravity 周期额度用完了，没做完');
 });
 
 test('派活单开头已经写了任务号时，动态句尾不再重复；动态里的 Markdown 记号去掉', () => {
@@ -132,7 +132,7 @@ test('现在页过滤日常对话，全部动态保留；接替任务的结束�
   assert.equal(run("feedItems(events, 20, importantEvent).map(x => x.e.event).join()"), 'permission,dispatch');
   assert.equal(run('feedItems(events, 20).length'), events.length);
   const n = jobNotice({ ...cover, status: 'done', task: '核对结果' }, undefined, { roles });
-  assert.equal(n.title, '甲 · 替班（Gemini）（接替后端大师）写完了「核对结果」');
+  assert.equal(n.title, '甲 · 替班（Antigravity）（接替后端大师）写完了「核对结果」');
   assert.equal(n.sender, 'temp');
 });
 
@@ -141,7 +141,7 @@ test('动态、任务进程和外派记录保留网络重试时间，接替时�
   const run = page([{ ...cover, status: 'failed', networkError: true, retrying: true, netRetryAt: 1, statusNote: note }]);
   assert.equal(run('jobStatus(jobs[0]).text'), note);
   assert.equal(run("eventLine({ event: 'return', job: 'b', netRetryNote: jobs[0].statusNote }).text"), note);
-  assert.equal(run("eventLine({ event: 'return', job: 'b', netRetryNote: jobs[0].statusNote }).who.name"), '替班（Gemini）');
+  assert.equal(run("eventLine({ event: 'return', job: 'b', netRetryNote: jobs[0].statusNote }).who.name"), '替班（Antigravity）');
   assert.ok(run("processSteps({ id: 't20' }).map(s => s.what)").some(s => s.includes('替班') && s.includes(note)));
   assert.equal(run("dispatchCards(jobs).running[0].j.id"), 'b');
 });
@@ -189,7 +189,7 @@ test('动态、换人预览、侧边栏和通知按实际工具选图，顶班�
     const { roles, roleAvatars, avatarLibrary, jobs } = (await request('/api/state')).body;
     run(`Object.assign(S, ${JSON.stringify({ roles, roleAvatars, avatarLibrary, jobs })})`);
     const sub = run("eventLine({ event: 'dispatch', job: 'b' }).to");
-    assert.equal(sub.name, '小时工（Gemini）');
+    assert.equal(sub.name, '小时工（Antigravity）');
     assert.equal(sub.faceUrl, '/avatars/' + tempFile);
     assert.equal(run("jobWorker({ ...jobById('b'), kind: 'claude' }).faceUrl"), '/avatars/ai-claude-temp.webp');
     const worker = run("eventLine({ event: 'return', job: 'gm-override' }).who");
@@ -223,7 +223,7 @@ function memberPage(jobs, initPage = 'project', setup = '') {
     page = ${JSON.stringify(initPage)};
     S.roles = [roles[0], { ...roles[1], mode: 'self', name: '小时工' }];
     S.projects = [project, { name: '乙', state: 'idle' }]; current = project.name;
-    S.engines.claude = { label: 'Claude' };
+    S.engines.claude = { label: 'Claude Code' };
     const CSS = { escape: x => x }, innerHeight = 800;
     class ResizeObserver { observe() {} }
     const MutationObserver = ResizeObserver;
@@ -287,15 +287,15 @@ test('成员弹窗的在做和最近提交归原职位，小时工保留自己�
     { ...cover, id: 'd', kind: 'claude', status: 'done', ended: minutesAgo(2) },
     { ...cover, id: 'e', project: '乙' }, original]);
   const [work, , recent] = open('backend');
-  assert.match(work, /小时工（Gemini）顶班/);
+  assert.match(work, /小时工（Antigravity）顶班/);
   assert.match(work, /核对结果/);
-  assert.match(recent, /小时工（Gemini）顶班/);
+  assert.match(recent, /小时工（Antigravity）顶班/);
   assert.match(recent, /小时工顶班/);
   const [ownWork, stats, ownRecent] = open('temp');
   assert.match(ownWork, /主控分担/);
   assert.match(ownRecent, /整理说明/);
   assert.doesNotMatch(ownWork + ownRecent, /核对结果|顶班|接替/);
-  assert.match(stats, /本项目最近 4 次外派中顶班 3 次（Gemini 2、Claude 1）/);
+  assert.match(stats, /本项目最近 4 次外派中顶班 3 次（Claude Code 1、Antigravity 2）/);
   assert.doesNotMatch(memberPage([original])('temp')[1], /顶班 \d+ 次/);
 });
 
@@ -308,7 +308,7 @@ test('全局页成员弹窗按全部项目汇总，外派带项目名且顶班�
   assert.match(work, /乙 · /);
   assert.match(work, /修导航/);
   const [, stats] = open('temp');
-  assert.match(stats, /最近 5 次外派中顶班 4 次（Gemini 3、Claude 1）/);
+  assert.match(stats, /最近 5 次外派中顶班 4 次（Claude Code 1、Antigravity 3）/);
   assert.doesNotMatch(stats, /本项目/);
 });
 
@@ -349,7 +349,7 @@ test('全局页成员弹窗：后端大师名下有进行中任务、没有外�
   assert.deepEqual(compare(open, 'temp').work, [['甲/t9']], '小时工自己名下的只列一次');
   // 外派正在做这件任务：只在外派那一段列一次
   const running = compare(memberPage([{ ...cover, project: '乙' }], 'overview', overviewDoing(task, own)), 'backend');
-  assert.match(running.line, /^乙 · 小时工（Gemini）顶班 · 核对结果/);
+  assert.match(running.line, /^乙 · 小时工（Antigravity）顶班 · 核对结果/);
   assert.deepEqual(running.work, [['乙/t20']]);
 });
 

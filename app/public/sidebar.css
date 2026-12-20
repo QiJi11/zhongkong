@@ -800,7 +800,7 @@ button.sb-wait:hover {
 .sb-quota {
   width: 100%;
   display: grid;
-  grid-template-columns: 52px 1fr minmax(36px, auto);
+  grid-template-columns: minmax(82px, max-content) minmax(0, 1fr) minmax(36px, auto);
   align-items: center;
   gap: 4px 8px;
   padding: 6px;

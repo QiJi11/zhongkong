@@ -250,7 +250,9 @@ function shortPath(p) {
 }
 
 // ---------- 职位和头像 ----------
-const ENGINE_NAME = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+const ENGINE_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity' };
+const engineOrder = Object.keys(ENGINE_NAME);
+const byEngine = (a, b) => engineOrder.indexOf(a) - engineOrder.indexOf(b);
 // 紧急会议：默认 5 席已经代表了的职位（模型按会议设置跑）、不参会的职位（小时工、秘书）。会议室和团队页共用，和 lib/meeting.mjs 的席位一致
 const MEETING_COVERED = new Set(['designer', 'editor', 'backend', 'ideas', 'reviewer', 'checker', 'pm']);
 const MEETING_NO_JOIN = new Set(['temp', 'secretary']);
@@ -1308,7 +1310,7 @@ function renderEngines() {
     return `${d.getMonth() + 1}月${d.getDate()}日 ${hm(d)} 的数据`;
   };
   // 一个窗口一行：「5 小时  47%  · 约 13:20 恢复」。窗口名和百分比不拆开，放不下时只在恢复时间前面换行
-  // later：已过恢复时间的窗口什么时候会有新数（Gemini 是后台定时读的，别家要用一次）
+  // later：已过恢复时间的窗口什么时候会有新数（Antigravity 是后台定时读的，别家要用一次）
   const quotaLine = (w, label, later, stale) => {
     if (w?.reset)
       return h('div', { class: 'eq', title: `${label}额度已过恢复时间，${later}` }, nowrap(h('span', { class: 'ew', text: label }), h('b', { text: '已恢复' })), h('span', { class: 'er', text: '· ' + later }));
@@ -1421,7 +1423,7 @@ function memberStatus(r, p, all = false) {
   // 这一家额度用完、在冷却：派给这个职位的活会自动换小时工接替
   const cool = S.cooldowns?.[r.engine];
   if (cool && !r.main) return { cls: 'needs', text: `额度用完 · 约 ${Math.max(1, Math.ceil((cool.until - Date.now()) / 60000))} 分钟后恢复（${tempName()}接替）` };
-  // 额度快用完：已经安排了顶班就写小时工在顶；还没安排就提醒（主控兼任的 Claude 职位换不了人，不写）
+  // 额度快用完：已经安排了顶班就写小时工在顶；还没安排就提醒（主控兼任的 Claude Code 职位换不了人，不写）
   const hhmm = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
   const cov = S.covers?.[r.id];
   if (cov && !S.pauses?.[cov.engine]?.paused) return { cls: '', text: `${standIn(cov.engine)}顶班中 · 约 ${hhmm(cov.until)} 换回来` };
@@ -1717,7 +1719,7 @@ function renderJobs() {
       const meta = [jobWorkerName(j), coverText(j), all && j.project, j.status === 'running' ? dur(j.started) : j.status === 'queued' ? '排队中' : ago(j.ended || j.started)].filter(Boolean).join(' · ');
       return h(
         'li',
-        { class: networkNote(j) ? 'job-row network-retry' : 'job-row', onclick: () => openJob(j.id), title: '点击查看详情' },
+        { class: 'job-row' + (isCover(j) ? ' cover' : '') + (networkNote(j) ? ' network-retry' : ''), onclick: () => openJob(j.id), title: '点击查看详情' },
         avatar(jobWorker(j)),
         h('div', { class: 'jt', text: firstLine(j.title || j.task, 60) }),
         h('div', { class: 'jm', text: meta, title: meta }),
@@ -1947,10 +1949,10 @@ function toolText(tool, input) {
 }
 const errText = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.map((x) => x?.text || '').join(' ') : v?.message || '');
 const LOG_ERR_FALLBACK = '执行出错（可切到「原始日志」查看详情）';
-// 简洁视图：Claude（stream-json）、Codex（item.*）、Gemini（step_update）三家的记录写成同一种中文说法；不认识的事件不显示
+// 简洁视图：Claude Code（stream-json）、Codex（item.*）、Antigravity（step_update）三家的记录写成同一种中文说法；不认识的事件不显示
 function prettyLog(raw) {
   const out = [];
-  const tools = new Map(); // Claude 的工具调用号 → 这一步的说法（出错时用）
+  const tools = new Map(); // Claude Code 的工具调用号 → 这一步的说法（出错时用）
   let say = null;
   const talk = (t) => {
     if (say) say[1] += t;
@@ -1974,7 +1976,7 @@ function prettyLog(raw) {
     if (!o || typeof o !== 'object') continue;
     const type = String(o.type || o.event || '');
     const item = o.item || {};
-    // Gemini：开始、结束、每一步
+    // Antigravity：开始、结束、每一步
     if (o.event === 'init') {
       out.push(['meta', `会话开始${o.init?.model ? '：' + prettyModel(o.init.model) : ''}`]);
       say = null;
@@ -2001,7 +2003,7 @@ function prettyLog(raw) {
       say = null;
       continue;
     }
-    // Claude：助手说的话和工具调用、工具出错、开始和结束
+    // Claude Code：助手说的话和工具调用、工具出错、开始和结束
     if (type === 'system') {
       if (o.subtype === 'init') out.push(['meta', `会话开始${o.model ? '：' + prettyModel(o.model) : ''}`]);
       continue;

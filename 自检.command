@@ -1,5 +1,5 @@
 #!/bin/bash
-# 中控自检：用很短的问题分别叫一次 Claude、Codex（写/审两个模型）、Gemini，确认都能用。
+# 中控自检：用很短的问题分别叫一次 Claude Code、Codex（写/审两个模型）、Antigravity，确认都能用。
 # 每家都会用掉一点点额度。结果写到 state/selfcheck-report.txt。
 cd "$(dirname "$0")" || exit 1
 ZK="$(pwd)"
@@ -35,14 +35,14 @@ say ""
 TMPD="$(mktemp -d)"
 cd "$TMPD" || exit 1
 
-run 150 "Claude（$CM）" "$CLAUDE" -p "只回复两个字：收到" --model "$CM"
+run 150 "Claude Code（$CM）" "$CLAUDE" -p "只回复两个字：收到" --model "$CM"
 run 30 "codex exec 的参数" "$CODEX" exec --help
 run 30 "codex exec resume 的参数" "$CODEX" exec resume --help
 run 240 "Codex 写代码模型（$CW）" "$CODEX" exec --skip-git-repo-check --sandbox read-only --json -m "$CW" "只回复两个字：收到"
 run 240 "Codex 审查模型（$CR）" "$CODEX" exec --skip-git-repo-check --sandbox read-only -m "$CR" "只回复两个字：收到"
 run 30 "agy 的参数" "$AGY" --help
 run 60 "agy 可用模型" "$AGY" models
-run 240 "Gemini（$GM）" "$AGY" -p "只回复两个字：收到" --output-format stream-json --model "$GM"
+run 240 "Antigravity（$GM）" "$AGY" -p "只回复两个字：收到" --output-format stream-json --model "$GM"
 
 cd "$ZK" && rm -rf "$TMPD" "$OUT"
 printf '\n自检完成，结果在：%s\n回到 Claude 对话里说一声「自检好了」，我来看结果、调整设置。\n按回车关闭这个窗口。' "$R"

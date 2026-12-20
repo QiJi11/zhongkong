@@ -1,5 +1,6 @@
 // 报表页文字格式化（M7：5 位以上裸整数换成「万」并补齐中英文/数字空格）与本批前端文件术语统一检查
 import test from 'node:test';
+import { ENGINE_NAME } from '../lib/core.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,6 +11,7 @@ const REPO = fileURLToPath(new URL('..', import.meta.url));
 
 function loadReportPolish() {
   const ctx = vm.createContext({
+    ENGINE_NAME,
     document: { querySelectorAll: () => [] },
     $: () => ({ addEventListener() {} }),
     views: {},
@@ -23,7 +25,7 @@ test('报表文字格式化：5 位以上裸整数换「万」并补空格，年
 
   // 两句走查原话
   assert.equal(polishCopy('Codex额度触顶100%，白花171634用量'), 'Codex 额度触顶 100%，白花 17.2 万用量');
-  assert.equal(polishCopy('20点那一波，Claude用量冲到1166527'), '20 点那一波，Claude 用量冲到 116.7 万');
+  assert.equal(polishCopy('20点那一波，Claude Code用量冲到1166527'), '20 点那一波，Claude Code 用量冲到 116.7 万');
 
   // 年份、时间、百分比、小数、单号里的数字不换单位
   assert.equal(polishCopy('2026年12月16日，20:30开始，同比+100%'), '2026 年 12 月 16 日，20:30 开始，同比+100%');
@@ -37,7 +39,11 @@ test('报表文字格式化：5 位以上裸整数换「万」并补空格，年
   assert.equal(polishCopy('9999次正常，10000次起换万，12345点不开会'), '9999 次正常，1.0 万次起换万，12345 点不开会');
 
   // 中英文名之间补空格；已格式化的文本保持幂等
-  assert.equal(polishCopy('用Gemini和Codex跑了100000'), '用 Gemini 和 Codex 跑了 10.0 万');
+  const spaced = '用 Claude Code 和 Codex、Antigravity 跑了 10.0 万';
+  assert.equal(polishCopy('用Claude Code和Codex、Antigravity跑了100000'), spaced);
+  assert.equal(polishCopy(spaced), spaced);
+  assert.equal(polishCopy('旧报表里Claude和Gemini的用量'), '旧报表里 Claude 和 Gemini 的用量');
+  assert.equal(polishCopy('用Antigravity和Codex跑了100000'), '用 Antigravity 和 Codex 跑了 10.0 万');
   assert.equal(polishCopy('Codex 额度触顶 100%，白花 17.2 万用量'), 'Codex 额度触顶 100%，白花 17.2 万用量');
   assert.equal(polishCopy(''), '');
   assert.equal(polishCopy(null), '');
@@ -70,6 +76,7 @@ function reportPage(post) {
   const posts = [], messages = [];
   const bar = {}, body = { dataset: {}, classList: { add() {}, remove() {} } };
   const ctx = vm.createContext({
+    ENGINE_NAME,
     page: 'report', views: {}, enc: encodeURIComponent,
     Date: class extends Date { static now() { return now; } },
     document: { querySelectorAll: () => [], querySelector: () => null },

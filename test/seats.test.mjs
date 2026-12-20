@@ -31,7 +31,7 @@ const fakeAgy = (calls) => [
   "  while (!fs.existsSync(process.argv[1] + '.go') && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);",
   "}",
   "if (args.includes('accept-edits')) {",
-  "  fs.appendFileSync('gm.txt', 'Gemini 写的\\n');",
+  "  fs.appendFileSync('gm.txt', 'Antigravity 写的\\n');",
   "  out({ event: 'step_update', step_update: { step_index: 1, state: 'DONE', step_type: 'tool', tool_name: 'write_to_file', tool_info: { parameters: { TargetFile: process.cwd() + '/gm.txt' } } } });",
   '}',
   "out({ event: 'result', result: { response: '## 改了什么\\n- gm.txt：写好了\\n## 测试结果\\n没跑，验收时请跑：node --test\\n## 没做完 / 拿不准的地方\\n无' } });",
@@ -93,7 +93,7 @@ async function setup(t, more = {}) {
   return { ...f, git, R, calls, settled, idOf, promptOf, argOf, real };
 }
 
-test('三家的工作方式一样（Claude 多一个主控处理），只读按工作方式算，每个组合都有名字', async (t) => {
+test('三家的工作方式一样（Claude Code 多一个主控处理），只读按工作方式算，每个组合都有名字', async (t) => {
   const { C } = await fixture(t);
   const { claude, codex, gemini } = C.ENGINES;
   assert.equal(claude.modes[0], 'self');
@@ -106,18 +106,18 @@ test('三家的工作方式一样（Claude 多一个主控处理），只读按�
       if (mode !== 'self') assert.ok(C.JOB_LABEL[`${engine}:${mode}`], `${engine}:${mode} 没有名字`);
     }
   }
-  assert.equal(C.JOB_LABEL['gemini:write'], 'Gemini 写代码');
+  assert.equal(C.JOB_LABEL['gemini:write'], 'Antigravity 写代码');
   // 存职位表时新组合都留得住
   C.saveRoles([...C.loadRoles(), { id: 'x1', name: '方案员', engine: 'codex', mode: 'plan' }, { id: 'x2', name: '复审', engine: 'claude', mode: 'review' }]);
   assert.deepEqual([C.findRole('方案员').mode, C.findRole('复审').mode], ['plan', 'review']);
 });
 
-test('前端大师（Gemini 写代码）：隔离副本、gm- 单号、挂任务；accept-edits 加权限、不加 --add-dir；续接参数一样；zk wait 有下一步，zk adopt 能合并', async (t) => {
+test('前端大师（Antigravity 写代码）：隔离副本、gm- 单号、挂任务；accept-edits 加权限、不加 --add-dir；续接参数一样；zk wait 有下一步，zk adopt 能合并', async (t) => {
   const { C, zk, project, calls, settled, idOf, promptOf, argOf, real } = await setup(t);
   C.addTask('甲', { title: '写页面', who: '前端大师' });
   assert.equal(C.loadTasks('甲').tasks[0].who, 'frontend', '按名字认得');
   const out = zk(['role', '前端大师', project, '写个页面', '--task', 't1']);
-  assert.match(out, /已派出：前端大师（Gemini 写代码）/);
+  assert.match(out, /已派出：前端大师（Antigravity 写代码）/);
   const id = idOf(out);
   assert.match(id, /^gm-/);
   assert.deepEqual(C.loadTasks('甲').tasks[0].jobs, [id]);
@@ -163,11 +163,11 @@ test('前端大师（Gemini 写代码）：隔离副本、gm- 单号、挂任务
   await settled(direct.id);
 
   zk(['adopt', next.id, '前端大师写的页面']);
-  assert.equal(fs.readFileSync(path.join(project, 'gm.txt'), 'utf8'), 'Gemini 写的\nGemini 写的\n');
+  assert.equal(fs.readFileSync(path.join(project, 'gm.txt'), 'utf8'), 'Antigravity 写的\nAntigravity 写的\n');
   assert.equal(fs.existsSync(job.worktree), false);
 });
 
-test('Gemini 只读的单都带 --mode plan：直接派的、顶别家只读位子的', async (t) => {
+test('Antigravity 只读的单都带 --mode plan：直接派的、顶别家只读位子的', async (t) => {
   const { C, R, zk, project, calls, settled, idOf, promptOf, argOf } = await setup(t);
   const ask = await settled(idOf(zk(['gemini', 'ask', project, '问一句'])));
   R.setCover('research', { engine: 'gemini', from: 'codex', until: Date.now() + 3600000, reason: '它的 5 小时额度已用 90%', by: 'user' });
@@ -183,7 +183,7 @@ test('Gemini 只读的单都带 --mode plan：直接派的、顶别家只读位�
   assert.ok(promptOf(second).includes('# 本次：只读调研（接替，只读）'));
 });
 
-test('写代码的位子三家都能顶：Codex 顶前端大师用 workspace-write、在隔离副本里改；Gemini 顶后端大师不再报错', async (t) => {
+test('写代码的位子三家都能顶：Codex 顶前端大师用 workspace-write、在隔离副本里改；Antigravity 顶后端大师不再报错', async (t) => {
   const { C, R, zk, project, calls, settled, idOf, argOf, real } = await setup(t);
   const rec = R.startCover(C.findRole('backend'), 'gemini', { usage: {} });
   assert.deepEqual([rec.engine, rec.from], ['gemini', 'codex']);
@@ -202,11 +202,11 @@ test('写代码的位子三家都能顶：Codex 顶前端大师用 workspace-wri
   assert.ok(call.args.includes('sandbox_mode="workspace-write"'));
   const prompt = call.args.at(-1);
   assert.ok(prompt.includes('# 写代码、审查、调研的规则') && prompt.includes('只有能跑命令的写代码单用这一节') && prompt.includes('# 顶班说明') && prompt.includes('# 本次：写代码（接替）'));
-  assert.ok(!/^# .*(Codex|Claude|Gemini)/m.test(prompt.split('\n---\n')[0]), '规矩的标题里不点名哪一家');
+  assert.ok(!/^# .*(Claude Code|Codex|Antigravity)/m.test(prompt.split('\n---\n')[0]), '规矩的标题里不点名哪一家');
   assert.deepEqual(job.changes, ['?? cx.txt']);
 });
 
-test('写代码的额度用完：默认先换 Gemini 在同一个副本里接着写；候选按 writeOrder，去掉自己那家和冷却中的', async (t) => {
+test('写代码的额度用完：默认先换 Antigravity 在同一个副本里接着写；候选按 writeOrder，去掉自己那家和冷却中的', async (t) => {
   const { C, R, zk, project, calls, settled, idOf, promptOf, argOf, real } = await setup(t, { failover: { enabled: true } });
   const later = Date.now() + 60000;
   assert.deepEqual(C.loadConfig().failover.writeOrder, ['gemini', 'codex', 'claude']);
@@ -226,10 +226,10 @@ test('写代码的额度用完：默认先换 Gemini 在同一个副本里接着
   assert.equal(argOf(call, '--mode'), 'accept-edits');
   assert.ok(!call.args.includes('--add-dir'));
   for (const s of ['不能跑命令时写代码的规矩', '# 接替说明', '?? half.txt', '# 本次：写代码（接替）']) assert.ok(promptOf(call).includes(s), '提示词里没有：' + s);
-  assert.match(zk(['wait', id]), new RegExp(`换 Gemini 接着做`));
+  assert.match(zk(['wait', id]), new RegExp(`换 Antigravity 接着做`));
 });
 
-test('Gemini 碰到被拦下的权限整单停下：标失败、原因是人话，不当成额度用完', async (t) => {
+test('Antigravity 碰到被拦下的权限整单停下：标失败、原因是人话，不当成额度用完', async (t) => {
   const { C, R, zk, project, settled, idOf } = await setup(t, { failover: { enabled: true } });
   assert.equal(geminiAbort(JETSKI('command')), '想跑命令被拦下了');
   assert.equal(geminiAbort(JETSKI('write_file')), '想改隔离副本以外的文件，被拦下了，这一单停了；副本里已经改的还在');
@@ -353,7 +353,7 @@ test('extraArgs 的单横线长选项也去掉（agy 是 Go 风格解析）：�
   assert.ok(write.warnings.some((x) => x.includes('「-add-dir /x」') && x.includes('「-mode=auto」') && x.includes('「-y」')), write.warnings.join('\n'));
 });
 
-test('续接也带上技能一节：Gemini 写代码的单 resume 时加 --skill，实际的提示词里有那个技能的说明', async (t) => {
+test('续接也带上技能一节：Antigravity 写代码的单 resume 时加 --skill，实际的提示词里有那个技能的说明', async (t) => {
   const { C, zk, project, calls, settled, idOf, promptOf } = await setup(t);
   fs.mkdirSync(path.join(C.SKILLS, 'demo'), { recursive: true });
   fs.writeFileSync(path.join(C.SKILLS, 'demo', 'SKILL.md'), '---\nname: 演示技能\ndescription: 演示用的技能说明\n---\n');
@@ -365,7 +365,7 @@ test('续接也带上技能一节：Gemini 写代码的单 resume 时加 --skill
   assert.ok(prompt.includes('演示用的技能说明') && prompt.includes(path.join(C.SKILLS, 'demo', 'SKILL.md')), prompt);
 });
 
-test('别的组合也能派：Codex 出方案（只读沙箱）、Claude 审查（只读工具，交回 json）', async (t) => {
+test('别的组合也能派：Codex 出方案（只读沙箱）、Claude Code 审查（只读工具，交回 json）', async (t) => {
   const { C, zk, project, calls, settled, idOf, promptOf, argOf } = await setup(t);
   C.saveRoles([...C.loadRoles(), { id: 'cxplan', name: '方案员', engine: 'codex', mode: 'plan', model: 'cx-plan-model', effort: 'low' },
     { id: 'ccreview', name: '复审', engine: 'claude', mode: 'review', model: 'claude-review' }]);
@@ -533,7 +533,7 @@ test('两个窗口：A 先打开职位弹窗，B 改了模型存好，A 只改�
   assert.deepEqual(st.roles.map(clean).map((r) => r.desc), C.readJSON(C.ROLES_FILE).map((r) => r.desc));
 });
 
-test('开会时 Gemini 的席位也带 readSettings：plan 模式下想跑一次命令不会让这次发言整个停掉', () => {
+test('开会时 Antigravity 的席位也带 readSettings：plan 模式下想跑一次命令不会让这次发言整个停掉', () => {
   const cfg = CORE.loadConfig();
   const { args } = commandFor({ engine: 'gemini', model: 'gemini-4-neon-high' }, { text: '发言', images: [] }, cfg);
   const at = (f) => args[args.indexOf(f) + 1];
@@ -552,7 +552,7 @@ test('--engine 保留职位、职责和技能，按实际引擎与工作方式�
   const before = C.readText(C.ROLES_FILE);
   const cfg = C.loadConfig();
   const out = zk(['role', '后端大师', '.', '改文件', '--engine', 'gemini']);
-  assert.match(out, /已派出：后端大师（这一单换 Gemini 做，Gemini 写代码跑不了命令，测试由主控验收时跑）/);
+  assert.match(out, /已派出：后端大师（这一单换 Antigravity 做，Antigravity 写代码跑不了命令，测试由主控验收时跑）/);
   const write = await settled(idOf(out));
   assert.deepEqual([write.kind, write.mode, write.model, write.effort, write.engineOverride, write.role.id, write.assignedSkills],
     ['gemini', 'write', cfg.gemini.model, undefined, true, 'backend', ['demo']]);
@@ -611,7 +611,8 @@ test('三家 × 七种外派方式逐一检查真实命令参数和模型，三�
     if (review) {
       assert.ok(jobs.every((j) => C.readText(j.diffFile).includes('供审查')));
       const waited = zk(['wait', ...ids]);
-      assert.deepEqual([...waited.matchAll(/^===== 审查官 · (\w+) · (\S+) =====$/gm)].map((m) => m[2]), ids);
+      assert.deepEqual([...waited.matchAll(/^===== 审查官 · (.+?) · (\S+) =====$/gm)].map((m) => [m[1], m[2]]),
+        [['Antigravity', gm.id], ['Claude Code', cc.id], ['Codex', cx.id]]);
       assert.equal((waited.match(/^接下来：/gm) || []).length, 1);
     }
   }
@@ -635,7 +636,7 @@ test('--engines 两份写代码挂同一任务，第一份交回时仍在做，�
   assert.equal(task().status, 'review');
   assert.equal(zk(['wait', a.id]), zk(['result', a.id]));
   const waited = zk(['wait', ...ids]);
-  assert.ok(waited.indexOf('后端大师 · Codex') < waited.indexOf('后端大师 · Gemini'));
+  assert.ok(waited.indexOf('后端大师 · Codex') < waited.indexOf('后端大师 · Antigravity'));
   assert.match(waited, /## 结论[\s\S]*## 改了什么/);
   assert.equal(waited.match(/^接下来：/gm).length, 1);
   assert.match(waited, /几份都交回了.*有分歧.*只采纳一份.*zk discard/);
@@ -651,8 +652,8 @@ test('指定引擎的错误一次拦下，没派出工单也不留工作树', as
   for (const [who, flags, re, extra] of [
     ['项目经理', ['--engine', 'codex'], /主控自己/],
     ['后端大师', ['--engine', 'unknown'], /引擎名/],
-    ['后端大师', ['--engine', 'gemini'], /Gemini 已停用/],
-    ['后端大师', ['--engines', 'codex,gemini'], /Gemini 已停用/],
+    ['后端大师', ['--engine', 'gemini'], /Antigravity 已停用/],
+    ['后端大师', ['--engines', 'codex,gemini'], /Antigravity 已停用/],
     ['后端大师', ['--engines', 'codex,claude', '--engine', 'codex'], /不能和/],
     ['后端大师', ['--engines', 'codex,claude', '--model', 'xx'], /不能和/],
     ['后端大师', ['--engines', 'codex,codex'], /不能重复/],
@@ -702,7 +703,7 @@ test('两份审查各有改动文件，wait 按顺序打印并只给一次对照
   assert.notEqual(a.diffFile, b.diffFile);
   assert.equal(C.readText(a.diffFile), C.readText(b.diffFile));
   const waited = zk(['wait', ...ids]);
-  assert.match(waited, /审查官 · Claude[\s\S]*审查官 · Codex/);
+  assert.match(waited, /审查官 · Claude Code[\s\S]*审查官 · Codex/);
   for (const line of [/^接下来：/gm, /几份都交回了/g]) assert.equal(waited.match(line).length, 1);
   assert.equal(waited.match(/----- 回复 -----/g).length, 2);
 });
@@ -721,7 +722,7 @@ test('接替优先避开同批另一家，没有别家可选时 wait 写清不�
     const out = zk(['wait', ...ids]);
     assert.match(out, /中途换过人/);
     if (alt) assert.doesNotMatch(out, /不算两家对照/);
-    else assert.match(out, /这几份最后都是 Gemini 做的，不算两家对照/);
+    else assert.match(out, /这几份最后都是 Antigravity 做的，不算两家对照/);
   }
 });
 
@@ -734,7 +735,7 @@ test('多家派活预检命令和任务号，失败不留半批单或分支', as
   fs.chmodSync(path.join(home, 'fake-agy'), 0o644);
   const result = dispatch();
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Gemini 的命令.*不能执行/);
+  assert.match(result.stderr, /Antigravity 的命令.*不能执行/);
   assert.equal(C.loadTasks('甲').tasks[0].status, 'todo');
   assert.deepEqual(C.readJobs(), []);
   assert.equal(git('branch', '--list', 'zk/*'), '');
@@ -767,7 +768,7 @@ test('同批另一份排队时任务保持进行中，后启动的看不到第�
   }
 });
 
-test('Claude 和 Gemini 续接到第 3 次也认 --force 开关，旧单没有轮次从零开始', async (t) => {
+test('Claude Code 和 Antigravity 续接到第 3 次也认 --force 开关，旧单没有轮次从零开始', async (t) => {
   const { C, zk, home, env, project, settled, idOf } = await setup(t);
   for (const engine of ['claude', 'gemini']) {
     const original = await settled(idOf(zk(['role', '核查员', '.', '查资料', '--engine', engine])));

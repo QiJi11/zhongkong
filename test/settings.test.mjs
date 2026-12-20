@@ -258,10 +258,10 @@ test('POST /api/config 校验不合法的值和换人顺序回 400 并写清原�
     [{ 'notify.quiet.to': 800 }, 'notify.quiet.to', /HH:MM/],
     [{ notify: { quiet: { enabled: true, from: '22:00', to: '22:00' } } }, 'notify.quiet.to', /不能相同/],
     // 顺序校验：少一家、重复一家、含未知工具、类型不对
-    [{ 'failover.order': ['claude', 'codex'] }, 'failover.order', /Claude、Codex、Gemini 各一次/],
-    [{ 'failover.order': ['claude', 'claude', 'gemini'] }, 'failover.order', /Claude、Codex、Gemini 各一次/],
-    [{ 'failover.writeOrder': ['claude', 'codex', 'openai'] }, 'failover.writeOrder', /Claude、Codex、Gemini 各一次/],
-    [{ 'failover.writeOrder': 'gemini,codex,claude' }, 'failover.writeOrder', /Claude、Codex、Gemini 各一次/],
+    [{ 'failover.order': ['claude', 'codex'] }, 'failover.order', /Claude Code、Codex、Antigravity 各一次/],
+    [{ 'failover.order': ['claude', 'claude', 'gemini'] }, 'failover.order', /Claude Code、Codex、Antigravity 各一次/],
+    [{ 'failover.writeOrder': ['claude', 'codex', 'openai'] }, 'failover.writeOrder', /Claude Code、Codex、Antigravity 各一次/],
+    [{ 'failover.writeOrder': 'gemini,codex,claude' }, 'failover.writeOrder', /Claude Code、Codex、Antigravity 各一次/],
     // 忽略文件夹校验
     [{ 'projects.ignore': 'temp' }, 'projects.ignore', /列表/],
     [{ 'projects.ignore': ['   '] }, 'projects.ignore', /不能为空/],

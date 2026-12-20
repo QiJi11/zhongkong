@@ -82,7 +82,7 @@ test('职位表读出来的颜色统一成 #RRGGBB', async (t) => {
   ]);
   // 新加的默认职位会补进已有的职位表（seats.test.mjs 里测），这里只看原来那几个
   assert.deepEqual(C.loadRoles().filter((r) => !C.ADDED_ROLES.includes(r.id)).map((r) => r.color), ['#12abEF', '#7b8494', '#7b8494', '#7b8494']);
-  assert.equal(C.ENGINES.gemini.label, 'Gemini');
+  assert.equal(C.ENGINES.gemini.label, 'Antigravity');
 });
 
 test('挪进 _已删除 的名字带秒和随机串，同名不撞，返回实际位置', async (t) => {
@@ -171,7 +171,7 @@ test('整理成员只改顺序和分组：挪到某人前后、挪进分组、�
   assert.throws(() => C.arrangeRoles({ kind: 'move', id: '没有', group: '' }), /没有这个职位/);
 });
 
-test('主控只能是「主控处理」的 Claude 职位：把主控改成后台顾问时，换成第一个主控处理的职位', async (t) => {
+test('主控只能是「主控处理」的 Claude Code 职位：把主控改成后台顾问时，换成第一个主控处理的职位', async (t) => {
   const { C } = await fixture(t);
   const roles = C.loadRoles().map((r) => (r.main ? { ...r, mode: 'consult' } : r));
   const saved = C.saveRoles([roles.find((r) => r.id === 'sage'), ...roles.filter((r) => r.id !== 'sage')]);

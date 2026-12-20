@@ -1,5 +1,5 @@
 #!/bin/bash
-# 试跑：在一个临时小仓库里，用真实的 Codex 和 Gemini 走一遍派活流程。
+# 试跑：在一个临时小仓库里，用真实的 Codex 和 Antigravity 走一遍派活流程。
 # 会用掉少量额度，大约 5～10 分钟。结果写到 state/trial-report.txt，也会出现在中控右栏的「全部」里。
 cd "$(dirname "$0")" || exit 1
 ZK="$(pwd)"
@@ -37,11 +37,11 @@ J3=$(codex-worker review . --round 1 | tee -a "$R" | jobid)
 zk wait "$J3" --timeout 15 2>&1 | tee -a "$R"
 git checkout -q calc.py
 
-step "5. 请 Gemini 咨询（只读）"
+step "5. 请 Antigravity 咨询（只读）"
 J4=$(agy-ask ask . "这个仓库里有哪些函数？每个一句话说明。" | tee -a "$R" | jobid)
 zk wait "$J4" --timeout 15 2>&1 | tee -a "$R"
 
-step "6. 追加（接着同一个 Gemini 会话）"
+step "6. 追加（接着同一个 Antigravity 会话）"
 J5=$(agy-ask resume "$J4" "其中哪个最需要处理异常输入？一句话回答。" | tee -a "$R" | jobid)
 zk wait "$J5" --timeout 15 2>&1 | tee -a "$R"
 

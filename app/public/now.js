@@ -433,7 +433,7 @@ function dispatchCards(jobs) {
         ),
         h(
           'section',
-          {},
+          { class: 'dispatch-col' },
           h('div', { class: 'col-h' }, h('span', { text: '外派任务' }), h('span', { text: running.length + helpers.length ? `${running.length + helpers.length} 项进行中` : '' })),
           running.length || helpers.length ? h('h3', { class: 'dispatch-heading', text: '进行中' }) : null,
           ...running.map(({ j, count }) => jobCard(j, count)),

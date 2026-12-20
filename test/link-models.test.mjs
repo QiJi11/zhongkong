@@ -134,7 +134,7 @@ test('命令行 zk new --folder 用已有的文件夹建项目，名字可以另
   assert.equal(fs.readFileSync(path.join(ext, '.gitignore'), 'utf8'), 'node_modules/\n');
 });
 
-test('模型列表：Codex、Gemini 问它们自己，Claude 用固定的；查不到时用设置里的默认模型兜底', async (t) => {
+test('模型列表：Codex、Antigravity 问它们自己，Claude Code 用固定的；查不到时用设置里的默认模型兜底', async (t) => {
   const f = await fixture(t);
   const M = await import(pathToFileURL(path.join(f.home, 'lib/models.mjs')));
   const codexJson = { models: [

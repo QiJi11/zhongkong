@@ -40,7 +40,7 @@ test('Codex 合并命令事件，保留退出错误与技能读取证据', () =>
   assert.equal(parseCodex('').usage, null);
 });
 
-test('Gemini 合并步骤，只加本单 DONE 助手用量，保留 ERROR 和 read_file', () => {
+test('Antigravity 合并步骤，只加本单 DONE 助手用量，保留 ERROR 和 read_file', () => {
   const step = (step_index, state, step_type, fields) => ({ event: 'step_update', step_update: { step_index, state, step_type, ...fields } });
   const usage = { input_tokens: 20, cache_read_tokens: 10, output_tokens: 8, thinking_tokens: 3 };
   const read = { tool_name: 'read_file', tool_info: { parameters: { Path: library[1].file } } };
@@ -74,7 +74,7 @@ test('技能区分点名、分配、未读、未授权、读取报错、内置�
   assert.equal(skillUses(parsed.steps, { ...scope, assigned: null })[0].status, 'old-record');
 });
 
-test('Claude 以真实用户消息切轮，去重用量，关联工具结果、压缩和子任务', () => {
+test('Claude Code 以真实用户消息切轮，去重用量，关联工具结果、压缩和子任务', () => {
   const usage = { input_tokens: 9, cache_creation_input_tokens: 2, cache_read_input_tokens: 8, output_tokens: 4, output_tokens_details: { thinking_tokens: 3 } };
   const content = [tool('t1', 'Read', { file_path: library[0].file })];
   const parsed = parseClaude(lines(user(10, '<system-reminder>\n提醒正文\n</system-reminder>\n\n  用户原话第一行\n第二行原话'), agent('a', content, usage),
@@ -107,8 +107,16 @@ test('Claude 以真实用户消息切轮，去重用量，关联工具结果、�
     user(30, '长'.repeat(300)))).map((r) => r.prompt), [null, '贴进来的第一行', '长'.repeat(200)]);
 });
 
+test('旧工单的只读写入警告和新警告都归为 gemini-wrote', () => {
+  for (const name of ['Gemini', 'Antigravity']) {
+    const warnings = [`${name} 动了文件（应该只读），需要人工干预。a.js`];
+    assert.ok(problemCodes({ warnings }).includes('gemini-wrote'), name);
+    assert.ok(!problemCodes({ warnings: [`${name} 试过改文件，但没改成（应该只读）：a.js`] }).includes('gemini-wrote'), name);
+  }
+});
+
 test('问题代号与阈值按实际值计算，复制最多五条原始错误', () => {
-  const c = { kind: 'job', status: 'failed', exitCode: 9, summary: '', warnings: ['Gemini 动了文件'], mustFix: 1, errorCount: 6,
+  const c = { kind: 'job', status: 'failed', exitCode: 9, summary: '', warnings: ['Antigravity 动了文件'], mustFix: 1, errorCount: 6,
     skills: ['asked-unused','read-failed','unauthorized'].map((status) => ({ status })), context: { used: 80, window: 100 } };
   assert.deepEqual(problemCodes(c), ['failed','exit','empty','warning','gemini-wrote','mustfix','tool-error','skill-unused','skill-failed','skill-unauthorized','ctx-high','no-project']);
   assert.deepEqual(problemCodes({ ...c, status: 'lost' }).slice(0,1), ['lost']);
@@ -398,6 +406,7 @@ test('历史：需要人工干预的交回算出问题并标出来；技能卡�
   assert.deepEqual(H.callsPage(q('problems=1')).items.map((c) => [c.id, c.needsHuman]), [['gm-h1', true]]);
   // 额度：Codex 没派过活、没有记录只是提示；派过活还没有记录才算要留意
   const quota = () => H.healthChecks({ Claude: Date.now(), Codex: undefined }).checks.find((c) => c.key === 'quota');
+  assert.match(quota().detail, /^Claude Code /);
   assert.deepEqual([quota().ok, /Codex 尚未使用过，使用一次后自动更新/.test(quota().detail)], [true, true]);
   // 调研员没分配技能 a，用了也不算进「分配给」
   fs.mkdirSync(path.join(home, 'skills', 'a'), { recursive: true });

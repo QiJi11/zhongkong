@@ -15,7 +15,7 @@ const WRITES = [
   step(4, 'DONE', 'read_file', { Path: '/读.md' }), step(5, 'DONE', 'run_command', { CommandLine: 'ls 2>&1 >/dev/null' }),
 ];
 
-test('Gemini 改文件按每一步最后的状态分：改了、失败了、结果不明', () => {
+test('Antigravity 改文件按每一步最后的状态分：改了、失败了、结果不明', () => {
   assert.deepEqual(geminiWrites(lines(...WRITES, '不是 JSON 的 "step_update"')), {
     done: ['write_to_file：/改了.md'],
     failed: ['命令：rm -rf /失败'],
@@ -41,7 +41,7 @@ async function geminiFixture(t) {
   return { ...f, dispatch, finished };
 }
 
-test('Gemini 动了文件先自己核对：没改成的只记一句，改了、核对后确实变了、跑命令的记需要人工干预并报给你', async (t) => {
+test('Antigravity 动了文件先自己核对：没改成的只记一句，改了、核对后确实变了、跑命令的记需要人工干预并报给你', async (t) => {
   const f = await fixture(t);
   const { C, H, root, project, config, zk } = f;
   const dir = path.join(root, '文件');
@@ -91,7 +91,7 @@ test('Gemini 动了文件先自己核对：没改成的只记一句，改了、�
   const human = [`改了：write_to_file：${path.join(dir, '完成.md')}`, `报错了但文件在派活以后改过：replace_file_content：${path.join(dir, '新.md')}`,
     '报错了但文件在派活以后改过：write_to_file：b.md', '报错了、没法确认改没改：命令：rm -rf 某处'];
   const sorted = (list) => [...list].sort();
-  assert.ok(job.warnings[0].startsWith('Gemini 动了文件（应该只读），需要人工干预。'));
+  assert.ok(job.warnings[0].startsWith('Antigravity 动了文件（应该只读），需要人工干预。'));
   assert.deepEqual(sorted(job.warnings[0].split('需要人工干预。')[1].split('；')), sorted(human));
   assert.deepEqual(sorted(job.warnings[1].split('（应该只读）：')[1].split('，')),
     sorted([`write_to_file：${old}`, `replace_file_content：${path.join(dir, '没有.md')}`, `write_to_file：${path.join(repo, 'a.md')}`]));

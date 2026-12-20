@@ -303,7 +303,7 @@ dialog.glass-dlg.settings-dlg {
 /* 换人顺序 */
 .st-order-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 272px), 1fr));
   gap: 12px;
 }
 .st-order-card {
@@ -370,6 +370,7 @@ dialog.glass-dlg.settings-dlg {
   opacity: 0.55;
 }
 .st-ename {
+  white-space: nowrap;
   font-weight: 550;
   color: var(--ink);
 }
@@ -498,9 +499,6 @@ dialog.glass-dlg.settings-dlg {
 }
 
 @media (max-width: 600px) {
-  .st-order-grid {
-    grid-template-columns: 1fr;
-  }
   .st-row {
     flex-wrap: wrap;
   }

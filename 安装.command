@@ -55,7 +55,7 @@ if [ -n "$NEED" ]; then
 fi
 if command -v git >/dev/null 2>&1; then ok "$(git --version)"; else bad "没有 git"; finish 1; fi
 if [ -z "$(git config --global user.email)" ]; then
-  warn "git 还没设置提交用的名字和邮箱。Claude 提交代码时会用「中控」这个名字代替。"
+  warn "git 还没设置提交用的名字和邮箱。Claude Code 提交代码时会用「中控」这个名字代替。"
   log "     想用自己的名字，在终端运行：git config --global user.name \"你的名字\" 和 git config --global user.email \"你的邮箱\""
 fi
 
@@ -120,7 +120,7 @@ else
 fi
 
 # ---------- 6. Antigravity ----------
-title "6. Antigravity 命令行 agy（Gemini 顾问）"
+title "6. Antigravity 命令行 agy"
 AGY_BIN="$(command -v agy 2>/dev/null)"
 [ -z "$AGY_BIN" ] && [ -x "$HOME/.local/bin/agy" ] && AGY_BIN="$HOME/.local/bin/agy"
 if [ -z "$AGY_BIN" ]; then
@@ -151,8 +151,8 @@ fs.writeFileSync("state/detected.json", JSON.stringify(d, null, 2));
 
 # ---------- 下一步 ----------
 title "下一步：登录三家（各做一次）"
-log "  1) Claude：在终端运行 claude ，按提示用你的 Claude 订阅账号登录，进去后输入 /exit 退出。"
+log "  1) Claude Code：在终端运行 claude ，按提示用你的 Claude 订阅账号登录，进去后输入 /exit 退出。"
 log "  2) Codex：在终端运行 codex login ，选用 ChatGPT 账号登录。"
-log "  3) Gemini：在终端运行 agy ，用 Google 账号登录，进去后退出。"
+log "  3) Antigravity：在终端运行 agy ，用 Google 账号登录，进去后退出。"
 log "  都登录好以后，双击「自检.command」检查三家能不能叫通，再双击 General 里的「启动中控.command」。"
 finish 0

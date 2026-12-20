@@ -7,11 +7,7 @@
   const BUSY = new Set(['computing', 'cfo', 'copy']);
   const MOODS = { 轻松: 'easy', 平稳: 'calm', 忙碌: 'busy', 心疼: 'ouch' };
   // 图表里三家工具的顺序和配色固定（配色在 report.css 的 --rp-claude 等变量里，深浅色各一组）
-  const ENGS = [
-    ['claude', 'Claude'],
-    ['codex', 'Codex'],
-    ['gemini', 'Gemini'],
-  ];
+  const ENGS = Object.entries(ENGINE_NAME);
   const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const K = {
     daily: { prev: '前一天', next: '后一天', cmp: '前一天', word: '当日', emptyMain: '还没有日报', emptySub: '每天早上会自动整理前一天的用量，明早再来看。' },
@@ -38,10 +34,11 @@
   // 财务官/文案高手写的文字：5 位及以上裸整数按卡片口径换成「17.2 万」，补齐中文与数字/英文名之间的空格
   function polishCopy(text) {
     if (typeof text !== 'string' || !text) return text == null ? '' : String(text);
+    // 旧报表里的工具名也要补空格，保留当时的原文。
     return text
       .replace(/(?<![A-Za-z0-9_.\-:])[1-9]\d{4,}(?![A-Za-z0-9_.\-:%％年月日点万亿])(?!\s+[万亿%％])/g, (m) => fmt(Number(m)))
-      .replace(/([\u4e00-\u9fff])(Codex|Claude|Gemini)(?![A-Za-z])/g, '$1 $2')
-      .replace(/(?<![A-Za-z])(Codex|Claude|Gemini)([\u4e00-\u9fff])/g, '$1 $2')
+      .replace(/([\u4e00-\u9fff])(Claude Code|Codex|Antigravity|Claude|Gemini)(?![A-Za-z])/g, '$1 $2')
+      .replace(/(?<![A-Za-z])(Claude Code|Codex|Antigravity|Claude|Gemini)([\u4e00-\u9fff])/g, '$1 $2')
       .replace(/([\u4e00-\u9fff])(\d)/g, '$1 $2')
       .replace(/(\d[%％]?)([\u4e00-\u9fff])/g, '$1 $2');
   }
@@ -174,7 +171,7 @@
       svg.append(sv('text', { x: padL - 8, y: yy, 'text-anchor': 'end', 'dominant-baseline': 'middle' }, axisText(v, wan)));
     }
 
-    // 柱子：自下而上 Claude、Codex、Gemini，段与段之间留 2px 底色缝，最上面一段顶端圆角
+    // 柱子：自下而上 Claude Code、Codex、Antigravity，段与段之间留 2px 底色缝，最上面一段顶端圆角
     const cols = rows.map((b, i) => {
       const g = sv('g', { class: 'rp-col' });
       const x = padL + band * i + (band - bw) / 2;
@@ -239,18 +236,18 @@
   function quotaWindowLines(r, win) {
     const q = r.quota || {};
     const isShort = win === 'short';
-    const mk = (key, name, src, field, resetField, lab) => {
+    const mk = (key, src, field, resetField, lab) => {
       const samples = src?.samples || [];
       const pts = samples.filter((s) => s[field] != null).map((s) => ({ t: s.t, v: s[field] })).sort((x, z) => x.t - z.t);
       const resets = Array.isArray(src?.[resetField]) ? src[resetField] : [];
-      return { key, name, lab, pts, resets };
+      return { key, name: ENGINE_NAME[key], lab, pts, resets };
     };
     const out = [
-      mk('claude', 'Claude', q.claude, isShort ? 'five' : 'seven', isShort ? 'fiveResets' : 'sevenResets', isShort ? '5 小时' : '7 天'),
-      mk('codex', 'Codex', q.codex, isShort ? 'short' : 'long', isShort ? 'shortResets' : 'longResets', isShort ? q.codex?.shortLabel || '5 小时' : q.codex?.longLabel || '7 天'),
+      mk('claude', q.claude, isShort ? 'five' : 'seven', isShort ? 'fiveResets' : 'sevenResets', isShort ? '5 小时' : '7 天'),
+      mk('codex', q.codex, isShort ? 'short' : 'long', isShort ? 'shortResets' : 'longResets', isShort ? q.codex?.shortLabel || '5 小时' : q.codex?.longLabel || '7 天'),
     ];
     if (q.gemini?.samples?.length) {
-      out.push(mk('gemini', 'Gemini', q.gemini, isShort ? 'short' : 'long', isShort ? 'shortResets' : 'longResets', isShort ? q.gemini?.shortLabel || '5 小时' : q.gemini?.longLabel || '7 天'));
+      out.push(mk('gemini', q.gemini, isShort ? 'short' : 'long', isShort ? 'shortResets' : 'longResets', isShort ? q.gemini?.shortLabel || '5 小时' : q.gemini?.longLabel || '7 天'));
     }
     return out;
   }
@@ -563,8 +560,8 @@
         h(
           'aside',
           { class: 'rp-gem' },
-          h('div', { class: 'rp-gem-h' }, h('i', { style: { '--c': 'var(--rp-gemini)' } }), h('b', { text: 'Gemini' })),
-          h('p', { text: hasGemQuota ? '实时额度请看右侧团队面板。' : '本期未记录 Gemini 额度，实时额度请看右侧团队面板。' }),
+          h('div', { class: 'rp-gem-h' }, h('i', { style: { '--c': 'var(--rp-gemini)' } }), h('b', { text: ENGINE_NAME.gemini })),
+          h('p', { text: hasGemQuota ? '实时额度请看右侧团队面板。' : `本期未记录 ${ENGINE_NAME.gemini} 额度，实时额度请看右侧团队面板。` }),
           h('div', { class: 'rp-gem-n' }, g ? [`${word}用量 `, h('b', { text: fmt(g) })] : `${word}未用`),
         ),
       ),

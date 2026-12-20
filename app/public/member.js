@@ -60,7 +60,7 @@
     if (!covers.length) return '';
     const counts = new Map();
     for (const j of covers) counts.set(j.kind, (counts.get(j.kind) || 0) + 1);
-    const parts = [...counts].map(([engine, count]) => `${engineText(engine)} ${count}`);
+    const parts = [...counts.keys()].sort(byEngine).map((engine) => `${engineText(engine)} ${counts.get(engine)}`);
     return `${all ? '' : '本项目'}最近 ${jobs.length} 次外派中顶班 ${covers.length} 次（${parts.join('、')}）`;
   }
 

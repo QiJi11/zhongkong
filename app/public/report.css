@@ -104,9 +104,9 @@
 .rp-cross { stroke: var(--ink3); stroke-width: 1; }
 
 /* 悬停提示：值在前、名字在后，短线做图例 */
-.rp-tip { position: absolute; z-index: 5; min-width: 150px; padding: 8px 10px; border-radius: 10px; background: var(--rp-surface); box-shadow: 0 0 0 1px var(--line2), 0 8px 22px rgba(0, 0, 0, 0.14); pointer-events: none; font-size: 12px; }
+.rp-tip { position: absolute; z-index: 5; width: max-content; min-width: 150px; padding: 8px 10px; border-radius: 10px; background: var(--rp-surface); box-shadow: 0 0 0 1px var(--line2), 0 8px 22px rgba(0, 0, 0, 0.14); pointer-events: none; font-size: 12px; }
 .rp-tip .t { margin-bottom: 4px; color: var(--ink2); white-space: nowrap; }
-.rp-tip .row { display: grid; grid-template-columns: 12px auto minmax(0, 1fr); align-items: center; column-gap: 7px; line-height: 20px; }
+.rp-tip .row { display: grid; grid-template-columns: 12px auto 1fr; align-items: center; column-gap: 7px; line-height: 20px; }
 .rp-tip .row i { width: 12px; height: 2px; border-radius: 1px; background: var(--c); }
 .rp-tip .row span { color: var(--ink2); white-space: nowrap; }
 .rp-tip .row b { font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 10px; }
@@ -126,7 +126,7 @@
 .rp-hb-val b { font-weight: 600; }
 .rp-hb-val small { margin-left: 5px; font-size: 11.5px; color: var(--ink3); }
 
-/* 额度变化：左边拆成「5 小时额度」「7 天额度」两张折线图，右边 Gemini 一栏 */
+/* 额度变化：左边拆成「5 小时额度」「7 天额度」两张折线图，右边 Antigravity 一栏 */
 .rp-quota { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 16px; align-items: start; }
 .rp-quota-main { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .rp-qsub + .rp-qsub { padding-top: 12px; border-top: 1px dashed var(--line); }

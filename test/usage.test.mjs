@@ -47,7 +47,7 @@ async function load(f) {
   return import(pathToFileURL(path.join(f.home, 'lib/usage.mjs')));
 }
 
-test('读到 Gemini 的额度：只认 Gemini 那一组，用量 = 1 - 剩余，engineUsage 和 /api/state 都有', async (t) => {
+test('读到 Antigravity 的额度：只认 Gemini 那一组，用量 = 1 - 剩余，engineUsage 和 /api/state 都有', async (t) => {
   const f = await fixture(t);
   const U = await load(f);
   assert.equal(U.geminiUsage(), null, '还没读过时是 null');
@@ -72,7 +72,7 @@ test('读到 Gemini 的额度：只认 Gemini 那一组，用量 = 1 - 剩余，
   assert.ok(Math.abs(state.body.usage.gemini.short.used - 21.18) < 0.01);
 });
 
-test('Gemini 用到 90%：lowQuota 认得出来', async (t) => {
+test('Antigravity 用到 90%：lowQuota 认得出来', async (t) => {
   const f = await fixture(t);
   const U = await load(f);
   fakeAgy(f, 'low', printJSON(agyOutput({ short: 0.1, shortReset: '2099-01-01T00:00:00Z' })));
@@ -103,7 +103,7 @@ test('读失败写明原因，之前读到的数不被盖掉；再读成功就�
   f.config({ gemini: { command: path.join(f.home, 'no-such-agy') } });
   await U.refreshGeminiUsage();
   let g = U.geminiUsage();
-  assert.equal(g.error, '没装 Gemini 命令行（agy）');
+  assert.equal(g.error, '没装 Antigravity 命令行（agy）');
   assert.equal(g.short, null);
   assert.equal(g.updated, null);
   assert.ok(g.errorAt > 0);
@@ -115,8 +115,8 @@ test('读失败写明原因，之前读到的数不被盖掉；再读成功就�
   assert.equal(good.error, undefined);
 
   const cases = [
-    ['missing', null, '没装 Gemini 命令行（agy）'],
-    ['login', "console.error('Error: you are not logged in. Please sign in first.'); process.exit(1);", 'Gemini 命令行没登录：在终端运行一次 agy 登录'],
+    ['missing', null, '没装 Antigravity 命令行（agy）'],
+    ['login', "console.error('Error: you are not logged in. Please sign in first.'); process.exit(1);", 'Antigravity 命令行没登录：在终端运行一次 agy 登录'],
     ['garbage', "console.log('hello, this is not json');", '读不懂 agy usage 的输出，可能要升级命令行（agy update）'],
     ['nogroup', printJSON({ status: 'SUCCESS', command: { data: { groups: [{ name: 'Claude and GPT models', buckets: [] }] } } }), '读不懂 agy usage 的输出，可能要升级命令行（agy update）'],
     ['boom', "console.error('boom: something broke'); process.exit(3);", '读额度失败：boom: something broke'],
