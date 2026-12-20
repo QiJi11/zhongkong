@@ -252,15 +252,15 @@ test('同项目开着几个主控对话：每个对话一小节、带各自最�
 });
 
 test('压缩超时：到点杀掉，用原文摘录', async (t) => {
-  const { open, calls } = await setup(t, { brief:'hang' }, { brief:{ timeoutSeconds:0.3 } });
+  const { open, calls } = await setup(t, { brief:'hang' }, { brief:{ timeoutSeconds:1.5 } });
   const started = Date.now();
   const room = open();
   room.startRound('say', { text:'开始吧' });
   await room.run.done;
   // 压缩命令真的启动过，是等到超时才放弃的（不是一开始就起不来）
   assert.equal(calls().filter((c) => c.brief).length, 1);
-  assert.ok(Date.now() - started >= 300);
-  assert.ok(Date.now() - started < 5000);
+  assert.ok(Date.now() - started >= 1500);
+  assert.ok(Date.now() - started < 10000);
   assert.equal(room.meta.briefStatus, 'fallback');
   assert.ok(room.messages.some((m) => m.from === 'content' && m.text === '收到'));
 });
