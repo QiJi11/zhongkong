@@ -11,7 +11,7 @@ import { startMeeting, getMeeting, listMeetings, followUp, shutdownMeetings } fr
 import * as history from '../lib/history.mjs';
 import { runFreezeReminders } from '../lib/freeze.mjs';
 import { startTaskPlan, taskPlanResult } from '../lib/task-plan.mjs';
-import { financeDir, getReport, listReports, quotaSampler, reportScheduler } from '../lib/finance.mjs';
+import { financeDir, getReport, listReports, quotaSampler, reportScheduler, retryReportText } from '../lib/finance.mjs';
 import { askNoticeVars, covers, cooldowns, readContext, releaseCover, startCover, watchQuota } from '../lib/relay.mjs';
 import { span } from '../lib/voices.mjs';
 import { ensureFreshModels, modelCatalog, modelLabels } from '../lib/models.mjs';
@@ -428,6 +428,17 @@ async function handleApi(req, res, url) {
     }
     const report = parts.length === 4 && getReport(parts[2], parts[3]);
     return report ? send(res, 200, report) : send(res, 404, { error: '这一期没有报表' });
+  }
+  if (method === 'POST' && parts[1] === 'reports' && parts.length === 5 && parts[4] === 'retry') {
+    try {
+      const report = retryReportText(parts[2], parts[3]);
+      try { resolveFixedHealthInbox(); } catch {}
+      invalidateHealthCache();
+      return send(res, 200, report);
+    } catch (e) {
+      if (e instanceof C.LockBusyError) return send(res, 409, { error: e.message });
+      return send(res, e.status || 500, { error: e.status ? e.message : '没能开始补写，请稍后重试' });
+    }
   }
 
   if (parts[1] === 'meetings') {

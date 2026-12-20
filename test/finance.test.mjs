@@ -742,3 +742,133 @@ test('顶班与原单合计到同一职位，三家用量和总数仍按实际�
   // 只有整单用量、没有逐步日志时，计入开始所在的小时。
   assert.deepEqual(r.series[1], { t: at(2, 1), codex: 7, gemini: 5, claude: 4 });
 });
+
+test('日报和最近 7 天补写：旧调度器只重派失败阶段，重复请求、两个后台不会重复派或发布', async (t) => {
+  const f = await setup(t);
+  const request = await api(f);
+  const { server } = await import(path.join(f.home, 'app/server.mjs'));
+  const now = at(20, 7);
+  transcript(f, 'retry', '甲', user(at(2, 10), '干活'), assistant(at(2, 10), 'a', 6, 4));
+  const daily = f.computeReport('daily', at(2)), recent = f.computeReport('7d', at(2));
+  const read = (r) => f.getReport(r.kind, r.id);
+  const claim = (r, stage) => f.reportFile(r.kind, r.id).replace(/\.json$/, '.' + stage + '.claim');
+  const url = (r) => '/api/reports/' + r.kind + '/' + r.id + '/retry';
+  for (const r of [daily, recent]) {
+    const file = f.reportFile(r.kind, r.id);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    f.C.writeJSON(file, r);
+  }
+  const sent = [], notices = [];
+  const finish = instantText(f, sent, () => now);
+  let fail = true;
+  const dispatch = (role, id, prompt) => {
+    const { kind } = JSON.parse(prompt.split('\n本期数据\n')[1]);
+    if (fail && (role === 'copywriter' || kind === 'daily')) return { ok: false, out: '派出失败' };
+    return finish(role, id, prompt);
+  };
+  const a = f.reportScheduler(dispatch, (...msg) => notices.push(msg));
+  const b = f.reportScheduler(dispatch, (...msg) => notices.push(msg));
+  a(now);
+  b(now);
+  a(now);
+  const failed = read(daily), copyFailed = read(recent);
+  assert.deepEqual([failed.status, copyFailed.status], ['text-failed', 'text-failed']);
+  assert.deepEqual(copyFailed.cfo, cfo);
+  const published = [daily, recent].map((r) => f.C.readJSON(claim(r, 'publish')));
+  assert.ok(published.every((marker) => marker.status === 'text-failed'));
+  const events = () => f.H.historyEvents().filter((e) => e.event === 'report');
+  assert.equal(events().length, 2);
+  const firstClaim = f.C.readJSON(claim(recent, 'cfo'));
+  let code;
+  server.emit('request', { method: 'POST', url: url(daily), headers: { host: '127.0.0.1:' + (process.env.ZK_PORT || f.C.loadConfig().port) } },
+    { writeHead: (n) => { code = n; }, end() {} });
+  assert.equal(code, 403, '缺通行码不能补写');
+  assert.deepEqual(read(daily), failed);
+  const res = await request(url(daily), 'POST');
+  assert.deepEqual(res, { code: 200, body: read(daily) });
+  assert.deepEqual([res.body.status, res.body.error, res.body.jobs.cfo], ['cfo', null, null]);
+  assert.equal(fs.existsSync(claim(daily, 'cfo')), false);
+  const conflict = await request(url(daily), 'POST');
+  assert.equal(conflict.code, 409);
+  assert.match(conflict.body.error, /只有文字解读生成失败/);
+  a(now); // 补写又失败，允许再次请求
+  assert.equal(read(daily).status, 'text-failed');
+  assert.notEqual(read(daily).jobs.cfo, failed.jobs.cfo);
+  fail = false;
+  f.retryReportText('daily', daily.id);
+  const second = await request(url(recent), 'POST');
+  assert.equal(second.code, 200);
+  assert.deepEqual(read(recent), { ...copyFailed, status: 'copy', error: null, jobs: { cfo: copyFailed.jobs.cfo, copy: null },
+    textRetryAt: second.body.textRetryAt, updated: iso(second.body.textRetryAt) });
+  assert.deepEqual(f.C.readJSON(claim(recent, 'cfo')), firstClaim);
+  assert.equal(fs.existsSync(claim(recent, 'copy')), false);
+  // 后来多出来的用量不能进旧报表
+  transcript(f, 'late', '甲', user(at(2, 11), '后来'), assistant(at(2, 11), 'b', 200, 100));
+  b(now);
+  assert.equal((await request(url(recent), 'POST')).code, 409);
+  for (const tick of [a, b, a, b]) tick(now);
+  assert.deepEqual(sent, [['cfo', '7d', recent.id], ['cfo', 'daily', daily.id],
+    ['copywriter', '7d', recent.id], ['copywriter', 'daily', daily.id]]);
+  for (const r of [daily, recent]) {
+    const done = read(r);
+    assert.deepEqual(done, { ...r, jobs: done.jobs, updated: iso(now), status: 'done', cfo, copy });
+    assert.equal((await request(url(r), 'POST')).code, 409);
+  }
+  assert.notEqual(read(recent).jobs.copy, copyFailed.jobs.copy);
+  assert.deepEqual([daily, recent].map((r) => f.C.readJSON(claim(r, 'publish'))), published);
+  assert.equal(events().length, 2);
+  assert.deepEqual(notices, []);
+});
+
+test('补写只接受有效期次的日报和最近 7 天报告，旧周报只读，非失败状态回 409', async (t) => {
+  const f = await setup(t);
+  const request = await api(f);
+  const retry = (suffix) => request('/api/reports/' + suffix + '/retry', 'POST');
+  const weekly = { ...f.computeReport('weekly', at(2)), status: 'text-failed' };
+  const file = f.reportFile('weekly', weekly.id);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  f.C.writeJSON(file, weekly);
+  for (const suffix of ['weekly/' + weekly.id, 'other/' + weekly.id, 'daily/%2e%2e%2fjobs', '7d/2026-1-1', 'daily/2026-02-30']) {
+    const res = await retry(suffix);
+    assert.equal(res.code, 400);
+    assert.match(res.body.error, /日报/);
+  }
+  assert.deepEqual(f.getReport('weekly', weekly.id), weekly);
+  assert.equal((await retry('daily/2025-06-01')).code, 404);
+  const r = f.computeReport('daily', at(2));
+  const dailyFile = f.reportFile('daily', r.id);
+  fs.mkdirSync(path.dirname(dailyFile), { recursive: true });
+  for (const status of ['computing', 'cfo', 'copy', 'closed', 'done', 'numbers-only']) {
+    f.C.writeJSON(dailyFile, { ...r, status });
+    assert.equal((await retry('daily/' + r.id)).code, 409, status);
+    assert.deepEqual(f.getReport('daily', r.id), { ...r, status });
+  }
+});
+
+test('两个进程共用 state，同时点补写只有一份请求成功、同一阶段只派一单', async (t) => {
+  const f = await setup(t);
+  transcript(f, 'race-retry', '甲', user(at(2, 10), '干活'), assistant(at(2, 10), 'a', 6, 4));
+  const r = f.computeReport('daily', at(2));
+  const file = f.reportFile(r.kind, r.id);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  f.C.writeJSON(file, { ...r, status: 'text-failed', jobs: { cfo: 'cx-old', copy: null }, error: '断网' });
+  f.C.writeJSON(file.replace(/\.json$/, '.cfo.claim'), { job: 'cx-old', at: at(3) });
+  const log = path.join(f.root, 'sent');
+  const script = path.join(f.root, 'retry.mjs');
+  fs.writeFileSync(script, `import fs from 'node:fs';
+import { retryReportText, reportScheduler } from './_zk/lib/finance.mjs';
+const [id, log, now] = process.argv.slice(2);
+const tick = reportScheduler((role, job) => {
+  fs.appendFileSync(log, job + '\\n');
+  return { ok: true };
+}, () => {});
+tick(Number(now));
+try { retryReportText('daily', id); console.log(200); }
+catch (e) { console.log(e.status); }
+tick(Number(now));`);
+  const results = await Promise.all([0, 1].map(() => promisify(execFile)(process.execPath, [script, r.id, log, String(at(20, 7))])));
+  assert.deepEqual(results.map((v) => Number(v.stdout)).sort(), [200, 409]);
+  const current = f.getReport(r.kind, r.id);
+  assert.notEqual(current.jobs.cfo, 'cx-old');
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), [current.jobs.cfo]);
+});

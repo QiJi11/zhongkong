@@ -24,6 +24,8 @@
     lists: { daily: null, '7d': null, weekly: null }, // null 读取中 / { items } / { err }
     pos: { daily: null, '7d': null, weekly: null }, // 正在看的那一期
     reports: new Map(), // 'daily/2026-11-30' → { r } / { missing: true } / { err }
+    reads: new Map(), // 只接收每期最后发出的读取请求，补写前发出的旧请求不能盖回失败状态
+    sending: new Set(), // 按期记住还没收到答复的补写请求，翻期和重进页面也保留
     polled: 0,
   };
   let observers = [];
@@ -615,11 +617,21 @@
     );
   }
 
+  function retryNote(r) {
+    const failed = r.status === 'text-failed';
+    if (!failed && !(r.textRetryAt && BUSY.has(r.status))) return null;
+    const busy = !failed || st.sending.has(keyOf(r.kind, r.id));
+    return h('div', { class: failed ? 'warn rp-note' : 'rp-note' },
+      failed ? '这期的文字解读没生成出来，数字和图表可以正常看。' : null,
+      r.kind === 'weekly' ? null : h('button', { class: 'btn small', type: 'button', disabled: busy,
+        text: busy ? '正在写…' : '重新写一次', onclick: () => retryText(r) }));
+  }
+
   function reportView(r) {
     if (r.status === 'closed') return closedCard(r);
     const hasNums = !!(r.numbers && r.series);
     return [
-      r.status === 'text-failed' ? h('div', { class: 'warn rp-note', text: '这期的文字解读没生成出来，数字和图表可以正常看。' }) : null,
+      retryNote(r),
       // 中控关着那几天补出来的旧期次：只有数字和图
       r.status === 'numbers-only' ? h('div', { class: 'rp-note', text: '中控那几天没开着，这一期只补了数字和图表，没有文字解读。' }) : null,
       headCard(r),
@@ -652,12 +664,38 @@
   }
   async function loadReport(kind, id) {
     const key = keyOf(kind, id);
+    const request = api(`/api/reports/${kind}/${enc(id)}`);
+    st.reads.set(key, request);
+    let entry;
     try {
-      st.reports.set(key, { r: await api(`/api/reports/${kind}/${enc(id)}`) });
+      entry = { r: await request };
     } catch (e) {
-      st.reports.set(key, e.status === 404 ? { missing: true } : { err: friendlyErr(e) });
+      entry = e.status === 404 ? { missing: true } : { err: friendlyErr(e) };
     }
+    if (st.reads.get(key) !== request) return;
+    st.reads.delete(key);
+    st.reports.set(key, entry);
     if (st.kind === kind && st.pos[kind] === id) render();
+  }
+
+  async function retryText(r) {
+    const { kind, id } = r;
+    const key = keyOf(kind, id);
+    if (st.kind !== kind || st.pos[kind] !== id || st.reports.get(key)?.r !== r ||
+        r.status !== 'text-failed' || st.sending.has(key)) return;
+    st.sending.add(key);
+    render();
+    try {
+      const report = await api(`/api/reports/${kind}/${enc(id)}/retry`, { method: 'POST' });
+      st.reads.delete(key);
+      st.reports.set(key, { r: report });
+    } catch (e) {
+      toast(friendlyErr(e), true);
+      if (e.status === 409) await loadReport(kind, id);
+    } finally {
+      st.sending.delete(key);
+      if (st.kind === kind && st.pos[kind] === id) render();
+    }
   }
 
   // ---------- 画页面 ----------
@@ -761,6 +799,7 @@
   // 每次进来都重新读（翻到的那一期留着，那一期没了就回到最新）；顺带查一下有没有旧周报，有才显示「旧周报」切换
   function enter() {
     st.lists = { daily: null, '7d': null, weekly: null };
+    st.reads.clear();
     st.reports.clear();
     st.polled = Date.now();
     render();
