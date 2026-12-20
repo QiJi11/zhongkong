@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { api, fixture, lines, until } from './fixture.mjs';
+import { api, fixture, lines, until, writeCommand } from './fixture.mjs';
 import { FATAL_PREFIX, isNetworkError, networkPlan } from '../lib/net-retry.mjs';
 
 const message = 'There was a network issue connecting to the server, please try again.';
@@ -107,16 +108,15 @@ async function dispatch(t, body, delaysMin, configure = () => ({})) {
   const git = (...args) => execFileSync('git', args, { cwd: f.project });
   git('init', '-q');
   git('-c', 'user.name=test', '-c', 'user.email=test@localhost', 'commit', '--allow-empty', '-qm', '起点');
-  const fake = path.join(f.home, 'fake-agy');
-  fs.writeFileSync(fake, `#!/usr/bin/env node
-const fs = require('node:fs');
+  const fake = path.join(f.home, 'fake-agy.mjs');
+  writeCommand(fake, `const fs = require('node:fs');
 const args = process.argv.slice(2);
 const say = (row) => console.log(JSON.stringify(row));
 const done = () => say({ event: 'result', result: { status: 'SUCCESS', response: '续做完成' } });
 const sid = () => say({ event: 'init', conversation_id: 'fake-conversation' });
 const fail = () => { console.error(${JSON.stringify(geminiError)}); process.exitCode = 3; };
 ${body}
-`, { mode: 0o755 });
+`);
   f.config({ gemini: { command: fake }, netRetry: { max: 3, delaysMin }, ...configure(f) });
   f.C.addTask('甲', { title: '写两段文字', who: 'partner' });
   const brief = '在文件里写下两段文字';
@@ -219,8 +219,8 @@ test('重连后遇到额度错误走小时工接替，等待结果保留断网�
       process.exitCode = 3;
     }
   `, [0, 0, 0], (f) => {
-    const fake = path.join(f.home, 'fake-claude');
-    fs.writeFileSync(fake, '#!/usr/bin/env node\nconsole.log(JSON.stringify({type:"result",result:"接替后完成"}));\n', { mode: 0o755 });
+    const fake = path.join(f.home, 'fake-claude.mjs');
+    writeCommand(fake, 'console.log(JSON.stringify({type:"result",result:"接替后完成"}));\n');
     return { failover: { enabled: true, writeOrder: ['claude'] }, claude: { command: fake } };
   });
   const out = zk(['wait', id]);
@@ -256,7 +256,7 @@ test('网络重试派出新单后，对原单号 zk stop 停的是正在跑的�
 test('等完以后工单锁一直拿不到：旧单不再停在等重试，任务图标受阻、进待处理', async (t) => {
   const f = await fixture(t);
   const { C } = f;
-  const N = await import(path.join(f.home, 'lib/net-retry.mjs'));
+  const N = await import(pathToFileURL(path.join(f.home, 'lib/net-retry.mjs')));
   C.addTask('甲', { title: '写两段文字', who: 'backend' });
   const id = 'cx-1203-000000-ab01';
   C.saveJob({ id, kind: 'codex', mode: 'write', status: 'failed', retrying: true, networkError: true, netRetryAt: Date.now(),
@@ -288,7 +288,7 @@ test('等完以后工单锁一直拿不到：旧单不再停在等重试，任�
 
 test('紧急会议暂停等待中的网络重试，散会后接回原任务', async (t) => {
   const { C, zk, home, id, brief } = await dispatch(t, "if (fs.existsSync('散会')) done(); else fail();", [1, 3, 10]);
-  const { stopJob, resumeMeetingJob } = await import(path.join(home, 'lib/zk.mjs'));
+  const { stopJob, resumeMeetingJob } = await import(pathToFileURL(path.join(home, 'lib/zk.mjs')));
   assert.ok(await until(() => C.getJob(id).retrying, 10000));
   assert.equal(stopJob(id, 'meeting-test'), true);
   const old = C.getJob(id);
@@ -306,8 +306,8 @@ test('手动续接后断网再换人，两次自动接力都沿用手动轮次',
     else if (!fs.existsSync('断过网')) { fs.writeFileSync('断过网', ''); fail(); }
     else { console.error('error: 429 Too Many Requests'); process.exitCode = 3; }
   `, [0, 0, 0], (f) => {
-    const fake = path.join(f.home, 'fake-claude');
-    fs.writeFileSync(fake, '#!/usr/bin/env node\nconsole.log(JSON.stringify({type:"result",result:"接替后完成"}));\n', { mode: 0o755 });
+    const fake = path.join(f.home, 'fake-claude.mjs');
+    writeCommand(fake, 'console.log(JSON.stringify({type:"result",result:"接替后完成"}));\n');
     return { failover: { enabled: true, writeOrder: ['claude'] }, claude: { command: fake } };
   });
   assert.ok(await until(() => C.getJob(id).status === 'done', 10000));

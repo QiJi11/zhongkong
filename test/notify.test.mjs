@@ -1,11 +1,15 @@
 // Mac 通知：已构建就用「中控通知」小程序，没构建或过期就退回 osascript 并在后台只构建一次。不真的构建、不弹通知。
 import test from 'node:test';
+import cp from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { platformName } from '../lib/platform.mjs';
 import { fileURLToPath } from 'node:url';
 import { build, notify, sourceHash, roleFace, faceImage, parseSend } from '../lib/notify.mjs';
+
+const macOnly = { skip: platformName() === 'win' && '仅验证 macOS 通知小程序、构建和 osascript' };
 
 function setup(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'zk-notify-'));
@@ -35,7 +39,7 @@ function setup(t) {
 
 const isBuild = (c) => c.cmd === process.execPath && c.args.includes('build');
 
-test('已构建而且和源码对得上：直接启动小程序，不构建', (t) => {
+test('已构建而且和源码对得上：直接启动小程序，不构建', macOnly, (t) => {
   const s = setup(t);
   s.built();
   assert.equal(s.send('中控', '做完了'), 'app');
@@ -43,7 +47,7 @@ test('已构建而且和源码对得上：直接启动小程序，不构建', (t
   assert.deepEqual(s.calls, []);
 });
 
-test('小程序发不出去（比如通知权限被关了）：这一条改用 osascript，不丢', (t) => {
+test('小程序发不出去（比如通知权限被关了）：这一条改用 osascript，不丢', macOnly, (t) => {
   const s = setup(t);
   s.built();
   s.fail(3);
@@ -54,7 +58,7 @@ test('小程序发不出去（比如通知权限被关了）：这一条改用 o
   assert.deepEqual(s.calls[0].args.slice(-2), ['中控', '做完了']);
 });
 
-test('没构建：这一条用 osascript 发，同时只启动一次构建', (t) => {
+test('没构建：这一条用 osascript 发，同时只启动一次构建', macOnly, (t) => {
   const s = setup(t);
   assert.equal(s.send('一', '甲'), 'osascript');
   assert.equal(s.send('二', '乙'), 'osascript');
@@ -67,7 +71,7 @@ test('没构建：这一条用 osascript 发，同时只启动一次构建', (t)
   assert.ok(fs.existsSync(path.join(s.out, 'building.lock')));
 });
 
-test('源码或头像变了算过期：退回 osascript 并重建', (t) => {
+test('源码或头像变了算过期：退回 osascript 并重建', macOnly, (t) => {
   const s = setup(t);
   s.built();
   fs.writeFileSync(path.join(s.src, 'main.swift'), '改过了');
@@ -80,7 +84,7 @@ test('源码或头像变了算过期：退回 osascript 并重建', (t) => {
   assert.equal(s2.send('中控', '一'), 'osascript');
 });
 
-test('构建标记超过几分钟算失效，可以再构建一次', (t) => {
+test('构建标记超过几分钟算失效，可以再构建一次', macOnly, (t) => {
   const s = setup(t);
   const start = Date.now();
   s.send('一', '', start);
@@ -101,7 +105,7 @@ test('标题截短；正文整段交给系统（系统通知自己能展开）�
   assert.deepEqual(s.runs[2].args, ['', '']);
 });
 
-test('带上发送者、小标题和链接：小程序收到头像小图、小标题和链接；没有头像的不附图', (t) => {
+test('带上发送者、小标题和链接：小程序收到头像小图、小标题和链接；没有头像的不附图', macOnly, (t) => {
   const s = setup(t);
   s.built();
   assert.equal(s.send('中控 · 文案高手写完了「报表文案」', '写顺了', undefined, { sender: 'copywriter', subtitle: '小标题', link: 'project=%E4%B8%AD%E6%8E%A7&view=now' }), 'app');
@@ -113,7 +117,7 @@ test('带上发送者、小标题和链接：小程序收到头像小图、小�
   assert.deepEqual(s.faces, ['copywriter', 'nobody']);
 });
 
-test('退回 osascript 时带上小标题（没有小标题就不写）', (t) => {
+test('退回 osascript 时带上小标题（没有小标题就不写）', macOnly, (t) => {
   const s = setup(t);
   s.send('标题', '正文', undefined, { subtitle: '中控', sender: 'copywriter', link: 'job=cx-1' });
   const [osa] = s.calls.filter((c) => c.cmd === 'osascript');
@@ -220,7 +224,7 @@ test('头像小图按图和裁切缓存：没变不重做，换了头像或裁�
   assert.equal(faceImage('nobody', { home, make }), null);
 });
 
-test('通知小程序打包脚本引用 mac/icon.png 生成 AppIcon.icns，Info.plist 配好图标且换图会触发重建', (t) => {
+test('通知小程序打包脚本引用 mac/icon.png 生成 AppIcon.icns，Info.plist 配好图标且换图会触发重建', macOnly, (t) => {
   const repo = fileURLToPath(new URL('..', import.meta.url));
   const buildSh = fs.readFileSync(path.join(repo, 'mac', 'notifier', 'build.sh'), 'utf8');
   const plist = fs.readFileSync(path.join(repo, 'mac', 'notifier', 'Info.plist'), 'utf8');
@@ -242,10 +246,9 @@ test('通知小程序打包脚本引用 mac/icon.png 生成 AppIcon.icns，Info.
   assert.equal(s.calls.filter(isBuild).length, 1);
 });
 
-test('sourceHash 为 null（图标和头像都不在，或缺少源码）时：直接用 osascript 发通知，不抢锁不构建，build() 提前返回不跑 build.sh', (t) => {
+test('sourceHash 为 null（图标和头像都不在，或缺少源码）时：直接用 osascript 发通知，不抢锁不构建，build() 提前返回不跑 build.sh', macOnly, (t) => {
   const s = setup(t);
-  const marker = path.join(s.home, 'build-sh-ran');
-  fs.writeFileSync(path.join(s.src, 'build.sh'), `#!/bin/bash\ntouch ${JSON.stringify(marker)}\nexit 0\n`);
+  const run = t.mock.method(cp, 'spawnSync', () => ({ status: 0 }));
   // 去掉默认头像，且没有 mac/icon.png
   fs.rmSync(path.join(s.home, 'avatars', 'ai-claude.webp'));
   assert.equal(sourceHash(s.home), null);
@@ -256,18 +259,16 @@ test('sourceHash 为 null（图标和头像都不在，或缺少源码）时：�
   assert.equal(fs.existsSync(path.join(s.out, 'building.lock')), false, 'sourceHash 为 null 时不应抢构建锁');
 
   assert.equal(build(s.home), false, 'build() 遇到 null hash 应提前返回 false');
-  assert.equal(fs.existsSync(marker), false, 'build() 遇到 null hash 不应执行 build.sh');
+  assert.equal(run.mock.callCount(), 0, 'build() 遇到 null hash 不应执行 build.sh');
   assert.equal(fs.existsSync(path.join(s.out, 'building.lock')), false, 'build() 遇到 null hash 不应创建锁文件');
 
   // 源码缺文件时同样不抢锁、不构建
   const s2 = setup(t);
-  const marker2 = path.join(s2.home, 'build-sh-ran-2');
-  fs.writeFileSync(path.join(s2.src, 'build.sh'), `#!/bin/bash\ntouch ${JSON.stringify(marker2)}\nexit 0\n`);
   fs.rmSync(path.join(s2.src, 'main.swift'));
   assert.equal(sourceHash(s2.home), null);
   assert.equal(s2.send('中控', '缺源码'), 'osascript');
   assert.equal(s2.calls.filter(isBuild).length, 0);
   assert.equal(fs.existsSync(path.join(s2.out, 'building.lock')), false);
   assert.equal(build(s2.home), false);
-  assert.equal(fs.existsSync(marker2), false);
+  assert.equal(run.mock.callCount(), 0);
 });

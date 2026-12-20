@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { api, fixture, lines, until } from './fixture.mjs';
+import { api, fixture, lines, until, writeCommand } from './fixture.mjs';
 
 const at = (day, hour = 0, minute = 0) => +new Date(2025, 5, day, hour, minute);
 const iso = (ms) => new Date(ms).toISOString();
@@ -20,7 +20,7 @@ const copy = { mood: '平稳', headline: '主控用得很稳', joke: '财务官�
 
 async function setup(t) {
   const f = await fixture(t);
-  const module = (name) => import(path.join(f.home, 'lib', name + '.mjs'));
+  const module = (name) => import(pathToFileURL(path.join(f.home, 'lib', name + '.mjs')));
   return { ...f, ...await module('finance'), ...await module('finance-data'), ...await module('finance-text') };
 }
 function transcript(f, session, project, ...rows) {
@@ -108,17 +108,11 @@ test('四种来源跨小时和跨期对账，历史编号、白花、两家额�
   assert.equal(week.numbers.total, 283);
 });
 
-function fakeCommand(f, name, program) {
-  const file = path.join(f.home, name);
-  fs.writeFileSync(file, '#!/usr/bin/env node\n' + program, { mode: 0o755 });
-  return file;
-}
-
 test('08:00 出报，经真实职位入口派两次（模型拿不到原话、提醒照样按编号跳转），重启接续、通知和事件去重，两个接口读同一档案', async (t) => {
   const f = await setup(t);
   const { C } = f;
   const request = await api(f);
-  const server = await import(path.join(f.home, 'app/server.mjs'));
+  const server = await import(pathToFileURL(path.join(f.home, 'app/server.mjs')));
   C.writeJSON(path.join(f.project, C.PROJECT_META), { code: f.home });
   assert.equal(C.projectOf(f.financeDir), '甲', '代码目录本来会被归到项目，报表派活要显式留空');
   // 提醒指向一项失败的外派任务：模型只拿到它的编号，页面按编号在本地报表里找回原文跳到历史
@@ -127,7 +121,7 @@ test('08:00 出报，经真实职位入口派两次（模型拿不到原话、�
   // 两份财务官任务都要跨过第二次 08:00 检查，才能验证重启时从 cfo 推进到 copy。
   const releaseCfo = path.join(f.home, 'release-cfo');
   fs.writeFileSync(releaseCfo, '');
-  const codex = fakeCommand(f, 'fake-codex', `const fs = require('node:fs'), args = process.argv.slice(2);
+  const codex = writeCommand(path.join(f.home, 'fake-codex.mjs'), `const fs = require('node:fs'), args = process.argv.slice(2);
 const kind = JSON.parse(args.at(-1).split('\\n本期数据\\n')[1]).kind;
 fs.writeFileSync('cfo-args-' + kind + '.json', JSON.stringify(args));
 fs.writeFileSync(args[args.indexOf('-o')+1], ${JSON.stringify(JSON.stringify(cfoTip))});
@@ -135,7 +129,7 @@ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:4}}));
 const release = ${JSON.stringify(releaseCfo)};
 const watcher = fs.watch(release, () => watcher.close());
 if (fs.readFileSync(release, 'utf8') === 'go') watcher.close();`);
-  const gemini = fakeCommand(f, 'fake-gemini', `const fs = require('node:fs'), args = process.argv.slice(2);
+  const gemini = writeCommand(path.join(f.home, 'fake-gemini.mjs'), `const fs = require('node:fs'), args = process.argv.slice(2);
 const kind = JSON.parse(args[1].split('\\n本期数据\\n')[1]).kind;
 fs.writeFileSync('copy-args-' + kind + '.json', JSON.stringify(args));
 console.log(JSON.stringify({event:'result',result:{response:${JSON.stringify(JSON.stringify(copyTip))}}}));`);
@@ -331,7 +325,7 @@ test('额度每小时认领一次：只在 Claude Code 真有用量时探测，�
     five_hour: { utilization: 0.65, resetsAt: 1796170800 }, seven_day: { utilization: 0.15, resetsAt: 1796709600 } } } };
   const log = path.join(f.financeDir, 'probe.jsonl');
   // 目录里有 hang 文件时，假命令给出额度后一直不退出
-  const fake = fakeCommand(f, 'fake-haiku', `const fs = require('node:fs');
+  const fake = writeCommand(path.join(f.home, 'fake-haiku.mjs'), `const fs = require('node:fs');
 fs.appendFileSync('probe.jsonl',JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),background:process.env.ZK_BACKGROUND,pid:process.pid})+'\\n');
 console.log(JSON.stringify({type:'system'})); console.log(${JSON.stringify(JSON.stringify(limits))});
 if (fs.existsSync('hang')) setInterval(() => {}, 1000);`);
@@ -363,7 +357,7 @@ if (fs.existsSync('hang')) setInterval(() => {}, 1000);`);
   f.C.appendEvent({ t: at(2, 9, 35), session: 's', project: '甲', transcript: chat, event: 'prompt' });
   fs.appendFileSync(chat, lines(user(at(2, 9, 35), '再问'), assistant(at(2, 9, 40), 'new', 6, 4)) + '\n');
   await Promise.all([sample(at(2, 10)), sample(at(2, 10, 5))]);
-  assert.deepEqual(probes().map(({ pid, ...rest }) => rest), [{ cwd: fs.realpathSync(f.financeDir), background: '1',
+  assert.deepEqual(probes().map(({ pid, ...rest }) => rest), [{ cwd: fs.realpathSync.native(f.financeDir), background: '1',
     args: ['-p', '只回答：好', '--model', 'claude-haiku-5-5', '--tools', '', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}',
       '--output-format', 'stream-json', '--verbose'] }]);
   assert.deepEqual(f.quotaSamples().at(-1), { t: at(2, 10), codex: null,
@@ -408,9 +402,11 @@ if (fs.existsSync('hang')) setInterval(() => {}, 1000);`);
 
 test('Codex 从会话分步计量，跨日续接与重复 token_count 互不串账', async (t) => {
   const f = await setup(t);
-  const oldHome = process.env.HOME;
-  process.env.HOME = f.root;
-  t.after(() => { process.env.HOME = oldHome; });
+  for (const key of ['HOME', 'USERPROFILE']) {
+    const old = process.env[key];
+    process.env[key] = f.root;
+    t.after(() => { if (old == null) delete process.env[key]; else process.env[key] = old; });
+  }
   const dir = path.join(f.root, '.codex/sessions/2025/06/01');
   fs.mkdirSync(dir, { recursive: true });
   const id = 'test-codex-session';
@@ -490,9 +486,11 @@ test('仅剩累计快照的续接任务扣去原会话，普通停止不算白�
   const f = await setup(t);
   const cx = (n) => ({ type: 'turn.completed', usage: { input_tokens: n, output_tokens: 5, cached_input_tokens: 4 } });
   const gm = (n) => ({ event: 'result', result: { usage: { input_tokens: n, output_tokens: 8, thinking_tokens: 3, cache_read_tokens: 20 } } });
-  const oldHome = process.env.HOME;
-  process.env.HOME = f.root;
-  t.after(() => { process.env.HOME = oldHome; });
+  for (const key of ['HOME', 'USERPROFILE']) {
+    const old = process.env[key];
+    process.env[key] = f.root;
+    t.after(() => { if (old == null) delete process.env[key]; else process.env[key] = old; });
+  }
   for (const [kind, usage] of [['codex', cx], ['gemini', gm]]) {
     const sessionId = 'session-' + kind, parent = 'old-' + kind;
     job(f, parent, kind, null, kind, at(1, 12), at(1, 13), { sessionId }, usage(30));
@@ -746,7 +744,7 @@ test('顶班与原单合计到同一职位，三家用量和总数仍按实际�
 test('日报和最近 7 天补写：旧调度器只重派失败阶段，重复请求、两个后台不会重复派或发布', async (t) => {
   const f = await setup(t);
   const request = await api(f);
-  const { server } = await import(path.join(f.home, 'app/server.mjs'));
+  const { server } = await import(pathToFileURL(path.join(f.home, 'app/server.mjs')));
   const now = at(20, 7);
   transcript(f, 'retry', '甲', user(at(2, 10), '干活'), assistant(at(2, 10), 'a', 6, 4));
   const daily = f.computeReport('daily', at(2)), recent = f.computeReport('7d', at(2));

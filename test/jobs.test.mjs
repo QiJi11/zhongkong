@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { geminiWrites } from '../lib/zk.mjs';
-import { fixture, lines, until } from './fixture.mjs';
+import { fixture, lines, until, writeCommand } from './fixture.mjs';
 
 const step = (step_index, state, tool_name, parameters) => ({ event: 'step_update', step_update: { step_index, state, step_type: 'tool', tool_name, tool_info: { parameters } } });
 // 改了（DONE）、失败了（ERROR）、只有开始（ACTIVE）、读文件和不写文件的命令不算
@@ -26,15 +26,14 @@ test('Antigravity 改文件按每一步最后的状态分：改了、失败了�
 
 async function geminiFixture(t) {
   const f = await fixture(t);
-  const fake = path.join(f.home, 'fake-gemini');
-  fs.writeFileSync(fake, [
-    '#!/usr/bin/env node',
+  const fake = path.join(f.home, 'fake-gemini.mjs');
+  writeCommand(fake, [
     "const prompt = process.argv[process.argv.indexOf('-p') + 1];",
     'const out = (o) => console.log(JSON.stringify(o));',
     `if (prompt.includes('改文件')) for (const row of ${JSON.stringify(WRITES)}) out(row);`,
     `if (prompt.includes('记下')) require('node:fs').writeFileSync(${JSON.stringify(path.join(f.home, 'prompt.txt'))}, prompt);`,
     "setTimeout(() => out({ event: 'result', result: { response: '好了' } }), prompt.includes('慢') ? 2500 : 0);",
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'));
   f.config({ gemini: { command: fake } });
   const dispatch = (...args) => f.zk(['gemini', ...args]).match(/工单号：(\S+)/)[1];
   const finished = (id) => until(() => f.C.getJob(id)?.status !== 'running' && f.C.getJob(id)?.status);
@@ -67,9 +66,8 @@ test('Antigravity 动了文件先自己核对：没改成的只记一句，改�
     step(6, 'ERROR', 'run_command', { CommandLine: 'rm -rf 某处' }), // 命令核对不了：交给人看
     step(7, 'DONE', 'write_to_file', { TargetFile: path.join(dir, '完成.md') }), // 它自己说改了
   ];
-  const fake = path.join(f.home, 'fake-gemini');
-  fs.writeFileSync(fake, [
-    '#!/usr/bin/env node',
+  const fake = path.join(f.home, 'fake-gemini.mjs');
+  writeCommand(fake, [
     "const fs = require('node:fs');",
     "const prompt = process.argv[process.argv.indexOf('-p') + 1];",
     'const out = (o) => console.log(JSON.stringify(o));',
@@ -81,7 +79,7 @@ test('Antigravity 动了文件先自己核对：没改成的只记一句，改�
     `  for (const row of ${JSON.stringify(steps)}) out(row);`,
     "} else for (const row of " + JSON.stringify(steps.slice(0, 2)) + ") out(row);",
     "out({ event: 'result', result: { response: '好了' } });",
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'));
   config({ gemini: { command: fake } });
   const finished = (id) => until(() => C.getJob(id)?.status !== 'running' && C.getJob(id)?.status);
   const id = zk(['gemini', 'ask', repo, '都改']).match(/工单号：(\S+)/)[1];

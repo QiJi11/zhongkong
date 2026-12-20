@@ -2,11 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { api, fixture, until } from './fixture.mjs';
+import { api, fixture, until, writeCommand } from './fixture.mjs';
 
 // 假的 Codex：第一次跑先报会话号再一直不出声（被看门狗停掉）；续接（resume）时交回结果
 const FAKE_CODEX = [
-  '#!/usr/bin/env node',
   "const fs = require('node:fs');",
   'const args = process.argv.slice(2);',
   "console.error(JSON.stringify({ type: 'thread.started', thread_id: 'fake-session' }));",
@@ -16,8 +15,8 @@ const FAKE_CODEX = [
 
 async function stallFixture(t) {
   const f = await fixture(t);
-  const fake = path.join(f.home, 'fake-codex');
-  fs.writeFileSync(fake, FAKE_CODEX, { mode: 0o755 });
+  const fake = path.join(f.home, 'fake-codex.mjs');
+  writeCommand(fake, FAKE_CODEX);
   f.config({ watchdog: { jobSilentMin: 0.01 }, codex: { command: fake } });
   const dispatch = (task) => f.zk(['role', 'research', f.project, task]).match(/工单号：(\S+)/)[1];
   return { ...f, dispatch };
@@ -58,8 +57,8 @@ test('自动重来启动不了：原单和 zk wait 的输出写明原因，并�
 test('同一个会话或工作树同一时间只许一单在跑：命令行和接口都拒绝，接口回 409 和在跑的那一单', async (t) => {
   const f = await fixture(t);
   const { C, root, project, config, zk } = f;
-  const fake = path.join(f.home, 'fake-codex');
-  fs.writeFileSync(fake, "#!/usr/bin/env node\nconst a = process.argv.slice(2);\nrequire('node:fs').writeFileSync(a[a.indexOf('-o') + 1], '好');\n", { mode: 0o755 });
+  const fake = path.join(f.home, 'fake-codex.mjs');
+  writeCommand(fake, "const a = process.argv.slice(2);\nrequire('node:fs').writeFileSync(a[a.indexOf('-o') + 1], '好');\n");
   config({ codex: { command: fake } });
   const tree = path.join(root, '工作树');
   fs.mkdirSync(tree);

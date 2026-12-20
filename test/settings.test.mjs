@@ -437,14 +437,14 @@ test('免打扰时段内 macNotify 不发通知且累记 state/quiet.json，待�
   assert.equal(sent.length, 2);
   assert.equal(sent[1].title, '白天提醒');
 
-  // Mac 通知总开关关闭时：不发也不累记免打扰计数
+  // 系统通知总开关关闭时：不发也不累记免打扰计数
   f.config({ notify: { mac: false, quiet: { enabled: true, from: '22:00', to: '08:00' } } });
   assert.deepEqual(C.macNotify('已关闭总开关', '不计数', { now: at(2026, 12, 9, 23, 30), send }), { status: 'off' });
   assert.equal(sent.length, 2);
   assert.equal(C.readQuietState().count, 0);
 });
 
-test('Mac 通知总开关关着且不在免打扰时段内时，flushQuietSummary 清零 quiet.json 且不发通知', async (t) => {
+test('系统通知总开关关着且不在免打扰时段内时，flushQuietSummary 清零 quiet.json 且不发通知', async (t) => {
   const f = await fixture(t);
   const { C } = f;
   f.config({
@@ -464,7 +464,7 @@ test('Mac 通知总开关关着且不在免打扰时段内时，flushQuietSummar
   assert.deepEqual(C.macNotify('深夜二', '正文', { now: at(2026, 12, 9, 0, 20), send }), { status: 'quiet', count: 2 });
   assert.equal(C.readQuietState().count, 2);
 
-  // 用户关闭 Mac 通知总开关
+  // 用户关闭 系统通知总开关
   f.config({
     notify: {
       mac: false,

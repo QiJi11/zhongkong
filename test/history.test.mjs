@@ -11,7 +11,7 @@ import {
 } from '../lib/history.mjs';
 import { projectSessionList } from '../lib/feed.mjs';
 import * as C from '../lib/core.mjs';
-import { fixture, lines } from './fixture.mjs';
+import { fixture, lines, writeCommand } from './fixture.mjs';
 const library = ['a', 'b', 'c', 'd'].map((id) => ({ id, name: '技能' + id, file: '/team/skills/' + id + '/SKILL.md' }));
 const scope = { library, root: '/team/skills', assigned: ['a'], asked: ['b','d'], t: 100 };
 const item = (id, command, exit_code, aggregated_output = '') => ({ type: 'item.completed',
@@ -224,12 +224,11 @@ test('看门狗停掉沉默的进程，只自动派一次；续接和重派保�
   const roles = C.loadRoles();
   roles.find((r) => r.id === 'research').skills = ['a'];
   C.writeJSON(C.ROLES_FILE,roles);
-  const fake = path.join(home,'fake-engine');
-  fs.writeFileSync(fake,[
-    '#!/bin/sh',
-    'case "$*" in *无会话*) ;; *) echo \'{"type":"thread.started","thread_id":"fake-session"}\' >&2 ;; esac',
-    'exec /bin/sleep 6',
-  ].join('\n'),{mode:0o755});
+  const fake = path.join(home,'fake-engine.mjs');
+  writeCommand(fake, [
+    "if (!process.argv.join(' ').includes('无会话')) console.error(JSON.stringify({ type: 'thread.started', thread_id: 'fake-session' }));",
+    'setTimeout(() => {}, 6000);',
+  ].join('\n'));
   config({watchdog:{jobSilentMin:.01}, codex:{command:fake}});
   for (const task of ['有会话','无会话']) {
     const taskId = C.addTask('甲',{title:task}).id;
@@ -324,15 +323,14 @@ test('手动续接采用新分配快照，完工保存用量并对 90% 的 Codex
   const dir = path.join(root,'.codex/sessions/2026/01/01');
   fs.mkdirSync(dir,{recursive:true});
   const file = path.join(dir,'rollout-2026-01-01-fixture-session.jsonl');
-  const fake = path.join(home,'fake-engine');
-  fs.writeFileSync(fake,[
-    '#!/usr/bin/env node',
+  const fake = path.join(home,'fake-engine.mjs');
+  writeCommand(fake,[
     "const fs = require('node:fs');",
     "const payload = {type:'token_count',info:{last_token_usage:{input_tokens:90},model_context_window:100}};",
     'fs.writeFileSync('+ JSON.stringify(file) + ', JSON.stringify({timestamp:Date.now(),payload}));',
     "fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],'已完成');",
     "console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:12,cached_input_tokens:5,output_tokens:3}}));",
-  ].join('\n'), {mode:0o755});
+  ].join('\n'));
   config({codex:{command:fake}});
   const id = zk(['codex','resume','cx-parent','接着做']).match(/工单号：(\S+)/)[1];
   let job;
@@ -434,7 +432,7 @@ test('历史：报表的文字解读失败算出问题，「仅看异常」和�
 test('sessionTitle：取最后一条 custom-title，文件变长只读新加的，没有标题给 null', async (t) => {
   // 用临时环境里的那份：读过的标题会记进 state/titles.json，不能写到真实的 state
   const { sessionTitle } = (await fixture(t)).H;
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'zk-title-'));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'zk-title-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 's.jsonl');
   const row = (o) => JSON.stringify(o) + '\n';
@@ -493,7 +491,7 @@ test('sessionTitle 磁盘缓存只留最近 50 个文件', async (t) => {
 });
 
 test('transcriptAction：按记录文件缓存，同一项目两个对话的那一步各是各的', (t) => {
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'zk-action-'));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'zk-action-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const step = (name, input) => JSON.stringify({ type: 'assistant', timestamp: '2026-12-02T10:00:00Z', message: { content: [{ type: 'tool_use', name, input }] } }) + '\n';
   const a = path.join(dir, 'a.jsonl');
@@ -518,7 +516,7 @@ test('transcriptAction：按记录文件缓存，同一项目两个对话的那�
 
 test('projectSessionList：只列这个项目在线的对话，干活中的在前，doing 按任务上的对话号分，标题来自 custom-title', async (t) => {
   const { sessionTitle } = (await fixture(t)).H;
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'zk-sessions-'));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'zk-sessions-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const titled = path.join(dir, 'titled.jsonl');
   const plain = path.join(dir, 'plain.jsonl');

@@ -3,16 +3,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathKey } from '../lib/platform.mjs';
 import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { api, fixture, until } from './fixture.mjs';
+import { api, fixture, until, writeCommand } from './fixture.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 
 // 假的 Codex：只看最后「# 本次：」这一节（避开前面共享上下文里的旧任务），把所有「【写 文件：内容】」写入隔离副本
 const FAKE_CODEX = [
-  '#!/usr/bin/env node',
   "const fs = require('node:fs');",
   'const prompt = process.argv[process.argv.length - 1];',
   "const at = prompt.lastIndexOf('# 本次：');",
@@ -34,8 +34,8 @@ async function setupRepo(t) {
   git(project, 'add', '-A');
   git(project, 'commit', '-qm', '起点');
 
-  const fake = path.join(home, 'fake-codex');
-  fs.writeFileSync(fake, FAKE_CODEX, { mode: 0o755 });
+  const fake = path.join(home, 'fake-codex.mjs');
+  writeCommand(fake, FAKE_CODEX);
   f.config({ codex: { command: fake } });
 
   const D = await import(pathToFileURL(path.join(home, 'lib/decisions.mjs')));
@@ -461,8 +461,8 @@ test('网页接口撤回合并决定时，仓库锁被占最多等 3 秒即返�
   const inboxItem = D.ensureDecisionInbox(d, { notify: () => {} });
   assert.ok(inboxItem);
 
-  const realRepo = fs.realpathSync(project);
-  const lockDir = path.join(C.STATE, 'locks', crypto.createHash('sha1').update(realRepo).digest('hex').slice(0, 12)) + '.lock';
+  const realRepo = fs.realpathSync.native(project);
+  const lockDir = path.join(C.STATE, 'locks', crypto.createHash('sha1').update(pathKey(realRepo)).digest('hex').slice(0, 12)) + '.lock';
   fs.mkdirSync(lockDir, { recursive: true });
   fs.writeFileSync(path.join(lockDir, 'owner-busy'), JSON.stringify({ pid: process.pid, t: Date.now() }));
   t.after(() => fs.rmSync(lockDir, { recursive: true, force: true }));

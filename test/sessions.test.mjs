@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { fixture, until } from './fixture.mjs';
+import { fixture, until, writeCommand, testShell } from './fixture.mjs';
 
 const A = '2e21b76f-aaaa';
 const B = '37d4e961-bbbb';
@@ -36,7 +36,7 @@ test('每次前台 start 都能导出清洗后的对话号，同一行只写一�
     hook({ source, session_id: A });
     assert.ok(fs.readFileSync(file, 'utf8').includes('export ZK_SESSION=' + A + '\n'));
   }
-  const shell = spawnSync('sh', ['-c', '. "$1" && exec "$2" "$3" task add 新任务 --status doing', 'sh',
+  const shell = spawnSync(testShell(), ['-c', '. "$1" && exec "$2" "$3" task add 新任务 --status doing', 'sh',
     file, process.execPath, path.join(home, 'lib/zk.mjs')], { cwd: project, env, encoding: 'utf8' });
   assert.equal(shell.status, 0, shell.stderr);
   assert.equal(C.loadTasks('甲').tasks[0].session, A);
@@ -171,12 +171,11 @@ test('派活前先查认领，同对话可以挂工单，运行器不给外派�
     const result = C.git(project, args);
     assert.ok(result.ok, result.err);
   }
-  const fake = path.join(home, 'fake-codex');
+  const fake = path.join(home, 'fake-codex.mjs');
   const capture = path.join(home, 'child.json');
-  fs.writeFileSync(fake, `#!/usr/bin/env node
-require('node:fs').writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ session: process.env.ZK_SESSION }));
+  writeCommand(fake, `require('node:fs').writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ session: process.env.ZK_SESSION }));
 console.log(JSON.stringify({ type: 'thread.started', thread_id: 'worker-thread' }));
-`, { mode: 0o755 });
+`);
   config({ codex: { command: fake } });
   const sent = command(f, A, dispatch);
   assert.equal(sent.status, 0, sent.stderr);

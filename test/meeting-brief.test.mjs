@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { fixture } from './fixture.mjs';
+import { fixture, writeCommand } from './fixture.mjs';
 import { recentConversation } from '../lib/meeting-brief.mjs';
 
 const L = (o) => JSON.stringify(o);
@@ -96,8 +96,8 @@ async function setup(t, plan = {}, meeting = {}) {
   const M = await import(pathToFileURL(path.join(f.home, 'lib/meeting.mjs')));
   const B = await import(pathToFileURL(path.join(f.home, 'lib/meeting-brief.mjs')));
   const R = await import(pathToFileURL(path.join(f.home, 'lib/relay.mjs')));
-  const fake = path.join(f.home, 'fake.cjs');
-  fs.writeFileSync(fake, '#!/usr/bin/env node\n(' + fakeClaude.toString() + ')();', { mode:0o755 });
+  const fake = path.join(f.home, 'fake.mjs');
+  writeCommand(fake, '(' + fakeClaude.toString() + ')();');
   f.config({ claude:{ command:fake }, codex:{ command:fake }, gemini:{ command:fake }, meeting });
   const cfg = f.C.loadConfig().meeting;
   const write = (more = {}) => f.C.writeJSON(path.join(f.home, 'plan.json'), { briefModel:cfg.brief.model, pmModel:cfg.seats.pm.model, brief:BRIEF, ...more });
@@ -159,7 +159,7 @@ test('用假的 claude 压缩：简报进前情和第一条消息，席位看不
   assert.equal(brief.args[brief.args.indexOf('--tools') + 1], '');
   assert.equal(brief.args[brief.args.indexOf('--settings') + 1], '{"disableAllHooks":true}');
   assert.ok(brief.args.includes('--strict-mcp-config'));
-  for (const dir of [root, home, room.dir]) assert.ok(!fs.realpathSync(brief.cwd).startsWith(fs.realpathSync(dir)), dir);
+  for (const dir of [root, home, room.dir]) assert.ok(!fs.realpathSync.native(brief.cwd).startsWith(fs.realpathSync.native(dir)), dir);
   assert.match(brief.text, /用户：先把登录页做了\n主控：好的，配色等你定/);
   // 第一轮等简报好了才开始：每个席位都在假命令写出简报之后才被叫起来
   assert.ok(seats.length && seats.every((c) => !c.brief && c.t >= briefDone()));

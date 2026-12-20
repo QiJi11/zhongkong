@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { api, fixture, lines, until } from './fixture.mjs';
+import { api, fixture, lines, until, writeCommand } from './fixture.mjs';
 
 const sage = { id: 'sage', name: '大贤者', engine: 'claude', mode: 'consult', model: 'claude-fable-5-2', desc: '负责架构方向' };
 const init = { type: 'system', subtype: 'init', session_id: 'session-sage', model: 'actual-model' };
@@ -16,11 +16,10 @@ async function setup(t, { role, watchdog } = {}) {
   const { C, home, zk, project } = f;
   // 默认职位表里已经有大贤者：换成测试用的这一份
   C.saveRoles([...C.loadRoles().filter((r) => r.id !== sage.id && r.name !== sage.name), { ...sage, ...role }]);
-  const fake = path.join(home, 'fake-claude');
+  const fake = path.join(home, 'fake-claude.mjs');
   const capture = path.join(home, 'invocation.json');
   const stream = path.join(home, 'responses.json');
-  fs.writeFileSync(fake, [
-    '#!/usr/bin/env node',
+  writeCommand(fake, [
     "const fs = require('node:fs');",
     'const args = process.argv.slice(2);',
     'fs.writeFileSync(' + JSON.stringify(capture) + ', JSON.stringify({ args, cwd: process.cwd(), background: process.env.ZK_BACKGROUND }));',
@@ -28,7 +27,7 @@ async function setup(t, { role, watchdog } = {}) {
     "const waiting = pause && !args.includes('--resume');",
     "for (const row of rows) { if (waiting && row.type === 'result') break; console.log(JSON.stringify(row)); }",
     'if (waiting) setTimeout(() => {}, 15000);',
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n'));
   f.config({ claude: { command: fake, model: 'config-model', contextWindow: 1000 }, watchdog });
   const respond = (rows, pause = false) => C.writeJSON(stream, { rows, pause });
   respond([init, answer]);
@@ -55,7 +54,7 @@ test('Claude Code 顾问用职位模型和只读工具，任务图、结果、�
   const id = dispatch('问题', '--task', 't1');
   const job = await finished(id);
   const { args, cwd, background } = invocation();
-  assert.deepEqual([background, cwd, args[0]], ['1', fs.realpathSync(project), '-p']);
+  assert.deepEqual([background, cwd, args[0]], ['1', fs.realpathSync.native(project), '-p']);
   // --settings 关掉项目和用户配置里的钩子：JSON 是单独一个参数；顾问能上网查资料
   assert.deepEqual(args.slice(2), ['--output-format', 'stream-json', '--verbose', '--model', sage.model, '--strict-mcp-config',
     '--settings', '{"disableAllHooks":true}', '--add-dir', C.ROOT, '--tools', 'Read,Glob,Grep,WebSearch,WebFetch',
@@ -131,7 +130,7 @@ test('Claude Code 首单和追加要求都带技能，续接沿用会话号、�
   assert.match(brief, /项目经理/);
   // 技能那一节只列主控兼任的职位；后面的共享上下文会写到大贤者做过的事，那是该有的
   const [skillBrief, shared] = brief.split('（中控记下的团队共享上下文');
-  assert.doesNotMatch(skillBrief, /大贤者|own\/SKILL\.md/);
+  assert.doesNotMatch(skillBrief, /大贤者|own[\\/]SKILL\.md/);
   assert.match(shared, /大贤者（Claude Code）「原问题」完成：最终建议/);
 });
 
@@ -248,7 +247,7 @@ test('智能拆解通过主控职位的只读顾问预览，假 Claude Code 回�
   // 交回的是数据：摘要说拆成了几个，不露出原始数据
   assert.equal(job.summary, '拆成了 2 个任务，等你确认');
   const { args, background, cwd } = invocation();
-  assert.equal(cwd, fs.realpathSync(project));
+  assert.equal(cwd, fs.realpathSync.native(project));
   assert.equal(background, '1');
   // 拆任务交回的是数据：只看文件，不上网
   assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep');
