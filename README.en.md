@@ -8,11 +8,11 @@
 
 **Stop carrying messages between AIs. Put them on one team.**
 
-Claude, Codex and Gemini each get a seat. You talk to one project manager, and one screen shows who is doing what and what needs you.
+Claude Code, Codex and Antigravity each get a seat. You talk to one project manager, and one screen shows who is doing what and what needs you.
 
 [简体中文](README.md) | English
 
-<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-57-6f7dff?style=flat-square&labelColor=2b3054" alt="version 57"></a> <img src="https://img.shields.io/badge/platform-macOS-5b6478?style=flat-square&labelColor=2b3054&logo=apple&logoColor=white" alt="platform macOS"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white" alt="Gemini">
+<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-58-6f7dff?style=flat-square&labelColor=2b3054" alt="version 58"></a> <img src="https://img.shields.io/badge/platform-macOS-5b6478?style=flat-square&labelColor=2b3054&logo=apple&logoColor=white" alt="platform macOS"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude Code"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Antigravity-8E75B2?style=flat-square" alt="Antigravity">
 
 [Quick start](#quick-start) · [Five ideas](#five-ideas) · [Meet the team](#meet-the-team) · [How it works](#how-it-works) · [FAQ](#faq) · [Docs](#docs)
 
@@ -62,9 +62,9 @@ By evening the changes are checked, reviewed and merged. You can look up who did
 
 ### 1. You hire a role, not a model
 
-“Back-end engineer” is a job with a description and a standard for what counts as done. Codex may sit in that chair today, Gemini or Claude tomorrow. If one of them is having a bad day, switch it off in a click and the work it was assigned moves to the others. Save a line-up you like and bring it back any time. When you’re unsure, have several AIs do the same task separately and compare.
+“Back-end engineer” is a job with a description and a standard for what counts as done. Codex may sit in that chair today, Antigravity or Claude Code tomorrow. If one of them is having a bad day, switch it off in a click and the work it was assigned moves to the others. Save a line-up you like and bring it back any time. When you’re unsure, have several AIs do the same task separately and compare.
 
-Each has its own look: orange-haired Claude, silver-haired Codex with horns, Gemini with blue-violet cat ears. Change who sits in a chair and the portrait changes too, so you can tell at a glance who is working.
+Each has its own look: orange-haired Claude Code, silver-haired Codex with horns, Antigravity with blue-violet cat ears. Change who sits in a chair and the portrait changes too, so you can tell at a glance who is working.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/team-dark.webp">
@@ -169,8 +169,8 @@ Names, models, job descriptions and portraits can all be changed, and you can ad
 You’ll need:
 
 - A Mac with [Homebrew](https://brew.sh) and Git.
-- The [Claude desktop app](https://claude.com/download) and a Claude subscription. Claude plays the project manager.
-- Codex (sign in with ChatGPT) and Gemini (sign in with Google) are recommended. If you don’t have one, switch it off on the Team page (团队).
+- The [Claude desktop app](https://claude.com/download) and a Claude subscription. Claude Code plays the project manager.
+- Codex (sign in with ChatGPT) and Antigravity (sign in with Google) are recommended. If you don’t have one, switch it off on the Team page (团队).
 
 **Step 1: download and install.** The script checks for Node.js and the three command-line tools, and asks before installing anything.
 
@@ -202,7 +202,7 @@ flowchart TB
   pm -- "assign" --> team
   subgraph team ["Roles at work"]
     direction LR
-    a["Claude Code"] ~~~ b["Codex"] ~~~ c["Gemini"]
+    a["Claude Code"] ~~~ b["Codex"] ~~~ c["Antigravity"]
   end
   ui <--> server["ZhongKong<br/>127.0.0.1:7788"]
   server <--> state[("state/<br/>local files")]
@@ -218,7 +218,7 @@ flowchart TB
 
 - **No remote server, no database.** The back end listens only on your own machine and uses only Node.js built-in modules. ZhongKong’s own task map, job records and decisions are plain files in `_zhongkong/state/`, and any roles you’ve edited are in `roles.json`. None of them go into the repository.
 - **Connects by itself.** It adds a few hooks to `~/.claude/settings.json` so new chats know about ZhongKong. Your existing settings stay as they are.
-- **Where data goes.** ZhongKong itself doesn’t upload usage analytics. A task brief goes to whichever AI takes the job. For a meeting, recent chats and the task map are summarised for the roles taking part. For the daily report, totalled usage figures go to the CFO and the copywriter. All of this is handled under the terms of Claude, Codex or Gemini.
+- **Where data goes.** ZhongKong itself doesn’t upload usage analytics. A task brief goes to whichever AI takes the job. For a meeting, recent chats and the task map are summarised for the roles taking part. For the daily report, totalled usage figures go to the CFO and the copywriter. All of this is handled under the terms of Claude Code, Codex or Antigravity.
 
 ## FAQ
 
@@ -231,10 +231,10 @@ ZhongKong itself is free. If you sign in as described in Quick start, it uses th
 </details>
 
 <details>
-<summary><b>Can I use it with only Claude?</b></summary>
+<summary><b>Can I use it with only Claude Code?</b></summary>
 <br>
 
-Yes. Switch off Codex and Gemini on the Team page and Claude takes their roles. You lose the relay, though: when Claude’s quota runs out, there is nobody to take over.
+Yes. Switch off Codex and Antigravity on the Team page and Claude Code takes their roles. You lose the relay, though: when its quota runs out, there is nobody to take over.
 
 </details>
 
@@ -296,7 +296,7 @@ I took over at version 26 and made another 140 commits by version 56. The quota 
 
 Some of the rules for handing out work (reporting the evidence, no passing a job on, having several AIs do the same task to compare) are borrowed from [Agent Cast](https://github.com/KKKKhazix/khazix-skills/tree/main/agent-cast), an open-source project by 数字生命卡兹克 (KKKKhazix).
 
-Claude, Codex, ChatGPT and Gemini are trademarks of their respective owners. ZhongKong is an independent personal project with no connection to Anthropic, OpenAI or Google, and the portraits are personifications, not official characters.
+Claude Code, Codex, ChatGPT and Antigravity are trademarks of their respective owners. ZhongKong is an independent personal project with no connection to Anthropic, OpenAI or Google, and the portraits are personifications, not official characters.
 
 ## License
 

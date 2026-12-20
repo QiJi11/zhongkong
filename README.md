@@ -8,11 +8,11 @@
 
 **别再给 AI 当传话筒，让三家组成一支团队。**
 
-Claude、Codex、Gemini 各有各的位子。你只跟项目经理说话，在中控里看谁在做、做到哪、什么在等你。
+Claude Code、Codex、Antigravity 各有各的位子。你只跟项目经理说话，在中控里看谁在做、做到哪、什么在等你。
 
 简体中文 | [English](README.en.md)
 
-<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-57-6f7dff?style=flat-square&labelColor=2b3054" alt="version 57"></a> <img src="https://img.shields.io/badge/platform-macOS-5b6478?style=flat-square&labelColor=2b3054&logo=apple&logoColor=white" alt="platform macOS"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white" alt="Gemini">
+<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-58-6f7dff?style=flat-square&labelColor=2b3054" alt="version 58"></a> <img src="https://img.shields.io/badge/platform-macOS-5b6478?style=flat-square&labelColor=2b3054&logo=apple&logoColor=white" alt="platform macOS"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude Code"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Antigravity-8E75B2?style=flat-square" alt="Antigravity">
 
 [快速开始](#快速开始) · [使用说明](使用说明.md) · [五个想法](#五个想法) · [认识团队](#认识一下这支团队) · [工作原理](#工作原理) · [常见问题](#常见问题) · [更新记录](接手以来的新功能.md)
 
@@ -62,9 +62,9 @@ Claude、Codex、Gemini 各有各的位子。你只跟项目经理说话，在�
 
 ### 1. 你雇的是职位，不是模型
 
-「后端大师」是一份工作，有职责说明，有交活的标准。今天坐这把椅子的是 Codex，明天可以换成 Gemini 或 Claude。哪家状态不好，点一下停用，它名下的外派职位就换到别家；喜欢的一套分工可以存成方案，随时换回来。拿不准的活，还能让几家背靠背各做一份，再对着看。
+「后端大师」是一份工作，有职责说明，有交活的标准。今天坐这把椅子的是 Codex，明天可以换成 Antigravity 或 Claude Code。哪家状态不好，点一下停用，它名下的外派职位就换到别家；喜欢的一套分工可以存成方案，随时换回来。拿不准的活，还能让几家背靠背各做一份，再对着看。
 
-三家各有自己的样子：橙发的 Claude、银发带角的 Codex、蓝紫色猫耳的 Gemini。换一家坐，员工照跟着换，你一眼就知道现在是谁在干活。
+三家各有自己的样子：橙发的 Claude Code、银发带角的 Codex、蓝紫色猫耳的 Antigravity。换一家坐，员工照跟着换，你一眼就知道现在是谁在干活。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/team-dark.webp">
@@ -169,8 +169,8 @@ Claude、Codex、Gemini 各有各的位子。你只跟项目经理说话，在�
 要准备：
 
 - 一台 Mac，装好 [Homebrew](https://brew.sh) 和 Git。
-- [Claude 桌面软件](https://claude.com/download)和一个 Claude 订阅，项目经理由 Claude 担任。
-- 推荐再配上 Codex（用 ChatGPT 账号登录）和 Gemini（用 Google 账号登录）。缺哪家，就在「团队」页把它停用。
+- [Claude 桌面软件](https://claude.com/download)和一个 Claude 订阅，项目经理由 Claude Code 担任。
+- 推荐再配上 Codex（用 ChatGPT 账号登录）和 Antigravity（用 Google 账号登录）。缺哪家，就在「团队」页把它停用。
 
 **第 1 步：下载并安装。** 脚本会检查 Node.js 和三家的命令行，缺什么问你一句再装。
 
@@ -202,7 +202,7 @@ flowchart TB
   pm -- "派活" --> team
   subgraph team ["外派的职位"]
     direction LR
-    a["Claude Code"] ~~~ b["Codex"] ~~~ c["Gemini"]
+    a["Claude Code"] ~~~ b["Codex"] ~~~ c["Antigravity"]
   end
   ui <--> server["中控后台<br/>127.0.0.1:7788"]
   server <--> state[("state/<br/>本机文件")]
@@ -218,7 +218,7 @@ flowchart TB
 
 - **没有远程服务器，也没有数据库。** 后台只监听本机地址，只用 Node.js 自带的模块。中控自己的任务图、工单和决定记录是 `_zhongkong/state/` 里的普通文件，你改过的职位表在 `roles.json`，都不会进代码仓库。
 - **自动接上。** 为了让新对话认得中控，它会在 `~/.claude/settings.json` 里加几条钩子，你原来的设置不动。
-- **数据去哪。** 中控自己不上传用量统计。派活单会发给接活的那家；开会时，会整理近期对话和任务图给参会的职位；写日报时，汇总好的用量数字会发给财务官和文案高手。这些都按 Claude、Codex、Gemini 各家自己的条款处理。
+- **数据去哪。** 中控自己不上传用量统计。派活单会发给接活的那家；开会时，会整理近期对话和任务图给参会的职位；写日报时，汇总好的用量数字会发给财务官和文案高手。这些都按 Claude Code、Codex、Antigravity 各家自己的条款处理。
 
 ## 常见问题
 
@@ -231,10 +231,10 @@ flowchart TB
 </details>
 
 <details>
-<summary><b>只有 Claude，能用吗？</b></summary>
+<summary><b>只有 Claude Code，能用吗？</b></summary>
 <br>
 
-能。在「团队」页把 Codex 和 Gemini 停用，它们名下的职位会换成 Claude 来坐。只是额度用完时没有别家能接，接力这部分就用不上了。
+能。在「团队」页把 Codex 和 Antigravity 停用，它们名下的职位会换成 Claude Code 来坐。只是额度用完时没有别家能接，接力这部分就用不上了。
 
 </details>
 
@@ -286,7 +286,7 @@ flowchart TB
 
 派活的几条规矩（交回写清依据、外派不再转派、几家各做一份对照）借鉴了数字生命卡兹克的开源项目 [Agent Cast](https://github.com/KKKKhazix/khazix-skills/tree/main/agent-cast)。
 
-Claude、Codex、ChatGPT、Gemini 是各自公司的商标。中控是独立的个人项目，和 Anthropic、OpenAI、Google 没有关系；员工照是拟人形象，不是任何一家的官方形象。
+Claude Code、Codex、ChatGPT、Antigravity 是各自公司的商标。中控是独立的个人项目，和 Anthropic、OpenAI、Google 没有关系；员工照是拟人形象，不是任何一家的官方形象。
 
 ## 许可证
 
