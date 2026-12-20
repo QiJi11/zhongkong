@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { platformName } from '../lib/platform.mjs';
+import { gitBashPath, platformName } from '../lib/platform.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fixture, api, writeCommand } from './fixture.mjs';
@@ -70,7 +70,13 @@ test('用已有的文件夹建项目：不搬文件夹，接上中控；归档�
   // 文件夹里：用户自己的设置留着，加上中控的钩子；.gitignore 不改，只在本机忽略
   const settings = C.readJSON(path.join(ext, '.claude', 'settings.local.json'));
   assert.ok(settings.permissions.allow.includes('Bash(ls:*)') && settings.permissions.allow.includes('Bash(zk:*)'));
-  assert.ok(settings.hooks.SessionStart[0].hooks[0].command.includes(path.join(home, 'bin', 'zk')));
+  const startHook = settings.hooks.SessionStart[0].hooks[0];
+  if (platformName() === 'win') {
+    assert.deepEqual(startHook.args, [path.join(home, 'lib', 'zk.mjs'), 'hook', 'start']);
+    assert.ok(settings.permissions.allow.includes('PowerShell(zk *)'));
+  } else {
+    assert.ok(startHook.command.includes(path.join(home, 'bin', 'zk')));
+  }
   assert.equal(settings.hooks.Stop.length, 2);
   assert.equal(fs.readFileSync(path.join(ext, '.gitignore'), 'utf8'), 'node_modules/\n');
   assert.ok(fs.readFileSync(path.join(ext, '.git', 'info', 'exclude'), 'utf8').split('\n').includes('.claude/settings.local.json'));
@@ -84,7 +90,7 @@ test('用已有的文件夹建项目：不搬文件夹，接上中控；归档�
   assert.equal(C.projectDir('旧项目'), ext);
 
   const env = { ...process.env, HOME: root, USERPROFILE: root };
-  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
+  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'CLAUDE_CODE_SESSION_ID', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
   const hook = (event) => execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', event],
     { cwd: ext, env, input: JSON.stringify({ session_id: 'old', cwd: ext }), encoding: 'utf8' });
   const brief = JSON.parse(hook('start')).hookSpecificOutput.additionalContext;
@@ -300,7 +306,7 @@ test('General 里 _ 开头的文件夹（比如中控自己的 _zhongkong）可�
 
   // 在 General 里面，Claude 自己会读 General/CLAUDE.md：对话开始时不再重复带
   const env = { ...process.env, HOME: root, USERPROFILE: root };
-  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
+  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'CLAUDE_CODE_SESSION_ID', 'ZK_MEETING', 'ZK_BACKGROUND']) delete env[k];
   const out = execFileSync(process.execPath, [path.join(home, 'lib/zk.mjs'), 'hook', 'start'],
     { cwd: tool, env, input: JSON.stringify({ session_id: 'tool', cwd: tool }), encoding: 'utf8' });
   assert.equal(out.includes('团队总规则'), false);
@@ -338,17 +344,25 @@ test('错过开场的对话（文件夹接进中控之前就开着）：在 Gene
   assert.ok(missed.startsWith('（中控的开场说明这个对话没收到或可能没收到，现在补上，照它做）'), missed);
   assert.match(missed, /团队总规则：主控先分工再派活/);
   assert.match(missed, /以前做的记账软件\n接着做/);
-  assert.ok(missed.includes(zkPath), missed);
-  assert.ok(missed.includes(path.join(home, 'bin', 'codex-worker')) && missed.includes(path.join(home, 'bin', 'agy-ask')));
-  assert.match(missed, /对话号是 missed-1/);
-  assert.match(missed, /在这个对话里跑 zk、codex-worker、agy-ask，一律用完整路径，并在前面加 ZK_SESSION=missed-1/);
-  assert.ok(missed.includes(`ZK_SESSION=missed-1 '${zkPath}' task list`));
+  if (platformName() === 'win') {
+    assert.ok(missed.includes(path.join(home, 'bin', 'zk.ps1')), missed);
+    assert.ok(missed.includes(gitBashPath(zkPath)), missed);
+    assert.doesNotMatch(missed, /ZK_SESSION=missed-1/);
+    assert.match(missed, /PowerShell/);
+    assert.match(missed, /Git Bash/);
+  } else {
+    assert.ok(missed.includes(zkPath), missed);
+    assert.ok(missed.includes(path.join(home, 'bin', 'codex-worker')) && missed.includes(path.join(home, 'bin', 'agy-ask')));
+    assert.match(missed, /对话号是 missed-1/);
+    assert.match(missed, /在这个对话里跑 zk、codex-worker、agy-ask，一律用完整路径，并在前面加 ZK_SESSION=missed-1/);
+    assert.ok(missed.includes(`ZK_SESSION=missed-1 '${zkPath}' task list`));
+  }
   assert.ok(missed.indexOf('开场说明这个对话没收到') < missed.indexOf('团队总规则：'), '说明在总规则前面');
   assert.ok(missed.includes('技能甲') && missed.indexOf('开场说明这个对话没收到') < missed.indexOf('技能甲'), '说明在技能清单前面');
   assert.ok(fs.existsSync(mark('missed-1')));
   const envText = fs.readFileSync(envFile, 'utf8');
   assert.ok(envText.split('\n').includes('export ZK_SESSION=missed-1'));
-  assert.ok(envText.includes(path.join(home, 'bin')));
+  assert.ok(envText.includes(platformName() === 'win' ? gitBashPath(path.join(home, 'bin')) : path.join(home, 'bin')));
   // 同一个对话再说话：不再带，环境文件也不再写
   const again = hook('prompt', 'missed-1', { env: { CLAUDE_ENV_FILE: envFile } });
   assert.doesNotMatch(again, /团队总规则|开场说明这个对话没收到|以前做的记账软件/);
@@ -390,7 +404,8 @@ test('错过开场的对话由全局钩子接着管（autolinked）：全局钩�
   const out = context(run('global', 'prompt', 'gmissed1', { env }));
   assert.equal(out.split('开场说明这个对话没收到').length - 1, 1, out);
   assert.equal(out.split('团队总规则：主控先分工再派活').length - 1, 1, out);
-  assert.match(out, /对话号是 gmissed1/);
+  if (platformName() === 'win') assert.doesNotMatch(out, /ZK_SESSION=gmissed1/);
+  else assert.match(out, /对话号是 gmissed1/);
   assert.ok(fs.existsSync(mark('gmissed1')));
 
   // 项目钩子跑同一个对话：什么都不输出，事件只有全局钩子记的那一条

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as Auto from '../lib/auto-project.mjs';
+import { gitBashPath, platformName } from '../lib/platform.mjs';
 import { projectFeed } from '../lib/feed.mjs';
 import { jobNotice } from '../lib/voices.mjs';
 import { api, fixture, until, writeCommand } from './fixture.mjs';
@@ -124,8 +125,10 @@ test('新文件夹开对话自动注册：建任务图、写设置且不弄脏 g
   const settings = C.readJSON(path.join(fresh, C.PROJECT_SETTINGS));
   assert.ok(settings, '应写好 .claude/settings.local.json');
   assert.ok(settings.permissions?.allow?.includes('Bash(zk:*)'));
+  if (platformName() === 'win') assert.ok(settings.permissions?.allow?.includes('PowerShell(zk *)'));
   assert.ok(settings.permissions?.additionalDirectories?.includes(C.ZK_HOME));
-  assert.ok(settings.hooks?.SessionStart?.some((m) => (m.hooks || []).some((h) => h.command.includes(' hook start'))));
+  assert.ok(settings.hooks?.SessionStart?.some((m) => (m.hooks || []).some((h) =>
+    platformName() === 'win' ? h.args?.[1] === 'hook' && h.args?.[2] === 'start' : h.command.includes(' hook start'))));
   assert.equal(git(fresh, 'status', '--porcelain').trim(), '', '自动写入项目设置不应弄脏 git 工作区');
   assert.equal(fs.existsSync(path.join(fresh, '.gitignore')), false, '不应改动或新建用户的 .gitignore');
 
@@ -229,7 +232,7 @@ test('项目/ 两层布局、中控位于本体/下、以及自定义 roots 都�
   assert.equal(fs.realpathSync.native(C2.ROOT), sandbox, '中控放在本体/下时 ROOT 应指向总文件夹');
 
   const env2 = { ...process.env, HOME: sandbox, USERPROFILE: sandbox };
-  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'ZK_MEETING', 'ZK_BACKGROUND', 'CODEX_HOME']) delete env2[k];
+  for (const k of ['ZK_PROJECT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE', 'ZK_SESSION', 'CLAUDE_CODE_SESSION_ID', 'ZK_MEETING', 'ZK_BACKGROUND', 'CODEX_HOME']) delete env2[k];
 
   const appDir = path.join(sandbox, '项目', '飞船');
   const sideDir = path.join(sandbox, '本体', '侧边栏');
@@ -574,7 +577,10 @@ test('全局钩子：新文件夹第一个对话就接上（注册、写设置�
   assert.equal(found.auto, true);
   assert.ok(fs.existsSync(C.tasksFile('zhongkong222')), '有任务图');
   const settings = C.readJSON(path.join(fresh, C.PROJECT_SETTINGS));
-  assert.ok(settings?.hooks?.SessionStart?.some((m) => m.hooks.some((h) => h.command.includes(path.join(home, 'bin', 'zk')) && h.command.endsWith(' hook start'))), '项目设置里有中控钩子');
+  assert.ok(settings?.hooks?.SessionStart?.some((m) => m.hooks.some((h) =>
+    platformName() === 'win'
+      ? h.args?.[0] === path.join(home, 'lib', 'zk.mjs') && h.args?.[1] === 'hook' && h.args?.[2] === 'start'
+      : h.command.includes(path.join(home, 'bin', 'zk')) && h.command.endsWith(' hook start'))), '项目设置里有中控钩子');
   assert.ok(settings.permissions.allow.includes('Bash(zk:*)'));
   const reg = C.recentEvents().filter((e) => e.event === 'project' && e.action === 'register');
   assert.deepEqual(reg.map((e) => e.text), ['新项目接上了：zhongkong222']);
@@ -582,7 +588,8 @@ test('全局钩子：新文件夹第一个对话就接上（注册、写设置�
   assert.ok(fs.existsSync(path.join(C.STATE, 'autolinked', 'gfirst01')), '对话号记进 autolinked');
   assert.equal(C.isAutolinked('gfirst01'), true);
   const envText = fs.readFileSync(envFile, 'utf8');
-  assert.ok(envText.includes("export PATH='" + C.BIN + "':\"$PATH\""), '这个对话里 zk 能用');
+  const expectedBin = platformName() === 'win' ? gitBashPath(C.BIN) : C.BIN;
+  assert.ok(envText.includes("export PATH='" + expectedBin + "':\"$PATH\""), '这个对话里 zk 能用');
   assert.match(envText, /^export ZK_SESSION=gfirst01$/m);
 
   assert.deepEqual(sessionEvents(C, 'gfirst01'), ['start']);
