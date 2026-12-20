@@ -391,7 +391,7 @@
         { class: 'mt-brief', open: !m.fallback },
         h('summary', {}, h('b', { text: '会前简报' }), h('span', { class: 'mt-brief-sub', text: '中控根据主控对话、交接记录和任务图整理，参会代表都看过' })),
         notes.map((text) => h('div', { class: 'mt-brief-note', text })),
-        h('div', { class: 'mt-text', text: String(m.text || '') }),
+        h('div', { class: 'mt-text' }, mdView(m.text)),
       ),
     );
   }

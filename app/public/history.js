@@ -2,7 +2,7 @@
 // 「记录」页的三个分页：执行记录（calls）、事件日志（events）、技能记录（skills），加排错详情抽屉；决定记录那个分页在 decisions.js。
 // 只在打开这一页、改筛选、翻页、点开详情时请求接口，不进每 2 秒一次的刷新。
 // 系统检查和各项目的对话容量也在这里读和画，显示在设置窗口的「系统检查」分页里（settings.js 调 systemCheck）。
-// 来自文件、模型、工单的文字一律用 textContent（h() 的 text）放进页面。
+// 来自文件、模型、工单的文字一律用 textContent（h() 的 text）放进页面；派活单和返回结果用 md.js 的 mdView 排版（也只拼文字节点）。
 (() => {
   const DAY = 86400000;
   const RANGES = [
@@ -829,8 +829,9 @@
         h('div', { class: 'hd-acts' }, acts),
         h('div', { class: 'hd-when', text: `${whenText(cc.started)} 开始 · ${cc.ended ? '用时 ' + msText(cc.durationMs) : durText(cc)}${cc.toolCount != null ? ` · ${cc.toolCount} 步操作` : ''}` }),
         tags.length ? h('div', { class: 'hc-tags' }, tags) : null,
-        askOf(cc) ? h('div', { class: 'box hd-task', text: askOf(cc) }) : null,
-        cc.summary ? section('返回结果', h('div', { class: 'box', text: cc.summary })) : null,
+        // 派活单排版；主控那一轮是用户自己说的话，原样显示
+        askOf(cc) ? h('div', { class: 'box hd-task' }, cc.kind === 'job' ? mdView(askOf(cc)) : askOf(cc)) : null,
+        cc.summary ? section('返回结果', h('div', { class: 'box' }, mdView(cc.summary))) : null,
         cc.firstError ? section('第一条报错', h('pre', { class: 'hd-err', text: cc.firstError })) : null,
         sceneBlock(d),
         linksBlock(d),

@@ -151,7 +151,7 @@ test('工单详情按整条链的轮数确认返工，断网续做直接发送 k
     const run = page([{ ...original, sessionId: '外派会话', followRound: 1, networkError }]);
     await run(`
       let sendResume, submitted, confirmations = 0;
-      globalThis.clearTimeout = avatar = fill = refresh = () => {};
+      globalThis.clearTimeout = globalThis.mdView = avatar = fill = refresh = () => {};
       h = (tag, attrs = {}) => {
         if (tag === 'button' && attrs.text === '发送') sendResume = attrs.onclick;
         return { value: '继续' };
