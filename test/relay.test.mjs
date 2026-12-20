@@ -25,7 +25,7 @@ const fakeClaude = (calls) => [
   'const args = process.argv.slice(2);',
   "const prompt = args[args.indexOf('-p') + 1];",
   `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
-  "if (args.includes('acceptEdits')) fs.writeFileSync('rest.txt', 'Claude 接着写完');",
+  "if (args.includes('acceptEdits')) fs.writeFileSync('rest.txt', 'Claude Code 接着写完');",
   "const review = '```json\\n' + JSON.stringify({ summary: '看过了', must_fix: [{ file: 'a.txt', line: 1, problem: '有问题', why: '会出错', fix: '改掉' }], suggestions: [] }) + '\\n```';",
   "const text = prompt.includes('只交回一个 json 代码块') ? review : '## 改了什么\\n- rest.txt：写完了\\n## 测试结果\\n没跑，验收时请跑：node --test\\n## 没做完 / 拿不准的地方\\n还差文档';",
   "console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'claude-session' }));",
@@ -75,6 +75,8 @@ test('认出额度用完、挑接替的人、取出还剩什么', async (t) => {
   assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'review' }, { cool: {}, order: ['claude', 'codex', 'gemini'] }), 'claude');
   assert.equal(R.pickSubstitute({ kind: 'codex', mode: 'review' }, { cool: { claude: { until } }, order: ['claude', 'codex', 'gemini'] }), 'gemini');
   assert.equal(R.pickSubstitute({ kind: 'claude', mode: 'review', coveringFor: 'codex', failoverTried: ['codex', 'claude'] }, { cool: {}, order: ['claude', 'codex', 'gemini'] }), 'gemini');
+  assert.doesNotMatch(R.handoffNote({ kind: 'claude' }, '额度用完了'), /也是替/);
+  assert.match(R.handoffNote({ kind: 'gemini', coveringFor: 'claude' }, '额度用完了'), /Antigravity 在做（它也是替 Claude Code 顶上的）/);
   assert.equal(R.openItems('## 改了什么\n- x\n## 没做完 / 拿不准的地方\n无'), '');
   assert.equal(R.openItems('## 没做完 / 拿不准的地方\n还差文档\n和测试'), '还差文档 和测试');
 });
@@ -99,7 +101,7 @@ test('共享上下文写入时清理 Markdown 和拼接处的标点，保留序�
   assert.equal(R.recordDecisionRevert('甲', { id: 'd1' }, '撤回了 **修改** `relay.mjs`').text, '撤回了 修改 relay.mjs');
 });
 
-test('写代码的额度用完：Claude 在同一个副本里接着写，任务图、共享上下文、zk wait 都接上；冷却期间新派的活直接换人', async (t) => {
+test('写代码的额度用完：Claude Code 在同一个副本里接着写，任务图、共享上下文、zk wait 都接上；冷却期间新派的活直接换人', async (t) => {
   const { C, R, zk, project, claudeCalls, settled } = await setup(t);
   C.addTask('甲', { title: '做个功能', who: 'backend' });
   const out = zk(['codex', 'write', project, '做个功能：写两个文件', '--task', 't1'], undefined, { ZK_SESSION: 'main-relay' });
@@ -139,13 +141,13 @@ test('写代码的额度用完：Claude 在同一个副本里接着写，任务�
   ]);
   // zk wait 原单：跟到接替那一单，说明换过人
   const waited = zk(['wait', id]);
-  assert.match(waited, new RegExp(`^注意：${id} 中途换过人（${id} → ${sub.id}）：Codex套餐额度用完了，换 Claude 接着做。`));
+  assert.match(waited, new RegExp(`^注意：${id} 中途换过人（${id} → ${sub.id}）：Codex套餐额度用完了，换 Claude Code 接着做。`));
   assert.match(waited, /还差文档/);
   assert.match(zk(['result', id]), new RegExp(`Codex套餐额度用完了，换人接着做了：${sub.id}`));
-  assert.match(zk(['result', sub.id]), /接替：Claude 替 Codex 坐「后端大师」/);
+  assert.match(zk(['result', sub.id]), /接替：Claude Code 替 Codex 坐「后端大师」/);
   // 冷却期间再派写代码：直接换 Claude，并且带上共享上下文
   const second = zk(['codex', 'write', project, '第二件事']);
-  assert.match(second, /注意：Codex套餐额度用完了（约 1\d\d 分钟后恢复），这一单换 Claude 接替来做。/);
+  assert.match(second, /注意：Codex套餐额度用完了（约 1\d\d 分钟后恢复），这一单换 Claude Code 接替来做。/);
   assert.match(second, /已派出：后端大师（写代码（小时工接替））/);
   const j2 = await settled(second.match(/工单号：(\S+)/)[1]);
   assert.deepEqual([j2.kind, j2.coveringFor, j2.status], ['claude', 'codex', 'done']);
@@ -188,7 +190,7 @@ test('任务这期间被对话 B 用 --take 接走：对话 A 派的那一单额
   assert.ok(!C.listInbox().some((i) => i.key === `failover:${id}`), '接替失败进了待处理');
 });
 
-test('只读的位子：审查由 Claude 接着审，结果照常解析；谁都接不了就放进待处理，任务标卡住', async (t) => {
+test('只读的位子：审查由 Claude Code 接着审，结果照常解析；谁都接不了就放进待处理，任务标卡住', async (t) => {
   const { C, R, zk, project, claudeCalls, settled, config } = await setup(t);
   fs.writeFileSync(path.join(project, 'a.txt'), '改过的');
   const id = zk(['codex', 'review', project, '看看这次改动']).match(/工单号：(\S+)/)[1];

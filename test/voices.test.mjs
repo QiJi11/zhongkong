@@ -124,7 +124,7 @@ test('其余通知：标题是「项目 · 发送者：短事由」，发送者�
 
 // 用户定的：通知里只说职位，不出现模型名或工具名（「Claude 桌面软件」是用户自己用的软件，正文里可以提）
 test('通知文字里不出现模型名、工具名，占位和情形都是认得的', () => {
-  const TOOL = /Codex|Gemini|GPT|ChatGPT|Antigravity|gpt-|claude-|gemini-|Opus|Fable|Astra|Sol\b|Neon/i;
+  const TOOL = /Claude Code|Codex|Antigravity|Gemini|GPT|ChatGPT|gpt-|claude-|gemini-|Opus|Fable|Astra|Sol\b|Neon/i;
   const KNOWN = new Set(['任务', '必改', '用时', '单号', '职位', '分钟', '比例', '内容', '议题', '状态', '小时', '头条', '个数', '时长', '对话']);
   const KINDS = new Set(['done', 'write-done', 'review-mustfix', 'review-clean', 'failed', 'lost', 'stopped', 'needs-human']);
   const lines = (v) => [v].flat(2);
@@ -149,7 +149,7 @@ test('通知文字里不出现模型名、工具名，占位和情形都是认�
   for (const r of roles) {
     for (const kind of KINDS) {
       const n = jobNotice(job({ role: { id: r.id }, mode: r.mode, kind: r.engine }), kind, { roles, taskTitle: '报表' });
-      assert.doesNotMatch(n.title, /Claude|Codex|Gemini/, `${r.name} ${kind}`);
+      assert.doesNotMatch(n.title, /Claude|Codex|Antigravity|Gemini/, `${r.name} ${kind}`);
       assert.ok(n.body, `${r.name} ${kind} 没有正文`);
     }
   }

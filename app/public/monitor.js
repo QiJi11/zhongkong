@@ -40,7 +40,7 @@ const MODE_TEXT = { consult: '出建议', write: '写代码', review: '审查', 
 const engineText = (e) => S.engines?.[e]?.label || e || '';
 // 接手、顶班的人统称小时工：用职位表里 id 为 temp 的那个职位的名字（用户可能改过名），找不到就写「小时工」。app.js、roles.js、now.js 也用
 const tempName = () => roleById('temp')?.name || '小时工';
-// 「小时工」或「小时工（Gemini）」：接手的是 Claude 只写名字，别家在括号里带上是哪一家
+// 「小时工」或「小时工（Antigravity）」：接手的是 Claude Code 只写名字，别家在括号里带上是哪一家
 const standIn = (engine) => (engine && engine !== 'claude' ? `${tempName()}（${engineText(engine)}）` : tempName());
 const isCover = (j) => !!j?.coveringFor;
 // 归属、统计看 seatRole。jobWorker 只用于显示这次干活的人。
@@ -267,9 +267,9 @@ function taskJobs(t) {
   const ids = new Set(t.jobs || []);
   return S.jobs.filter((j) => j.project === T.project && (j.taskId === t.id || ids.has(j.id))).sort((a, b) => String(a.started).localeCompare(String(b.started)));
 }
-// 主控兼任的 Claude 职位（工作方式是「主控处理」）；后台顾问（比如大贤者）是派出去跑的，不算
+// 主控兼任的 Claude Code 职位（工作方式是「主控处理」）；后台顾问（比如大贤者）是派出去跑的，不算
 const isClaudeWho = (who) => who !== 'user' && roleForWho(who)?.mode === 'self';
-// 小时工、秘书、总秘书也跑在 Claude 上，但不是主控本人：他们手上的活单独算
+// 小时工、秘书、总秘书也跑在 Claude Code 上，但不是主控本人：他们手上的活单独算
 const HELPER_ROLES = new Set(['temp', 'secretary', 'chief-secretary']);
 const isHelperWho = (who) => HELPER_ROLES.has(roleForWho(who)?.id);
 const isMainHat = (who) => isClaudeWho(who) && !isHelperWho(who);

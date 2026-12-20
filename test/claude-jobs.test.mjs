@@ -40,7 +40,7 @@ async function setup(t, { role, watchdog } = {}) {
   return { ...f, dispatch, finished, respond, invocation: () => C.readJSON(capture) };
 }
 
-test('Claude 顾问用职位模型和只读工具，任务图、结果、事件和历史用量都能对上', async (t) => {
+test('Claude Code 顾问用职位模型和只读工具，任务图、结果、事件和历史用量都能对上', async (t) => {
   const f = await setup(t, { role: { effort: 'high' } });
   const { C, H, zk, project, dispatch, finished, respond, invocation } = f;
   respond([init, { type: 'assistant', message: { usage: { input_tokens: 80 }, content: [
@@ -76,7 +76,7 @@ test('Claude 顾问用职位模型和只读工具，任务图、结果、事件�
   // 回复后面是「接下来」那一行，结果文件里没有它
   assert.ok(printed.includes('追加：zk claude resume ' + id) && printed.includes('----- 回复 -----\n最终建议\n\n接下来：'));
   assert.ok(printed.endsWith('向用户汇报时，说清哪些出自大贤者、哪些你核实过。\n'));
-  assert.ok(zk(['status']).includes(id + '  Claude 顾问'));
+  assert.ok(zk(['status']).includes(id + '  Claude Code 顾问'));
   const request = await api(f);
   assert.equal((await request('/api/jobs/' + id)).body.result, '最终建议\n');
   const call = H.callsPage(new URLSearchParams('engine=claude')).items.find((c) => c.id === id);
@@ -91,7 +91,7 @@ test('Claude 顾问用职位模型和只读工具，任务图、结果、事件�
   assert.deepEqual(H.parseClaude(transcript)[0].dispatched, [id]);
 });
 
-test('Claude 首单和追加要求都带技能，续接沿用会话号、指回原单，支持模型和思考档位覆盖', async (t) => {
+test('Claude Code 首单和追加要求都带技能，续接沿用会话号、指回原单，支持模型和思考档位覆盖', async (t) => {
   const f = await setup(t, { role: { skills: ['own'], effort: 'medium' } });
   const { C, zk, dispatch, finished, invocation, respond } = f;
   for (const skill of ['own', 'asked']) {
@@ -132,10 +132,10 @@ test('Claude 首单和追加要求都带技能，续接沿用会话号、指回�
   // 技能那一节只列主控兼任的职位；后面的共享上下文会写到大贤者做过的事，那是该有的
   const [skillBrief, shared] = brief.split('（中控记下的团队共享上下文');
   assert.doesNotMatch(skillBrief, /大贤者|own\/SKILL\.md/);
-  assert.match(shared, /大贤者（Claude）「原问题」完成：最终建议/);
+  assert.match(shared, /大贤者（Claude Code）「原问题」完成：最终建议/);
 });
 
-test('Claude 未填模型时取配置，缺 result 时取最后的助手正文，报错或空回复都记失败', async (t) => {
+test('Claude Code 未填模型时取配置，缺 result 时取最后的助手正文，报错或空回复都记失败', async (t) => {
   const { C, dispatch, finished, invocation, respond } = await setup(t, { role: { model: '' } });
   const assistant = (content) => ({ type: 'assistant', message: { id: 'm1', content, usage: { input_tokens: 5, output_tokens: 3, thinking_tokens: 1 } } });
   respond([init, assistant([{ type: 'text', text: '初稿' }]), assistant([{ type: 'thinking', thinking: '思考' }, { type: 'text', text: '最终正文' }])]);
@@ -152,7 +152,7 @@ test('Claude 未填模型时取配置，缺 result 时取最后的助手正文�
   }
 });
 
-test('Claude 上的职位带 --task：任务标成进行中、记在这个职位名下；冻着的不动', async (t) => {
+test('Claude Code 上的职位带 --task：任务标成进行中、记在这个职位名下；冻着的不动', async (t) => {
   const { C, zk, project } = await setup(t);
   // 带 --task：没有外派任务可挂，任务直接标成进行中、记在这个职位名下
   const task = C.addTask('甲', { title: '整理文档' });
@@ -188,7 +188,7 @@ test('后台钩子无输出、无事件和对话状态，self 职位只打印提
   assert.equal(fs.existsSync(envFile), false);
 });
 
-test('Claude 外派任务开会暂停、散会原会话恢复，进度监控自动续接也生成 cc 单号', async (t) => {
+test('Claude Code 外派任务开会暂停、散会原会话恢复，进度监控自动续接也生成 cc 单号', async (t) => {
   const { C, H, home, zk, dispatch, finished, respond } = await setup(t, { watchdog: { jobSilentMin: 0.03 } });
   const { stopJob, resumeMeetingJob } = await import(pathToFileURL(path.join(home, 'lib/zk.mjs')));
   respond([init, { type: 'assistant', message: { usage: { input_tokens: 17 }, content: [] } }], true);
@@ -220,7 +220,7 @@ test('Claude 外派任务开会暂停、散会原会话恢复，进度监控自�
   assert.ok(out.includes(retry.id) && out.includes('----- 回复 -----\n最终建议\n\n接下来：') && out.endsWith('出自大贤者、哪些你核实过。\n'));
 });
 
-test('智能拆解通过主控职位的只读顾问预览，假 Claude 回复经校验才可确认', async (t) => {
+test('智能拆解通过主控职位的只读顾问预览，假 Claude Code 回复经校验才可确认', async (t) => {
   const f = await setup(t);
   const { C, project, finished, respond, invocation } = f;
   const main = { ...C.loadRoles().find((r) => r.main), model: 'main-test-model' };

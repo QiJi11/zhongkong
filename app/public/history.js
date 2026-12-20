@@ -11,11 +11,7 @@
     ['30d', '30 天'],
     ['all', '全部'],
   ];
-  const ENGINES = [
-    ['claude', 'Claude'],
-    ['codex', 'Codex'],
-    ['gemini', 'Gemini'],
-  ];
+  const ENGINES = Object.entries(ENGINE_NAME);
   const EVENT_TYPES = [
     ['', '全部类型'],
     ['dispatch,return', '派发与提交'],
@@ -39,7 +35,7 @@
     exit: ['异常退出', 'bad'],
     'tool-error': ['有步骤出错', 'bad'],
     'skill-failed': ['技能读取出错', 'bad'],
-    'gemini-wrote': ['Gemini 动了文件', 'bad'],
+    'gemini-wrote': [`${ENGINE_NAME.gemini} 动了文件`, 'bad'],
     stopped: ['已停止', 'warn'],
     empty: ['没有提交内容', 'warn'],
     warning: ['有警告', 'warn'],

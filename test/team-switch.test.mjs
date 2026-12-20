@@ -50,7 +50,7 @@ function installFakeEngines(f) {
   const gemini = write('fake-gemini', [
     `fs.appendFileSync(${JSON.stringify(calls.gemini)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
     "console.log(JSON.stringify({ event: 'init', init: { session_id: 'gemini-session-1' } }));",
-    "console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Gemini 做好了' } }));",
+    "console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Antigravity 做好了' } }));",
   ]);
   const readCalls = (e) => f.C.readText(calls[e], '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   return { claude, codex, gemini, readCalls };
@@ -104,14 +104,14 @@ test('停用 Codex：按干活方式换到别家，主控处理的不动；停�
   assert.equal(fs.existsSync(T.PLANS_FILE), false);
   const dryOut = f.zk(['engine', 'off', 'codex', '--dry-run']);
   assert.match(dryOut, /停用 Codex 会换这些职位/);
-  assert.match(dryOut, /后端大师：Codex · .+ \/ xhigh → Claude · Opus 5\.5 \/ xhigh/);
+  assert.match(dryOut, /后端大师：Codex · .+ \/ xhigh → Claude Code · Opus 5\.5 \/ xhigh/);
   assert.deepEqual(C.enginesOff(), {});
 
   // 真停用（走命令行）
   const out = f.zk(['engine', 'off', 'codex']);
   assert.match(out, /已停用 Codex/);
-  assert.match(out, /后端大师：Codex · .+ \/ xhigh → Claude · Opus 5\.5 \/ xhigh/);
-  assert.match(out, /写手：Codex · .+ → Gemini · /);
+  assert.match(out, /后端大师：Codex · .+ \/ xhigh → Claude Code · Opus 5\.5 \/ xhigh/);
+  assert.match(out, /写手：Codex · .+ → Antigravity · /);
   const expect = {
     backend: { engine: 'claude', mode: 'write', model: OPUS, effort: 'xhigh' },
     reviewer: { engine: 'claude', mode: 'review', model: OPUS, effort: 'xhigh' },
@@ -144,7 +144,7 @@ test('停用 Codex：按干活方式换到别家，主控处理的不动；停�
   // 事件和小决定
   const ev = C.readText(C.EVENTS, '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.event === 'engine-off');
   assert.equal(ev.engine, 'codex');
-  assert.match(ev.text, /停用 Codex：后端大师换成 Claude · Opus 5\.5 \/ xhigh/);
+  assert.match(ev.text, /停用 Codex：后端大师换成 Claude Code · Opus 5\.5 \/ xhigh/);
   const decisions = C.readText(path.join(C.STATE, 'decisions.jsonl'), '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   assert.ok(decisions.some((d) => d.level === 'small' && /^停用 Codex：/.test(d.what)), JSON.stringify(decisions));
 
@@ -255,12 +255,12 @@ test('停用时换了人的职位从「额度快用完」合成的那一问里�
   const left = C.getInbox(geminiAsk.id);
   assert.equal(left.status, 'open');
   assert.deepEqual(R.lowAskOf(left).roles, ['ideas'], '只去掉换了人的调研员');
-  assert.equal(left.title, 'Gemini 额度快用完了：点子王要不要换人顶班？');
-  assert.ok(left.detail.startsWith('Gemini 的 5 小时额度已用 90%。\n要问的职位：点子王。\n'), left.detail);
+  assert.equal(left.title, 'Antigravity 额度快用完了：点子王要不要换人顶班？');
+  assert.ok(left.detail.startsWith('Antigravity 的 5 小时额度已用 90%。\n要问的职位：点子王。\n'), left.detail);
   assert.equal(left.choices[0].reason, '它的 5 小时额度已用 90%');
   assert.deepEqual(left.choices.map((c) => [c.label, c.roles, c.kind]), [
-    ['交给小时工（Claude）', ['ideas'], 'primary'],
-    ['交给小时工（Claude），以后都这样', ['ideas'], 'secondary'],
+    ['交给小时工（Claude Code）', ['ideas'], 'primary'],
+    ['交给小时工（Claude Code），以后都这样', ['ideas'], 'secondary'],
     ['不换', ['ideas'], 'secondary'],
   ]);
 });
@@ -468,18 +468,18 @@ test('不能全停、不能换到停用的工具、主控不能换；need-mode�
   assert.deepEqual(Object.keys(C.enginesOff()).sort(), ['codex', 'gemini']);
 
   // 换到停用的工具
-  assert.throws(() => T.assignRole('ideas', { engine: 'gemini' }), /Gemini 停用中，先启用再换/);
+  assert.throws(() => T.assignRole('ideas', { engine: 'gemini' }), /Antigravity 停用中，先启用再换/);
   assert.match(failOut(() => f.zk(['role', 'set', '点子王', 'codex'])), /Codex 停用中，先启用再换/);
   T.engineOn('gemini', { restore: false });
 
   // 主控是主控对话本身
-  assert.throws(() => T.assignRole('pm', { engine: 'gemini' }), /项目经理是主控对话本身，只能用 Claude/);
+  assert.throws(() => T.assignRole('pm', { engine: 'gemini' }), /项目经理是主控对话本身，只能用 Claude Code/);
   assert.equal(role(C, 'pm').engine, 'claude');
 
   // 主控处理的职位换到 Gemini：没给干活方式 → need-mode
   assert.throws(() => T.assignRole('designer', { engine: 'gemini' }),
-    (e) => e.status === 400 && e.code === 'need-mode' && e.message === '换成 Gemini 要选一种干活方式' && !e.modes.includes('self') && e.modes.includes('write'));
-  assert.match(failOut(() => f.zk(['role', 'set', '前端设计师', 'gemini'])), /换成 Gemini 要选一种干活方式：加 --mode，可选 .*write（写代码）/);
+    (e) => e.status === 400 && e.code === 'need-mode' && e.message === '换成 Antigravity 要选一种干活方式' && !e.modes.includes('self') && e.modes.includes('write'));
+  assert.match(failOut(() => f.zk(['role', 'set', '前端设计师', 'gemini'])), /换成 Antigravity 要选一种干活方式：加 --mode，可选 .*write（写代码）/);
   // 给了干活方式：默认模型，Gemini 不带思考强度
   const r = T.assignRole('designer', { engine: 'gemini', mode: 'copy' });
   assert.deepEqual(r.changed.to, { engine: 'gemini', mode: 'copy', model: 'gemini-4-neon-high' });
@@ -490,7 +490,7 @@ test('不能全停、不能换到停用的工具、主控不能换；need-mode�
   T.assignRole('sage', { engine: 'claude', model: 'claude-sonnet-5-5', effort: 'max' });
   assert.deepEqual(pick(role(C, 'sage')), { engine: 'claude', mode: 'consult', model: 'claude-sonnet-5-5', effort: 'max' });
   // 命令行
-  assert.match(f.zk(['role', 'set', '点子王', 'claude']), /「点子王」换好了：.* → Claude · Opus 5\.5 \/ high（独立方案）/);
+  assert.match(f.zk(['role', 'set', '点子王', 'claude']), /「点子王」换好了：.* → Claude Code · Opus 5\.5 \/ high（独立方案）/);
   assert.throws(() => T.assignRole('ideas', { engine: 'claude', mode: 'fly' }), /不认识的干活方式/);
 
   // 版本对不上（页面拿的旧表）：RolesChangedError，什么都不改
@@ -593,7 +593,7 @@ test('团队方案：存、同名覆盖、套用（自动备份、停用的跳�
   assert.equal(autos.filter((p) => p.id !== offPlan).length, T.MAX_AUTO_PLANS);
 });
 
-test('首席财务官换成 Claude 只读也能出报表：单号 cc- 开头，不带 General 读权限；交回包在 ```json 里也能读；会议席位跟着换', async (t) => {
+test('首席财务官换成 Claude Code 只读也能出报表：单号 cc- 开头，不带 General 读权限；交回包在 ```json 里也能读；会议席位跟着换', async (t) => {
   const f = await fixture(t);
   const { C } = f;
   const { T } = await load(f);
@@ -612,7 +612,7 @@ test('首席财务官换成 Claude 只读也能出报表：单号 cc- 开头，�
   const job = C.getJob(id);
   assert.deepEqual([job.kind, job.source, job.cwd], ['claude', 'finance', fin]);
   const call = fake.readCalls('claude')[0];
-  assert.ok(call, 'Claude 被调用了');
+  assert.ok(call, 'Claude Code 被调用了');
   assert.equal(call.args.includes('--add-dir'), false, '出报表的不加 General 的读权限');
   assert.equal(fake.readCalls('codex').length, 0);
 
@@ -648,16 +648,16 @@ test('首席财务官换成 Claude 只读也能出报表：单号 cc- 开头，�
   assert.equal(early.swapIfOff(earlyBackend, C.loadConfig()), true);
   assert.equal(earlyBackend.image, 'ai-claude-backend.webp');
   assert.deepEqual([earlyBackend.engine, earlyBackend.model, earlyBackend.effort, earlyBackend.sessionId, earlyBackend.lastSeenSeq, earlyBackend.swappedFrom, earlyBackend.swapNote],
-    ['claude', OPUS, null, null, 0, 'codex', 'Codex 停用中，这次换 Claude 来坐']);
-  assert.equal(M.commandFor(earlyBackend, { text: '发言', images: [] }, C.loadConfig()).cmd, fake.claude, '起的是 Claude');
+    ['claude', OPUS, null, null, 0, 'codex', 'Codex 停用中，这次换 Claude Code 来坐']);
+  assert.equal(M.commandFor(earlyBackend, { text: '发言', images: [] }, C.loadConfig()).cmd, fake.claude, '起的是 Claude Code');
   assert.equal(early.swapIfOff(earlyBackend, C.loadConfig()), false, '已经换过的不再换');
-  assert.equal(early.swapIfOff(early.meta.seats.find((x) => x.seat === 'ideas'), C.loadConfig()), false, 'Gemini 的席位不动');
+  assert.equal(early.swapIfOff(early.meta.seats.find((x) => x.seat === 'ideas'), C.loadConfig()), false, 'Antigravity 的席位不动');
 
   // 停用之后开的会：后端代表（写代码）和把关代表（审查）一开始就换 Claude 坐，席位上写明
   const meta = M.startMeeting({ project: '甲', topic: '议题', brief: '前情' });
   const seat = (s) => meta.seats.find((x) => x.seat === s);
   for (const s of ['backend', 'gate']) {
-    assert.deepEqual([seat(s).engine, seat(s).model, seat(s).swappedFrom, seat(s).swapNote], ['claude', OPUS, 'codex', 'Codex 停用中，这次换 Claude 来坐'], s);
+    assert.deepEqual([seat(s).engine, seat(s).model, seat(s).swappedFrom, seat(s).swapNote], ['claude', OPUS, 'codex', 'Codex 停用中，这次换 Claude Code 来坐'], s);
   }
   assert.equal(seat('backend').image, 'ai-claude-backend.webp');
   assert.equal(seat('gate').image, 'ai-claude.webp');
@@ -695,7 +695,7 @@ test('网页接口：/api/state 带 enginesOff 和 teamPlans；停用 dry-run �
   assert.equal(off.body.teamPlans[0].auto, 'engine-off');
   assert.equal(off.body.version, C.rolesVersion());
   const pageBackend = off.body.roles.find((r) => r.id === 'backend');
-  assert.deepEqual([pageBackend.engine, pageBackend.engineLabel, pageBackend.modeLabel], ['claude', 'Claude', '写代码']);
+  assert.deepEqual([pageBackend.engine, pageBackend.engineLabel, pageBackend.modeLabel], ['claude', 'Claude Code', '写代码']);
   assert.equal(pageBackend.readOnly, false, '和 /api/state 的 roles 同样形状');
   assert.equal((await request('/api/engines/off', 'POST', { engine: 'codex' })).code, 400);
   const all = await request('/api/engines/off', 'POST', { engine: 'gemini' });
@@ -712,7 +712,7 @@ test('网页接口：/api/state 带 enginesOff 和 teamPlans；停用 dry-run �
   assert.equal(on.code, 200);
   assert.ok(on.body.restored.some((c) => c.id === 'ideas' && c.to.engine === 'gemini'));
   assert.deepEqual(on.body.skipped, []);
-  assert.equal(on.body.backup.name, '启用 Gemini 之前');
+  assert.equal(on.body.backup.name, '启用 Antigravity 之前');
   assert.equal(on.body.teamPlans[0].id, on.body.backup.id);
   assert.deepEqual(Object.keys(on.body.enginesOff), ['codex']);
   assert.equal((await request('/api/engines/on', 'POST', { engine: 'gemini' })).code, 400);
@@ -724,7 +724,7 @@ test('网页接口：/api/state 带 enginesOff 和 teamPlans；停用 dry-run �
   // 单个职位换人
   const need = await request('/api/roles/assign', 'POST', { id: 'designer', engine: 'gemini' });
   assert.equal(need.code, 400);
-  assert.deepEqual([need.body.code, need.body.error], ['need-mode', '换成 Gemini 要选一种干活方式']);
+  assert.deepEqual([need.body.code, need.body.error], ['need-mode', '换成 Antigravity 要选一种干活方式']);
   assert.ok(Array.isArray(need.body.modes) && need.body.modes.includes('copy') && !need.body.modes.includes('self'));
   const v1 = C.rolesVersion();
   const stale = await request('/api/roles/assign', 'POST', { id: 'designer', engine: 'gemini', mode: 'copy', version: 'old' });

@@ -7,7 +7,6 @@
   let visible = false;
   let sel = null;
   const ROW_H = 46;
-  const LABEL_W = 132;
 
   function windowOf() {
     const now = Date.now();
@@ -111,14 +110,16 @@
     // 行：你、主控，再加这段时间里干过活的职位（按职位表顺序）
     const rows = [{ key: 'user', label: '你', sub: '拍板、回复', av: avatar('user') }, { key: 'main', label: '主控', sub: main?.name || '', av: avatar(main) }];
     const helpers = helperSpans(events, now).filter((s) => s.to >= from);
+    let labelWidth = 132;
     for (const r of S.roles) {
       const engines = new Set(jobs.filter((j) => seatRole(j)?.id === r.id).map((j) => j.kind));
       if (helpers.some((s) => roleForWho(s.who)?.id === r.id)) engines.add(r.engine);
-      if (engines.size) rows.push({ key: r.id, label: r.name, sub: [...engines].map(engineText).join('、'), av: avatar(r) });
+      if (engines.size > 1) labelWidth = Math.max(labelWidth, engines.size === 2 ? 196 : 240);
+      if (engines.size) rows.push({ key: r.id, label: r.name, sub: [...engines].sort(byEngine).map(engineText).join('、'), av: avatar(r) });
     }
     const rowIdx = new Map(rows.map((r, i) => [r.key, i]));
     const track = h('div', { class: 'tl-track' });
-    const wrap = h('div', { class: 'tl' });
+    const wrap = h('div', { class: 'tl', style: { '--tl-label-width': labelWidth + 'px' } });
     const bars = [];
     const marks = [];
 
@@ -162,7 +163,7 @@
       h(
         'div',
         { class: 'tl-row', style: { height: ROW_H + 'px' } },
-        h('div', { class: 'tl-lab', style: { width: LABEL_W + 'px' } }, r.av, h('div', {}, h('b', { text: r.label }), h('small', { text: r.sub }))),
+        h('div', { class: 'tl-lab' }, r.av, h('div', {}, h('b', { text: r.label }), h('small', { text: r.sub }))),
         h(
           'div',
           { class: 'tl-lane' },
@@ -197,7 +198,7 @@
       if (st >= from) links.push(h('span', { class: 'tl-link' + (hot ? ' hl' : ''), style: { left: x(st), top: top(ri, mi) + 'px', height: height + 'px' } }));
       if (j.status !== 'running' && j.status !== 'queued' && !(j.retrying && j.netRetryAt) && j.ended) links.push(h('span', { class: 'tl-link back' + (hot ? ' hl' : ''), style: { left: x(new Date(j.ended).getTime()), top: top(ri, mi) + 'px', height: height + 'px' } }));
     }
-    wrap.append(axis, h('div', { class: 'tl-body' }, h('div', { class: 'tl-grids', style: { left: LABEL_W + 'px' } }, grid, h('span', { class: 'tl-now', style: { left: x(now) } }), h('div', { class: 'tl-links' }, links)), rowEls));
+    wrap.append(axis, h('div', { class: 'tl-body' }, h('div', { class: 'tl-grids' }, grid, h('span', { class: 'tl-now', style: { left: x(now) } }), h('div', { class: 'tl-links' }, links)), rowEls));
     track.append(wrap);
 
     fill(

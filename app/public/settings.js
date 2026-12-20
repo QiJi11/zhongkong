@@ -426,7 +426,7 @@
         h('dd', { text: prettyModel(m.codexWrite) }),
         h('dt', { text: '审查' }),
         h('dd', { text: prettyModel(m.codexReview) }),
-        h('dt', { text: '方案与文案（Gemini）' }),
+        h('dt', { text: '方案与文案（Antigravity）' }),
         h('dd', { text: prettyModel(m.gemini) }),
         h('dt', { text: '语言' }),
         h('dd', { text: '中文' }),
@@ -585,7 +585,7 @@
           placeholder: '输入文件夹名（或完整路径），回车添加', empty: '当前没有忽略任何文件夹',
         }),
         buildListSection('research.webFetchDomains', {
-          title: '调研能打开的网站', description: '使用 Claude 的只读职位可打开这些网站读全文；其他网站只能搜索、看摘要。别加谁都能建站的域名（比如 github.io）。',
+          title: '调研能打开的网站', description: '使用 Claude Code 的只读职位可打开这些网站读全文；其他网站只能搜索、看摘要。别加谁都能建站的域名（比如 github.io）。',
           placeholder: '输入域名（如 docs.github.com），回车添加', empty: '名单为空，只能搜索、看摘要',
         }),
         h(

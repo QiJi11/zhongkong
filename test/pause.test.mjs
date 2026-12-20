@@ -85,7 +85,7 @@ function installFakeEngines(f, { claudeWaitFile = null } = {}) {
     `fs.appendFileSync(${JSON.stringify(calls.claude)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
     waitSnippet,
     "console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'claude-session-1' }));",
-    "console.log(JSON.stringify({ type: 'result', result: 'Claude 做好了', is_error: false }));",
+    "console.log(JSON.stringify({ type: 'result', result: 'Claude Code 做好了', is_error: false }));",
   ].join('\n'), { mode: 0o755 });
   fs.writeFileSync(codex, [
     '#!/usr/bin/env node',
@@ -101,7 +101,7 @@ function installFakeEngines(f, { claudeWaitFile = null } = {}) {
     'const args = process.argv.slice(2);',
     `fs.appendFileSync(${JSON.stringify(calls.gemini)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
     "console.log(JSON.stringify({ event: 'init', init: { session_id: 'gemini-session-1' } }));",
-    "console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Gemini 做好了' } }));",
+    "console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Antigravity 做好了' } }));",
   ].join('\n'), { mode: 0o755 });
   const readCalls = (e) => f.C.readText(calls[e], '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   return { claude, codex, gemini, calls, readCalls };
@@ -135,7 +135,7 @@ test('默认阈值为 90%；90% 暂停、89% 不暂停；读不到额度时不�
   const unreadable = {
     claude: null,
     codex: null,
-    gemini: { updated: null, short: null, long: null, error: '没装 Gemini 命令行（agy）', errorAt: now },
+    gemini: { updated: null, short: null, long: null, error: '没装 Antigravity 命令行（agy）', errorAt: now },
   };
   for (const e of ['claude', 'codex', 'gemini', 'openai']) {
     assert.equal(P.pauseState(e, { usage: unreadable, cfg, now }).paused, false, e);
@@ -240,7 +240,7 @@ test('一家暂停时派活不起该家进程，按换人顺序自动改派给�
   // Codex 5 小时额度 91%：写代码按 writeOrder 改派给 Gemini，不起 Codex 进程
   writeCodexRollout(f, { short: 91, shortReset: Date.now() + HOUR });
   const out1 = zk(['role', '后端大师', project, '修改配置']);
-  assert.match(out1, /已派出：后端大师（写代码（小时工接替 · Gemini））/);
+  assert.match(out1, /已派出：后端大师（写代码（小时工接替 · Antigravity））/);
   const id1 = out1.match(/工单号：(\S+)/)[1];
   assert.equal(await until(() => C.getJob(id1)?.status !== 'running' && C.getJob(id1)?.status, 8000), 'done');
   const j1 = C.getJob(id1);
@@ -299,9 +299,9 @@ test('三家都暂停时外派任务排队且不打断已在跑的任务；恢�
   assert.equal(fake.readCalls('codex').length, 0);
   assert.match(zk(['task', 'list']), /排队中：额度暂停/);
   const pauseList = zk(['pause']);
-  assert.match(pauseList, /Claude：已暂停派活（5 小时额度 92%/);
+  assert.match(pauseList, /Claude Code：已暂停派活（5 小时额度 92%/);
   assert.match(pauseList, /Codex：已暂停派活（5 小时额度 93%/);
-  assert.match(pauseList, /Gemini：已暂停派活（7 天额度 91%/);
+  assert.match(pauseList, /Antigravity：已暂停派活（7 天额度 91%/);
   assert.match(pauseList, new RegExp(`排队中.*${qid}`));
 
   // 已在跑的任务不受影响，放行后正常完成
@@ -327,7 +327,7 @@ test('三家都暂停时外派任务排队且不打断已在跑的任务；恢�
   writeClaudeUsage(C, { short: 92, shortReset: Date.now() - 1000 });
   const code = await Promise.race([waitDone, new Promise((_, rej) => setTimeout(() => rej(new Error('zk wait 超时')), 12000))]);
   assert.equal(code, 0);
-  assert.match(waitStdout, /Claude 做好了/);
+  assert.match(waitStdout, /Claude Code 做好了/);
   const done1 = C.getJob(qid);
   assert.equal(done1.status, 'done');
   assert.deepEqual([done1.kind, done1.coveringFor], ['claude', 'gemini']);
@@ -339,7 +339,7 @@ test('三家都暂停时外派任务排队且不打断已在跑的任务；恢�
   const qid2 = q2Out.match(/工单号：(\S+)/)[1];
   assert.equal(C.getJob(qid2).status, 'queued');
   const resumeOut = zk(['pause', 'resume', 'gemini']);
-  assert.match(resumeOut, /已解除 Gemini 的 7 天额度暂停/);
+  assert.match(resumeOut, /已解除 Antigravity 的 7 天额度暂停/);
   assert.match(resumeOut, new RegExp(`已自动派出 1 项排队中的工单：${qid2}`));
   assert.equal(await until(() => C.getJob(qid2)?.status === 'done', 8000), true);
   assert.deepEqual([C.getJob(qid2).kind, C.getJob(qid2).coveringFor], ['gemini', undefined]);
@@ -493,7 +493,7 @@ test('网页接口：/api/state 返回 pauses，POST /api/pause/resume 和待处
   assert.equal(C.listInbox().some((i) => i.id === item.id), false);
 });
 
-test('Claude 额度最多每 5 分钟读一次：5 分钟内用缓存不重跑探针，过期后再读', async (t) => {
+test('Claude Code 额度最多每 5 分钟读一次：5 分钟内用缓存不重跑探针，过期后再读', async (t) => {
   const f = await fixture(t);
   const { U } = await load(f);
   const countFile = path.join(f.home, 'probe-count.txt');

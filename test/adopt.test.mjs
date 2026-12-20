@@ -114,7 +114,7 @@ test('两单改了同一行：后采纳的冲突，自动退回，说明冲突�
   assert.ok(hasBranch(project, job.branch));
 });
 
-test('冲突时写这一单的不能跑命令（Gemini 写的）：提示分三步，主控在副本里 merge、resume 让它解决冲突、主控跑测试再采纳', async (t) => {
+test('冲突时写这一单的不能跑命令（Antigravity 写的）：提示分三步，主控在副本里 merge、resume 让它解决冲突、主控跑测试再采纳', async (t) => {
   const { project, write, run, git, C } = await setup(t);
   const first = await write(project, 'README.md', '甲写的第一行');
   const second = await write(project, 'README.md', '乙写的第一行');

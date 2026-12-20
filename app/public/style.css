@@ -743,7 +743,7 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 @keyframes glow { 0% { box-shadow: 0 0 0 0 var(--glow); } 100% { box-shadow: 0 0 0 9px transparent; } }
 .engine .eb { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .engine .eh { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 6px; }
-.engine .en { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.engine .en { font-size: 12.5px; font-weight: 600; color: var(--ink); white-space: nowrap; }
 .engine .etime { display: inline-flex; gap: 5px; white-space: nowrap; font-size: 10.5px; }
 .engine .et { color: var(--ink3); }
 .engine .et.old { opacity: 0.7; }
@@ -802,6 +802,8 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .job-row .jt { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-row .jm { font-size: 11px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-row .js { grid-row: 1 / span 2; grid-column: 3; font-size: 11px; white-space: nowrap; }
+.job-row.cover .jm { grid-column: 2 / -1; }
+.job-row.cover:not(.network-retry) .js { grid-row: 1; }
 .js.running { color: var(--st-doing); }
 .js.done { color: var(--st-done); }
 .js.failed, .js.lost { color: var(--st-blocked); }
@@ -948,6 +950,7 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
   position: absolute;
   left: 10px;
   bottom: 10px;
+  white-space: nowrap;
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;

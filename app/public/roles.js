@@ -19,12 +19,12 @@
       .filter(Boolean)
       .map((id) => ({ id, label: prettyModel(id) }));
   const engineModels = (engine) => catalog?.engines?.[engine]?.models || fallbackModels(engine);
-  // 思考强度：Codex 按所选模型支持的给；后台跑的 Claude 是 低 到 极高
+  // 思考强度：Codex 按所选模型支持的给；后台跑的 Claude Code 是 低 到 极高
   const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
   const CODEX_EFFORTS = ['medium', 'high', 'xhigh', 'ultra'];
   const EFFORT_TEXT = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '极高', ultra: '最高' };
   const MODE_LABEL = { self: '由主控直接处理', consult: '后台顾问（只读，单独跑）', write: '写代码（在隔离副本中修改，采纳后合并）', review: '审查（只读）', read: '调研、核查（只读）', plan: '独立出方案（只读）', copy: '文案和交互（只读）', ask: '咨询（只读）' };
-  // Claude 职位平时由主控切换身份来做，模型在 Claude 桌面软件里选；只有被单独请进紧急会议时才按职位上的模型跑。
+  // Claude Code 职位平时由主控切换身份来做，模型在 Claude 桌面软件里选；只有被单独请进紧急会议时才按职位上的模型跑。
   // 在会议里由固定席位代表（模型按会议设置）或不参会的职位，职位上的模型用不到（名单在 app.js）
   const MEETING_FIXED = { has: (id) => MEETING_COVERED.has(id) || MEETING_NO_JOIN.has(id) };
   const isEngineOff = (e) => (window.teamSwitch ? window.teamSwitch.isEngineOff(e) : !!S.enginesOff?.[e] || S.pauses?.[e]?.window === 'off');
@@ -60,8 +60,8 @@
     if (mode !== 'self') return dispatchNoteFor(engine, mode);
     const fixed = engine === 'claude' && (isMain || MEETING_FIXED.has(roleId));
     return fixed
-      ? '由 Claude 直接切换为此身份处理，无需外派。'
-      : '由 Claude 直接切换为此身份处理，无需外派，平时用的是 Claude 桌面软件里选的模型；这里的模型只在它被请进紧急会议时使用。';
+      ? '由 Claude Code 直接切换为此身份处理，无需外派。'
+      : '由 Claude Code 直接切换为此身份处理，无需外派，平时用的是 Claude 桌面软件里选的模型；这里的模型只在它被请进紧急会议时使用。';
   }
   const COLORS = ['#7b8494', '#4f4fc4', '#d6457a', '#2f62d6', '#1f8a64', '#d49a12', '#8a4fd1', '#1e8fa8', '#e0742f', '#c2410c'];
   const COLOR_NAME = {
@@ -138,7 +138,7 @@
     const baseTip = [model, r.modeLabel].filter(Boolean).join(' · ');
     const offTip = isOff ? `${ENGINE_NAME[r.engine]} 已停用，派给它的活会换别家做` : '';
     const footTip = r.main
-      ? `${r.name}是主控对话本身，只能用 Claude`
+      ? `${r.name}是主控对话本身，只能用 Claude Code`
       : [baseTip, offTip, healthTip].filter(Boolean).join('\n');
     const footAttrs = r.main
       ? {
@@ -620,7 +620,7 @@
     mainBox.checked = !!r.main;
     const mainRow = h('label', { class: 'field', style: { flexDirection: 'row', alignItems: 'center', gap: '8px' } }, mainBox, h('span', { text: '设为主控（在 Claude 里跟你对话、给大家分配任务的就是它）' }));
     const note = h('p', { class: 'dlg-text', style: { fontSize: '12px', color: 'var(--ink3)' } });
-    // 用不到职位上模型的 Claude 职位：模型那一项只显示在哪里切换，不能编辑
+    // 用不到职位上模型的 Claude Code 职位：模型那一项只显示在哪里切换，不能编辑
     // 派出去跑的职位（工作方式不是「由主控直接处理」的）：说清用哪一家跑、改不改文件
     const syncModel = () => {
       const bg = r.mode !== 'self';
@@ -631,15 +631,15 @@
       note.textContent = roleImpactNoteFor(r.engine, r.mode, r.id, mainBox.checked);
     };
     mainBox.addEventListener('change', syncModel);
-    // 额度快用完时：自动交给谁顶班、先问我、不换；也能现在就让别家顶班或提前还回去。主控兼任的 Claude 职位换不了人，不显示
+    // 额度快用完时：自动交给谁顶班、先问我、不换；也能现在就让别家顶班或提前还回去。主控兼任的 Claude Code 职位换不了人，不显示
     const engineName = (e) => S.engines?.[e]?.label || e;
     const onLow = h('select');
     const coverInfo = h('small', { class: 'model-note' });
     const coverRow = h('div', { class: 'field' }, h('span', { text: '额度快用完时' }), onLow, coverInfo);
-    // 三家都能顶任何位子；写代码的位子按 failover.writeOrder 的默认顺序列（先 Gemini 分担，Claude 最后）
+    // 手动选择按工具的显示顺序列，自动换人的优先级由设置决定。
     // 停用的工具不能新选；但职位已经保存的 onLow 如果是停用的那家，仍列出来标「（已停用）」并保持选中，免得保存时悄悄清掉
     const savedOnLow = isNew ? '' : r.onLow || '';
-    const coverOrder = () => (r.mode === 'write' ? ['gemini', 'codex', 'claude'] : ['claude', 'codex', 'gemini']).filter((e) => e !== r.engine);
+    const coverOrder = () => engineOrder.filter((e) => e !== r.engine);
     const coverTargets = () => coverOrder().filter((e) => !isEngineOff(e));
     const coverAct = (text, body) =>
       h('button', {
@@ -755,7 +755,7 @@
     const saveRole = async () => {
       r.name = name.value.trim();
       r.desc = desc.value.trim();
-      // 模型那一项藏起来的（主控、会议席位的 Claude 职位）照旧用职位上原来的
+      // 模型那一项藏起来的（主控、会议席位的 Claude Code 职位）照旧用职位上原来的
       if (!model.hidden) r.model = modelSel.value === OWN ? modelOwn.value.trim() : modelSel.value;
       if (!model.hidden && !r.model) throw new Error('请选一个模型，或者在「自己填…」里写上模型名');
       r.mode = mode.value;
@@ -825,7 +825,7 @@
     };
     const saveButton = h('button', { class: 'btn primary', type: 'button', text: isNew ? '新建' : '保存', onclick: save });
     const del = async () => {
-      if (r.main) return (err.textContent = '主控不能删。先把别的 Claude 职位设为主控。');
+      if (r.main) return (err.textContent = '主控不能删。先把别的 Claude Code 职位设为主控。');
       if (!(await confirmDlg(`删除职位「${r.name}」？`, '任务图中分配给它的任务会保留，并显示为「原职位已删除」，请记得改派给其他职位。', '删除', true))) return;
       try {
         if (gone) throw new Error('职位表在别处改过了，刷新后再改');

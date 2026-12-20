@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "中控：管 Claude、Gemini、Codex 的本地网页",
+  "description": "中控：管 Claude Code、Codex、Antigravity 的本地网页",
   "scripts": {
     "start": "node server.mjs"
   }

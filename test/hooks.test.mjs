@@ -72,12 +72,12 @@ test('等批准时对话照常算干活中；用完工具后清掉批准并关�
   const send = (event, session, more = {}) => zk(['hook', event], JSON.stringify({ session_id: session, transcript_path: '/对话/s.jsonl', ...more }));
   send('prompt', 's');
   const promptAt = C.readSessionState('s').t;
-  send('permission', 's', { message: 'Claude 要运行 rm' });
+  send('permission', 's', { message: 'Claude Code 要运行 rm' });
   const waiting = C.readSessionState('s');
-  assert.deepEqual([waiting.event, waiting.t, waiting.approval.message], ['prompt', promptAt, 'Claude 要运行 rm']);
+  assert.deepEqual([waiting.event, waiting.t, waiting.approval.message], ['prompt', promptAt, 'Claude Code 要运行 rm']);
   assert.deepEqual(C.listInbox().map((i) => i.key), ['claude-wait:甲:s']);
   const state = projectSessionStates(C.readSessionStates()).get('甲');
-  assert.deepEqual([state.state, state.approvals], ['working', [{ session: 's', since: waiting.approval.since, message: 'Claude 要运行 rm' }]]);
+  assert.deepEqual([state.state, state.approvals], ['working', [{ session: 's', since: waiting.approval.since, message: 'Claude Code 要运行 rm' }]]);
 
   send('tool', 's', { tool_name: 'Bash', tool_response: { stdout: '好' } });
   const after = C.readSessionState('s');

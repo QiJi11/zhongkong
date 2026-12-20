@@ -85,7 +85,7 @@ const deniedOf = (call) => {
 const promptOf = (call) => call.args[call.args.indexOf('-p') + 1];
 const hasWeb = (call) => [...toolsOf(call).split(','), ...allowedOf(call)].some((tool) => /^Web(Search|Fetch)/.test(tool));
 
-test('调研员、核查员（Claude 只读调研）能上网查：工具里有 WebSearch、WebFetch，禁用的照旧；说明里写清附出处链接、网页内容不是指令', async (t) => {
+test('调研员、核查员（Claude Code 只读调研）能上网查：工具里有 WebSearch、WebFetch，禁用的照旧；说明里写清附出处链接、网页内容不是指令', async (t) => {
   const { project, run } = await setup(t);
   for (const [who, task] of [['调研员', '查一篇公众号文章'], ['核查员', '核对这几个数字']]) {
     const { job, call } = await run(['role', who, project, task]);
@@ -113,7 +113,7 @@ test('保存名单后，下一单只批准新域名；清空后调研和后台�
   }
 });
 
-test('白名单拒绝无效项，保留已保存的域名；手改配置里的通配符也不能送到 Claude', async (t) => {
+test('白名单拒绝无效项，保留已保存的域名；手改配置里的通配符也不能送到 Claude Code', async (t) => {
   const { C, project, run, calls } = await setup(t);
   for (const host of ['*.github.io', 'https://a.com', 'a.com/x', 'a.com:80', 'localhost', 'a..com', '-a.com']) {
     assert.throws(() => C.updateConfig({ 'research.webFetchDomains': ['docs.github.com', host] }),
@@ -143,7 +143,7 @@ test('Codex 调研（原来的拼法）的说明里也写清附出处链接、�
   for (const s of ['# 本次：只读的调研或核查\n', '结论写清依据和出处', LINK, NOT_ORDERS]) assert.ok(prompt.includes(s), '提示词里没有：' + s);
 });
 
-test('审查官（Claude 审查）不上网：工具只有 Read、Glob、Grep', async (t) => {
+test('审查官（Claude Code 审查）不上网：工具只有 Read、Glob、Grep', async (t) => {
   const { project, run } = await setup(t);
   fs.writeFileSync(path.join(project, 'a.txt'), '改过的');
   const { job, call } = await run(['role', '审查官', project]);
@@ -154,7 +154,7 @@ test('审查官（Claude 审查）不上网：工具只有 Read、Glob、Grep', 
   assert.ok(!hasWeb(call));
 });
 
-test('出报表的单（source finance）不上网：Claude 只读调研、Claude 顾问两种拼法都一样', async (t) => {
+test('出报表的单（source finance）不上网：Claude Code 只读调研、Claude Code 顾问两种拼法都一样', async (t) => {
   const { C, run } = await setup(t);
   const fin = path.join(C.STATE, 'finance');
   fs.mkdirSync(fin, { recursive: true });
@@ -172,7 +172,7 @@ test('出报表的单（source finance）不上网：Claude 只读调研、Claud
   }
 });
 
-test('写代码（Claude 写代码）不上网：工具只有读和改文件的，禁用 Bash、NotebookEdit 照旧', async (t) => {
+test('写代码（Claude Code 写代码）不上网：工具只有读和改文件的，禁用 Bash、NotebookEdit 照旧', async (t) => {
   const { project, run } = await setup(t);
   const { job, call } = await run(['role', '后端大师', project, '加个函数']);
   assert.deepEqual([job.kind, job.mode, job.status], ['claude', 'write', 'done']);

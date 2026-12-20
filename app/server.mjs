@@ -982,8 +982,8 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       }
       if (!active) active = allPauseStates({ usage: engineUsage(), cfg: curCfg, now: nowMs }).claude.paused;
       if (!active) return;
-      refreshClaudeUsage({ cfg: curCfg }).then(() => pauseTick()).catch((e) => console.error('读 Claude 额度失败', e.message));
-    } catch (e) { console.error('读 Claude 额度失败', e.message); }
+      refreshClaudeUsage({ cfg: curCfg }).then(() => pauseTick()).catch((e) => console.error(`读 ${C.ENGINE_NAME.claude} 额度失败`, e.message));
+    } catch (e) { console.error(`读 ${C.ENGINE_NAME.claude} 额度失败`, e.message); }
   }
   // Gemini 的额度：agy usage 要跑几秒，放在后台读，写进 state/usage-gemini.json。
   // 启动时读一次；之后满 10 分钟读一次；有 Gemini 外派任务结束后的下一次定时里再读一次。同一时间只跑一个（refreshGeminiUsage 自己管）
@@ -998,7 +998,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
     } catch {}
     if (!force && !ended && Date.now() - geminiAt < 10 * 60000) return;
     geminiAt = Date.now();
-    refreshGeminiUsage({ cfg: C.loadConfig() }).then(() => pauseTick()).catch((e) => console.error('读 Gemini 额度失败', e.message));
+    refreshGeminiUsage({ cfg: C.loadConfig() }).then(() => pauseTick()).catch((e) => console.error(`读 ${C.ENGINE_NAME.gemini} 额度失败`, e.message));
   }
   // 中控自查：启动和电脑唤醒后延后 10 分钟再跑第一次，不和读额度、补日报挤在同一轮；之后每小时跑一次（外派失败进待处理在外派结束时立即做）
   const HEALTH_DELAY_MS = 10 * 60000;

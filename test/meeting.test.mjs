@@ -540,7 +540,7 @@ test('勾选建议任务：漏勾前置被拒；只认第一次确认，相同�
   assert.throws(() => later.accept(['p3']), { status:409, message:'这场会的建议任务已经确认过了' });
 });
 
-test('Claude 代表不带外接工具；每次发言第一段带轻重；没回应的记成只给项目经理看的系统消息', async (t) => {
+test('Claude Code 代表不带外接工具；每次发言第一段带轻重；没回应的记成只给项目经理看的系统消息', async (t) => {
   const { open, plan, calls } = await setup(t);
   const room = open({ seats:['content','backend','pm'] });
   const key = '[轻重] 重要\n[回应] 后端代表\n[为什么重要] 要先定\n[正文]\n先定接口再说\n[下一位] 按顺序';

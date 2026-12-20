@@ -192,7 +192,7 @@ test('待处理带等待时间文案和直达链接；接替的外派任务显�
     [
       ['claude', 69, 'green', 18],
       ['codex', 70, 'yellow', 30],
-      ['gemini', 90, 'red', null], // Gemini 只有当前 1 条点，记录不够不显示
+      ['gemini', 90, 'red', null], // Antigravity 只有当前 1 条点，记录不够不显示
     ],
   );
 
@@ -206,8 +206,8 @@ test('待处理带等待时间文案和直达链接；接替的外派任务显�
   assert.equal(sub1.covering, true);
   assert.equal(sub1.title, '修侧边栏接口');
   assert.equal(sub1.link, 'job=cc-sub-1&flash=1');
-  assert.equal(sub2.who, '小时工（Gemini）接替审查官');
-  assert.doesNotMatch(sub2.who, /^(Claude|Codex|Gemini) ?接替/);
+  assert.equal(sub2.who, '小时工（Antigravity）接替审查官');
+  assert.doesNotMatch(sub2.who, /^(Claude Code|Codex|Antigravity) ?接替/);
   assert.equal(fe.who, '前端大师');
   assert.equal(fe.covering, false);
   assert.equal(pm.who, '项目经理');
@@ -338,7 +338,7 @@ test('GET /api/sidebar 为运行中外派任务补上 face，顶层带 mainFace�
       head: { file: 'ai-chatgpt-backend-head.webp', crop: [106, 50, 50] },
     },
     'ai-gemini.webp': {
-      name: 'Gemini',
+      name: 'Antigravity',
       engine: 'gemini',
       face: [310, 48, 8],
     },

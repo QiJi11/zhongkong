@@ -2,7 +2,7 @@
   "name": "zhongkong",
   "productName": "中控",
   "version": "0.2.0",
-  "description": "管 Claude、Codex、Antigravity 一起干活的中控",
+  "description": "管 Claude Code、Codex、Antigravity 一起干活的中控",
   "main": "main.js",
   "private": true,
   "license": "MIT",
