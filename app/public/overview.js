@@ -219,6 +219,7 @@
       }),
       S.roleAvatars,
       (S.roles || []).map((r) => [r.id, r.name, r.customAvatar, r.faceUrl, r.crop?.face, r.color]),
+      window.onboarding?.overviewSig?.() || '',
     ]);
   }
 
@@ -230,6 +231,8 @@
     if (counts.blocked) parts.push(`${counts.blocked} 项已卡住`);
 
     const allZero = parts.length === 0;
+    // Claude Code 没连上时项目经理开不了工（顶上横条或引导卡已经写了），不能再说「一切正常」
+    if (allZero && window.onboarding?.claudeOff?.()) return null;
     const tone = allZero ? 'ok' : counts.blocked ? 'blocked' : counts.wait ? 'wait' : 'running';
     const text = allZero ? '一切正常，没有要你管的事' : parts.join(' · ');
 
@@ -510,16 +513,18 @@
 
     if (!m.projectCount && !m.waiting.length && !m.activeItems.length && !m.recentDone.length) {
       if (sub) sub.textContent = '';
-      fill(body, renderGuide());
+      fill(body, window.onboarding?.renderOverviewEmpty?.() || renderGuide());
       return;
     }
 
     if (sub) sub.textContent = m.projectCount ? `共 ${m.projectCount} 个项目` : '还没有项目';
 
     const prevScroll = body.scrollTop;
+    const obTop = window.onboarding?.renderOverviewTop?.() || null;
     // 重画后光标放回原来那个回复框（打了一半的字在 inboxDrafts 里）
     keepReplyFocus(() => fill(
       body,
+      obTop,
       renderSummary(m.counts),
       renderSection({
         cls: 'ov-sec-wait',
@@ -608,8 +613,14 @@
     if (page === 'overview' && !st.data) render(true);
   }
 
+  // 新手引导的卡片变了（点开演示、正在打开桌面软件）就马上重画
+  function rerender() {
+    lastSig = '';
+    if (page === 'overview' && st.data && st.seenState) render(true);
+  }
+
   $('overviewBtn').addEventListener('click', () => showPage('overview'));
   buildHead();
   // tasks：各项目任务图里进行中、已卡住、24 小时内做完的（还没读到是 null），右栏和成员弹窗在全局页用
-  views.overview = { enter, update, offline, reveal, tasks: () => st.data?.tasks || null };
+  views.overview = { enter, update, offline, reveal, rerender, tasks: () => st.data?.tasks || null };
 })();

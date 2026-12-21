@@ -510,7 +510,7 @@
         dots,
         quotas.map((q) => {
           if (q.off) {
-            const tip = `${q.label} 已停用`;
+            const tip = `${q.label} ${q.offText || '已停用'}`;
             return h('span', { class: 'sb-dot off', 'data-engine': q.engine, title: tip, 'aria-label': tip });
           }
           const tip = q.used != null
@@ -523,13 +523,13 @@
         quotaList,
         quotas.map((q, idx) => {
           if (q.off) {
-            const tip = `${q.label} 已停用`;
+            const tip = `${q.label} ${q.offText || '已停用'}`;
             return h(
               'button',
               { class: 'sb-quota off sb-stag', type: 'button', style: { '--i': stagStart + idx }, title: tip, onclick: () => openInMain('') },
               h('span', { class: 'sb-q-name', text: q.label }),
               h('span', { class: 'sb-q-bar' }, h('i', { class: 'gray', style: { '--v': '0' } })),
-              h('span', { class: 'sb-q-pct gray', text: '已停用' }),
+              h('span', { class: 'sb-q-pct gray', text: q.offText || '已停用' }),
             );
           }
           const rate = rates[idx];

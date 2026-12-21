@@ -402,6 +402,7 @@ async function refresh() {
   reloadGuard?.ok();
   if (!S.projects.find((p) => p.name === current)) current = S.projects[0]?.name || null;
   await loadTasks();
+  window.onboarding?.sync?.();
   renderSide();
   renderHud();
   renderHead();
@@ -937,6 +938,8 @@ function showPage(p) {
   else if (p === 'report') views.report?.enter();
   else if (p === 'meeting') views.meeting?.enter();
   else showView(view);
+  if (!currentProject() && (p === 'project' || was === 'project')) renderHead();
+  window.onboarding?.onRoute?.();
   views.meeting?.poll(); // 切页时读一次开着的会（左边栏的小点、项目页的「回到会议」）
 }
 // 右栏：会议室里换成参会席、后台纸条、本场消耗；离开会议室换回团队面板
@@ -1120,14 +1123,19 @@ function npFolderChosen(dir, name) {
   f.folder.value = dir;
   if (!f.name.value.trim() || f.name.value === npAutoName) f.name.value = npAutoName = name;
 }
-function openNewProject() {
+function openNewProject(preset) {
   $('newProjectForm').reset();
   npAutoName = '';
   setNpSrc('new');
+  if (preset && typeof preset === 'object') {
+    const f = $('newProjectForm').elements;
+    if (typeof preset.name === 'string') f.name.value = preset.name;
+    if (typeof preset.idea === 'string') f.idea.value = preset.idea;
+  }
   $('newProjectDlg').showModal();
   setTimeout(() => $('newProjectForm').elements.name.focus(), 30);
 }
-$('newProjectBtn').addEventListener('click', openNewProject);
+$('newProjectBtn').addEventListener('click', () => openNewProject());
 $('npSrc').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-src]');
   if (b) setNpSrc(b.dataset.src);
@@ -1169,8 +1177,14 @@ $('newProjectForm').addEventListener('submit', async (e) => {
   try {
     const p = await api('/api/projects', { method: 'POST', body });
     $('newProjectDlg').close();
-    toast(p.linked ? `已加入「${p.name}」，在 Claude 桌面软件打开该项目文件夹即可开始` : `已创建「${p.name}」`);
+    window.onboarding?.onProjectCreated?.(p, body);
+    const hasSetup = !!window.onboarding?.hasSetup?.();
+    toast(p.linked ? (hasSetup ? `已加入「${p.name}」` : `已加入「${p.name}」，在 Claude 桌面软件打开该项目文件夹即可开始`) : `已创建「${p.name}」`);
     if (p.warnings?.length) toast(p.warnings.join('；'), true);
+    if (hasSetup) {
+      view = 'now';
+      localStorage.setItem('zk.view', 'now');
+    }
     selectProject(p.name);
   } catch (err) {
     $('newProjectError').textContent = err.message;
@@ -1180,9 +1194,12 @@ $('newProjectForm').addEventListener('submit', async (e) => {
 // 设置弹窗的加载与保存由 settings.js 负责（挂载到 #settingsBtn）
 
 // ---------- 主卡片头部 ----------
+let projectEmptySig = '';
 function renderHead() {
   const p = currentProject();
-  $('projectEmpty').hidden = !!p || page !== 'project';
+  const emptyEl = $('projectEmpty');
+  const showEmpty = !p && page === 'project';
+  emptyEl.hidden = !showEmpty;
   for (const id of ['view-now', 'view-flow', 'view-time']) if (!p) $(id).hidden = true;
   $('tabs').hidden = !p;
   $('projHint').hidden = true;
@@ -1191,18 +1208,38 @@ function renderHead() {
     $('projTitle').title = '';
     $('projState').hidden = true;
     fill($('headActs'));
+    if (!showEmpty) {
+      if (projectEmptySig || emptyEl.children.length) {
+        projectEmptySig = '';
+        fill(emptyEl);
+      }
+      return;
+    }
+    const sig = JSON.stringify([
+      page,
+      window.onboarding?.overviewSig?.() || '',
+      (S.roles || []).map((r) => [r.id, r.avatarUrl, r.faceUrl, r.crop?.face]),
+    ]);
+    if (sig === projectEmptySig && emptyEl.children.length) return;
+    projectEmptySig = sig;
+    const obCard = window.onboarding?.renderOverviewTop?.();
     fill(
-      $('projectEmpty'),
-      h(
-        'div',
-        { class: 'empty-card' },
-        h('div', { class: 'empty-faces' }, teamFaces()),
-        h('h2', { text: '先创建一个项目' }),
-        h('p', { text: '每个项目对应一个独立文件夹，由主控统筹安排，并分发任务给其他职位。' }),
-        h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '新建项目', onclick: openNewProject })),
-      ),
+      emptyEl,
+      obCard ||
+        h(
+          'div',
+          { class: 'empty-card' },
+          h('div', { class: 'empty-faces' }, teamFaces()),
+          h('h2', { text: '先创建一个项目' }),
+          h('p', { text: '每个项目对应一个独立文件夹，由主控统筹安排，并分发任务给其他职位。' }),
+          h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '新建项目', onclick: () => openNewProject() })),
+        ),
     );
     return;
+  }
+  if (projectEmptySig || emptyEl.children.length) {
+    projectEmptySig = '';
+    fill(emptyEl);
   }
   if ($('view-' + view).hidden && page === 'project') showView(view);
   $('projTitle').textContent = p.name;
@@ -1249,6 +1286,7 @@ function showView(v) {
     if (k === v) obj.show?.();
     else obj.hide?.();
   }
+  window.onboarding?.onRoute?.();
 }
 
 // ---------- 右侧：额度 ----------
@@ -1337,7 +1375,7 @@ function renderEngines() {
     const off = S.pauses?.[engine]?.window === 'off' || !!S.enginesOff?.[engine];
     const pauseEl = typeof enginePauseNote === 'function' ? enginePauseNote(engine) : null;
     if (off) {
-      const tip = '已手动停用，可在「团队」页重新启用';
+      const tip = pauseEl?.title || '已手动停用，可在「团队」页重新启用';
       const ringEl = ring(null, face(engine), false, ENGINE_COLOR[engine]);
       ringEl.title = tip;
       return h(
@@ -1360,7 +1398,8 @@ function renderEngines() {
     const lines = [quotaLine(usage?.short, usage?.shortLabel || '5 小时', later, stale), quotaLine(usage?.long, usage?.longLabel || '7 天', later, stale)].filter(Boolean);
     const hasData = lines.length > 0;
     const head = [h('span', { class: 'en', text: ENGINE_NAME[engine] })];
-    if (!hasData) lines.push(h('div', { class: 'eq none', text: raw?.error || none, title: raw?.error ? how : '' }));
+    const lack = window.onboarding?.engineStatus?.(engine);
+    if (!hasData) lines.push(h('div', { class: 'eq none', text: lack ? `还${lack.label}` : raw?.error || none, title: raw?.error ? how : '' }));
     if (hasData || stale) {
       const old = usage?.updated && age > 30 * 60000;
       const time = [];

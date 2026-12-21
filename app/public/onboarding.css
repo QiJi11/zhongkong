@@ -1,0 +1,722 @@
+/* 新手引导：总览三步上手卡片、项目页「去跟项目经理说」、原地 4 格演示、每页小提示、全局 Claude 提示条、团队页状态小标签。
+   颜色与圆角全部沿用 style.css 的 :root 变量，自动适配浅色与深色模式，980px 最小窗宽不溢出。 */
+
+/* 主栏改成纵排，全局提示条放在白色主卡片正上方，不挡任何按钮 */
+.main {
+  flex-direction: column;
+}
+.main > .card {
+  min-height: 0;
+}
+
+/* ---------- 全局顶栏：Claude Code 不能用 ---------- */
+.ob-global-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--st-review) 82%, var(--ink));
+  background: color-mix(in srgb, var(--st-review) 10%, var(--card));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--st-review) 28%, transparent),
+    0 4px 14px var(--glass-shade);
+}
+.ob-global-msg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.ob-global-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--st-review);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-review) 20%, transparent);
+}
+.ob-global-banner .btn {
+  flex: none;
+  background: var(--card);
+}
+
+/* ---------- 每页一句小提示（标题栏下方，不遮挡内容，不抢焦点） ---------- */
+.ob-page-tip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 18px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--card));
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink2);
+  animation: ob-fade-in 180ms ease-out;
+}
+.ob-page-tip-text {
+  min-width: 0;
+  flex: 1;
+}
+.ob-page-tip .btn {
+  flex: none;
+}
+
+/* ---------- 总览页：三步上手卡片 ---------- */
+.ob-empty-host {
+  padding: 28px 18px;
+}
+.card-empty > .ob-card,
+.ob-empty-host .ob-card {
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+/* 还没有项目时，这块就是整页内容：不再套一层底色 */
+.ob-empty-host .ob-card {
+  background: none;
+  box-shadow: none;
+}
+.ob-empty-host .ob-card .empty-faces .av {
+  box-shadow: 0 0 0 3px var(--card);
+}
+.ob-card {
+  container: ob / inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px 18px;
+  border-radius: var(--r-panel);
+  background:
+    radial-gradient(90% 70% at 10% 0%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 65%),
+    var(--sunk);
+  box-shadow:
+    inset 0 0 0 1px var(--line2),
+    0 6px 20px rgba(28, 34, 80, 0.05);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.ob-card-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+.ob-card-head .empty-faces {
+  margin-bottom: 4px;
+}
+.ob-card-head .empty-faces .av {
+  width: 44px;
+  height: 44px;
+  margin: 0 -6px;
+  box-shadow: 0 0 0 3px var(--sunk);
+}
+.ob-card-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 680;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.ob-card-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink2);
+}
+
+.ob-dismiss {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--ink3);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.ob-dismiss:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* 三步列表 */
+.ob-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ob-step {
+  position: relative;
+  border-radius: 13px;
+  transition: box-shadow 200ms ease, background-color 200ms ease;
+}
+/* 一条细线把三步串起来，做完的那段变绿 */
+.ob-step + .ob-step::before {
+  content: "";
+  position: absolute;
+  left: 25px;
+  top: -8px;
+  height: 16px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--line2);
+}
+.ob-step.is-done + .ob-step::before {
+  background: color-mix(in srgb, var(--st-done) 55%, transparent);
+}
+.ob-step.is-active {
+  background: var(--card);
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 6px 18px rgba(10, 124, 255, 0.08);
+}
+.ob-step-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  min-width: 0;
+}
+.ob-step-num {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink3);
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1.5px var(--line2);
+  transition: background-color 200ms ease, color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
+}
+.ob-step.is-active .ob-step-num {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ob-step.is-done .ob-step-num {
+  background: var(--st-done);
+  color: #fff;
+  box-shadow: none;
+}
+.ob-step-num.just-checked {
+  animation: ob-check-pop 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.ob-check-svg {
+  width: 13px;
+  height: 13px;
+}
+
+.ob-step-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ob-step.is-pending .ob-step-title {
+  color: var(--ink2);
+  font-weight: 500;
+}
+.ob-step-status {
+  margin-left: auto;
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--st-done);
+  background: color-mix(in srgb, var(--st-done) 12%, transparent);
+}
+
+.ob-step-body {
+  padding: 0 14px 14px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ob-step.enter .ob-step-body {
+  animation: ob-step-in 200ms ease-out;
+}
+.ob-step-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink3);
+}
+.ob-fix-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink2);
+}
+
+/* 可复制命令条 */
+.ob-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.ob-cmd-how {
+  margin: 0;
+  padding-left: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink3);
+}
+.ob-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1px var(--line);
+  min-width: 0;
+}
+.ob-cmd-code {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ob-cmd-row .btn {
+  flex: none;
+}
+
+.ob-step-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 3 个项目例子 */
+.ob-examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ob-examples-lbl {
+  flex: 0 0 100%;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.ob-example-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  font-size: 12px;
+  color: var(--ink2);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+.ob-example-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* 上手完成 4 秒收起横条 */
+.ob-done-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--st-done) 10%, var(--sunk));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-done) 28%, transparent);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  animation: ob-fade-in 200ms ease-out;
+}
+.ob-done-banner .ob-step-num {
+  background: var(--st-done);
+  color: #fff;
+  box-shadow: none;
+}
+
+/* ---------- 「去跟项目经理说」模块（项目页 + 总览第 3 步共用） ---------- */
+.ob-talk {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+.ob-step-body .ob-talk {
+  margin-top: 0;
+}
+.ob-talk-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ob-open-claude .spin {
+  width: 12px;
+  height: 12px;
+}
+
+/* 「第一句可以这样说」 */
+.ob-prompt-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.ob-step-body .ob-prompt-box {
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.ob-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink3);
+}
+.ob-prompt-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+/* 失败时的手动三步展开 */
+.ob-manual {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--st-review) 8%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-review) 28%, transparent);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink2);
+  animation: ob-step-in 200ms ease-out;
+}
+.ob-opened {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink3);
+}
+.ob-manual-why .link {
+  margin-left: 8px;
+}
+.ob-manual-why {
+  margin: 0;
+  color: color-mix(in srgb, var(--st-review) 82%, var(--ink));
+  font-weight: 550;
+}
+.ob-manual-steps {
+  margin: 0;
+  padding-left: 1.3em;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--ink);
+}
+
+/* ---------- 「看看它怎么干活」原地演示 ---------- */
+.ob-card-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 2px;
+}
+.ob-demo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.ob-demo-toggle {
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.ob-demo-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  scroll-margin: 16px;
+}
+.ob-demo-box.enter {
+  animation: ob-step-in 200ms ease-out;
+}
+.ob-demo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ob-demo-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink3);
+  background: var(--sunk);
+}
+.ob-demo-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.ob-demo-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1px var(--line);
+  opacity: 0.34;
+  transform: translateY(4px);
+  transition: opacity 220ms ease, transform 220ms ease, box-shadow 220ms ease, background-color 220ms ease;
+  min-width: 0;
+}
+.ob-demo-panel.lit {
+  opacity: 1;
+  transform: translateY(0);
+}
+.ob-demo-panel.active {
+  background: var(--card);
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent),
+    0 4px 12px rgba(10, 124, 255, 0.1);
+}
+.ob-demo-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+}
+.ob-demo-panel-head span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ob-demo-av {
+  width: 22px;
+  height: 22px;
+  font-size: 10.5px;
+}
+.ob-demo-quote {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink2);
+  word-break: break-word;
+}
+.ob-demo-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ob-demo-chip {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--card);
+  color: var(--ink2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.ob-demo-workers {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ob-demo-worker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink2);
+  min-width: 0;
+}
+.ob-demo-worker .ob-demo-wname {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ob-demo-worker .spin {
+  width: 10px;
+  height: 10px;
+}
+/* 演到第 4 格，前面三个人都做完了：转圈换成绿点 */
+.ob-demo-grid:has([data-demo-step="4"].lit) [data-demo-step="3"] .spin {
+  animation: none;
+  border-color: var(--st-done);
+  background: var(--st-done);
+  transform: scale(0.7);
+}
+
+/* ---------- 团队页顶上三家状态小标签与弹层 ---------- */
+.ob-eng-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ob-eng-tag.is-missing {
+  color: var(--st-blocked);
+  background: color-mix(in srgb, var(--st-blocked) 13%, transparent);
+}
+.ob-eng-tag.is-signed-out {
+  color: var(--st-review);
+  background: color-mix(in srgb, var(--st-review) 14%, transparent);
+}
+.ob-eng-how {
+  flex: none;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ts-pop-setup {
+  width: 344px;
+}
+.ob-pop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ob-pop-link {
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: none;
+  word-break: break-all;
+}
+.ob-pop-link:hover {
+  text-decoration: underline;
+}
+
+/* 读屏专用实时播报区域 */
+.ob-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- 容器查询与窄窗适配（980px 不溢出） ---------- */
+@container ob (max-width: 560px) {
+  .ob-card {
+    padding: 16px 14px 14px;
+  }
+  .ob-step-body {
+    padding: 0 12px 12px 14px;
+  }
+  .ob-demo-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 1080px) {
+  .ob-demo-grid {
+    grid-template-columns: 1fr;
+  }
+  .ob-page-tip {
+    padding: 7px 14px;
+  }
+}
+
+/* ---------- 动画 ---------- */
+@keyframes ob-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes ob-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes ob-check-pop {
+  0% { transform: scale(0.72); }
+  60% { transform: scale(1.16); }
+  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-card,
+  .ob-step,
+  .ob-step-num,
+  .ob-step-body,
+  .ob-page-tip,
+  .ob-done-banner,
+  .ob-manual,
+  .ob-demo-box,
+  .ob-demo-panel {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+  .ob-demo-panel {
+    opacity: 1;
+  }
+}

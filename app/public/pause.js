@@ -19,10 +19,12 @@
   function enginePauseNote(engine) {
     const p = S.pauses?.[engine];
     if (p?.window === 'off' || S.enginesOff?.[engine]) {
+      // 没装、没登录而自动停用的，照实说缺什么，不写「已停用」，新用户没停过它
+      const why = { missing: '没装', 'signed-out': '没登录' }[S.enginesOff?.[engine]?.auto];
       return h(
         'div',
-        { class: 'epause epause-off', title: '已手动停用，可在「团队」页重新启用' },
-        h('span', { class: 'epause-txt', text: '已停用' }),
+        { class: 'epause epause-off', title: why ? `${why}，在「团队」页看怎么接上，接上后自动启用` : '已手动停用，可在「团队」页重新启用' },
+        h('span', { class: 'epause-txt', text: why || '已停用' }),
       );
     }
     if (!p?.paused) return null;
