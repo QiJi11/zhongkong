@@ -34,7 +34,7 @@ Claude Code、Codex、Antigravity 各有各的位子。你只跟项目经理说�
 | --- | --- | --- |
 | **派活** | 来回复制粘贴 | 说一句，项目经理拆好再派 |
 | **看进度** | 一个个点开问 | 一页看清谁在做、做到哪 |
-| **额度用完** | 干等，或者换一家从头讲 | 只要还有别家能接，小时工就在同一份副本里接着写 |
+| **额度用完** | 干等，或者换一家从头讲 | 只要还有别家能接，小时工就在同一份副本里接着写；连项目经理也能点一下换到别家 |
 | **改代码** | 几家改同一份文件，互相盖掉 | 各改各的副本，合格了才合并 |
 | **要你定的事** | 埋在聊天记录里 | 排在同一页，给了选项的点一下就回 |
 | **事后想查** | 翻对话 | 执行记录查谁做的，决定记录查为什么 |
@@ -193,6 +193,8 @@ bash _zhongkong/安装.command
 
 ### Windows（测试版）
 
+嫌麻烦就去 [Releases](https://github.com/SenmuuuuW/zhongkong/releases/latest) 下 Windows 压缩包，照里面的「先看我.txt」做，能跳过第 1 步。想随时用 `git pull` 更新，就照下面装。
+
 **第 1 步：准备 Git 并下载仓库。** 先装好 Git：在 PowerShell 里运行 `winget install Git.Git`，或者去 [git-scm.com](https://git-scm.com) 下载，装完新开一个窗口。建议把中控放在 `%USERPROFILE%\General\_zhongkong`，别放 OneDrive 里，路径尽量短于 80 个字符。然后运行：
 
 ```powershell
@@ -214,7 +216,7 @@ if (!(Test-Path CLAUDE.md)) { Copy-Item _zhongkong\templates\主控规则.md CLA
 在中控左栏点「＋」新建项目，再到 Claude 桌面软件的 **Code** 页打开这个文件夹，开口就行。
 
 > [!TIP]
-> 想要独立桌面软件和屏幕边上那枚胶囊：Mac 上双击 `_zhongkong/打包Mac软件.command`（第一次会下载 Electron）。Windows 目前没有现成安装包可下载，可以先用浏览器打开；想自己打包的话，在 `mac` 目录里运行 `npm install` 和 `npm run build:win`，会生成 `mac/dist/ZhongKong-Setup-0.2.0.exe`。以前的项目可以选「用已有的文件夹」，不用搬家；要在里面写代码，它得是个提交过的 Git 仓库。
+> 想要独立桌面软件和屏幕边上那枚胶囊：Mac 上双击 `_zhongkong/打包Mac软件.command`（第一次会下载 Electron）。Windows 的在 [Releases](https://github.com/SenmuuuuW/zhongkong/releases/latest) 的 Windows 压缩包里，双击 `ZhongKong-Setup` 开头的那个就能装；想自己打包的话，在 `mac` 目录里运行 `npm install` 和 `npm run build:win`，会生成 `mac/dist/ZhongKong-Setup-0.2.0.exe`。以前的项目可以选「用已有的文件夹」，不用搬家；要在里面写代码，它得是个提交过的 Git 仓库。
 
 ## 工作原理
 
@@ -284,7 +286,7 @@ flowchart TB
 
 Windows 10/11 可以原生运行（不用 WSL），目前是**测试版**。已经在 GitHub 的 Windows 机器上跑通了自动测试、安装和启动脚本、打包好的软件、系统通知、回收站、选文件夹和对话钩子。**还没验证**在登录了三家账号的真 Windows 电脑上完整派一次活。
 
-现在没有现成的 Windows 安装包可下载，可以先用浏览器打开，或按「快速开始」自己用 `npm run build:win` 打包。
+安装包在 [Releases](https://github.com/SenmuuuuW/zhongkong/releases/latest)：下载 Windows 压缩包，照里面的「先看我.txt」做。安装包没有签名，第一次打开 Windows 可能会弹安全提醒。
 
 不支持 Linux，也不支持在 WSL 里跑。
 

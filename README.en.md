@@ -214,7 +214,7 @@ If `General` already has a `CLAUDE.md`, the third line skips it and you’ll nee
 Click “＋” in the left column to create a project, open that folder in the **Code** tab of the Claude desktop app, and start talking.
 
 > [!TIP]
-> For the standalone desktop app and the pill at the screen edge: on Mac, double-click `_zhongkong/打包Mac软件.command` (the first run downloads Electron). There is no prebuilt Windows installer to download yet — use the browser for now, or build your own by running `npm install` and `npm run build:win` inside `mac/`, which outputs `mac/dist/ZhongKong-Setup-0.2.0.exe`. You can add an existing project without moving it. To write code in it, the folder has to be a Git repository with at least one commit.
+> For the standalone desktop app and the pill at the screen edge: on Mac, double-click `_zhongkong/打包Mac软件.command` (the first run downloads Electron). On Windows, it is in the Windows zip on [Releases](https://github.com/SenmuuuuW/zhongkong/releases/latest): double-click the file that starts with `ZhongKong-Setup`. To build your own, run `npm install` and `npm run build:win` inside `mac/`; it outputs `mac/dist/ZhongKong-Setup-0.2.0.exe`. You can add an existing project without moving it. To write code in it, the folder has to be a Git repository with at least one commit.
 
 ## How it works
 
@@ -284,7 +284,7 @@ Jobs that have started keep going. Each one is its own process, so closing the p
 
 Windows 10/11 works natively (no WSL) and is currently in **beta**. On GitHub’s Windows runners, automated tests, the install and start scripts, the packaged app, system notifications, the Recycle Bin, the folder picker and conversation hooks have all passed. A full end-to-end dispatch on a real Windows PC signed in to all three accounts has **not been verified yet**.
 
-There is no prebuilt Windows installer to download yet — use the browser for now, or build it yourself with `npm run build:win` in `mac/`.
+The installer is on [Releases](https://github.com/SenmuuuuW/zhongkong/releases/latest): download the Windows zip and follow the note inside (in Chinese; the steps match Quick start). It is unsigned, so Windows may show a security warning the first time.
 
 Linux and WSL are not supported.
 
