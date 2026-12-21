@@ -1,0 +1,377 @@
+/* 切换项目经理用哪家：右栏额度徽标与按钮、顶栏提醒条、两步切换窗口、卡片与侧栏入口。
+   沿用 style.css / onboarding.css 的液态玻璃变量、圆角和字体，兼容浅色/深色与 1440/1280/980 宽度。 */
+
+/* ---------- 右栏「额度」：项目经理小标与「换过去」按钮 ---------- */
+.engine .eh-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.msw-pm-badge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 17px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--eng, var(--claude)) 82%, var(--ink));
+  background: color-mix(in srgb, var(--eng, var(--claude)) 14%, transparent);
+}
+.msw-eng-btn {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 500;
+  background: var(--card);
+  color: var(--ink2);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.msw-eng-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+.engine .etime-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  margin-top: 1px;
+}
+
+/* ---------- 顶栏快没额度提示条（复用 .ob-global-banner 质感） ---------- */
+.msw-banner-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.msw-banner .btn.primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ---------- 侧边栏与当前进展：项目经理卡片入口 ---------- */
+.member.has-main-eng .member-face {
+  grid-row: 1 / span 3;
+}
+.msw-side-eng {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin: 1px 0 2px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--eng, var(--claude)) 12%, transparent);
+  color: color-mix(in srgb, var(--eng, var(--claude)) 82%, var(--ink));
+  font-size: 11px;
+  line-height: 17px;
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.msw-side-eng:hover {
+  background: color-mix(in srgb, var(--eng, var(--claude)) 20%, transparent);
+}
+.msw-side-eng .msw-dot,
+.msw-card-eng .msw-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--eng, var(--claude));
+}
+
+.msw-card-eng {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 1px 7px 1px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  color: var(--ink2);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.msw-card-eng:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* 成员弹窗里项目经理的「换一家」入口 */
+.msw-pop-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* 团队页项目经理卡底部 */
+.badge-foot.msw-role-foot {
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 12px;
+}
+.badge-foot.msw-role-foot .msw-role-cur {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.badge-foot.msw-role-foot .msw-role-cur b {
+  max-width: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msw-role-btn {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.msw-role-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+/* ---------- 切换小窗口（复用 dialog.glass-dlg） ---------- */
+dialog.msw-dlg {
+  width: min(468px, 92vw);
+}
+.msw-dlg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.msw-dlg-body h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.msw-dlg-body .dlg-actions {
+  margin-top: 4px;
+}
+.msw-pick {
+  align-self: flex-start;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.msw-pick button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.msw-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.msw-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1px var(--line);
+  min-width: 0;
+}
+.msw-side-tag {
+  align-self: flex-start;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 17px;
+  color: var(--ink3);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.msw-side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.msw-av {
+  width: 30px;
+  height: 30px;
+}
+.msw-side-name {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.msw-q {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.msw-q-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.msw-q-lbl {
+  color: var(--ink3);
+  white-space: nowrap;
+}
+.msw-q-line b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.msw-arrow {
+  font-size: 18px;
+  color: var(--ink3);
+  line-height: 1;
+  user-select: none;
+}
+
+.msw-notes {
+  margin: 0;
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink2);
+}
+
+.msw-full-warn {
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 550;
+  color: color-mix(in srgb, var(--st-review) 85%, var(--ink));
+  background: color-mix(in srgb, var(--st-review) 12%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-review) 32%, transparent);
+}
+
+.msw-proj-line {
+  margin: -4px 0 0;
+  font-size: 12.5px;
+  color: var(--ink3);
+}
+
+.msw-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.msw-feedback.is-ok {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--st-done) 9%, var(--sunk));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-done) 28%, transparent);
+}
+.msw-feedback.is-warn,
+.msw-feedback.is-fail {
+  color: color-mix(in srgb, var(--st-review) 85%, var(--ink));
+  background: color-mix(in srgb, var(--st-review) 10%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-review) 30%, transparent);
+}
+.msw-fb-text {
+  margin: 0;
+}
+.msw-fb-link {
+  margin-left: 8px;
+}
+
+.msw-prompt-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.msw-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink3);
+}
+.msw-prompt-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 1180px) {
+  .engine .eh-name {
+    gap: 4px;
+  }
+  .msw-pm-badge {
+    padding: 0 5px;
+    font-size: 10px;
+  }
+  .msw-eng-btn {
+    padding: 1px 7px;
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 480px) {
+  .msw-compare {
+    grid-template-columns: 1fr;
+  }
+  .msw-arrow {
+    justify-self: center;
+    transform: rotate(90deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msw-dlg,
+  .msw-eng-btn,
+  .msw-side-eng,
+  .msw-card-eng,
+  .msw-role-btn {
+    animation: none !important;
+    transition: none !important;
+  }
+}

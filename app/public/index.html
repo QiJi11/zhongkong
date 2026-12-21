@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="/decisions.css" />
   <link rel="stylesheet" href="/overview.css" />
   <link rel="stylesheet" href="/onboarding.css" />
+  <link rel="stylesheet" href="/main-switch.css" />
   <link rel="stylesheet" href="/settings.css" />
   <link rel="stylesheet" href="/win.css" />
 </head>
@@ -62,6 +63,7 @@
     <!-- 中间：白色主卡片 -->
     <main class="main">
       <div class="ob-global-banner" id="obGlobalBanner" role="status" aria-live="polite" hidden></div>
+      <div class="ob-global-banner msw-banner" id="mswGlobalBanner" role="status" aria-live="polite" hidden></div>
       <div class="card ov-page" id="overviewView">
         <header class="card-head">
           <div class="head-title"><h1>总览</h1><span class="sub" id="ovSub"></span></div>
@@ -285,6 +287,8 @@
     </div>
   </dialog>
 
+  <dialog id="mainSwitchDlg" class="glass-dlg msw-dlg" aria-labelledby="mswDlgTitle"></dialog>
+
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="i-search" viewBox="0 0 20 20"><circle cx="8.8" cy="8.8" r="5.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12.8 12.8 16.5 16.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
@@ -319,6 +323,7 @@
   <script src="/history.js"></script>
   <script src="/decisions.js"></script>
   <script src="/onboarding.js"></script>
+  <script src="/main-switch.js"></script>
   <script src="/overview.js"></script>
   <script src="/report.js"></script>
   <script src="/meeting.js"></script>

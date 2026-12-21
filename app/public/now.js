@@ -69,7 +69,7 @@ function dispatchCards(jobs) {
         if (s.action?.text) parts.push(`，正在${firstLine(s.action.text, 30)}`);
       });
       if (ss.length > 3) parts.push(`；还有 ${ss.length - 3} 个对话`);
-    } else if (asks.length) parts.push(h('span', { class: 'wt', text: `主控在 Claude 桌面软件里等你批准${asks.length > 1 ? `（${asks.length} 处）` : ''}` }));
+    } else if (asks.length) parts.push(h('span', { class: 'wt', text: `项目经理${inMainApp('里')}等你批准${asks.length > 1 ? `（${asks.length} 处）` : ''}` }));
     else if (p.state === 'working') {
       parts.push(cur && isHelperWho(cur.who) ? `主控以${whoLabel(cur.who)}的身份在` : '主控在');
       parts.push(cur ? h('span', { class: 'hi', text: `做「${firstLine(cur.title, 24)}」` }) : h('span', { class: 'hi', text: '工作' }));
@@ -91,7 +91,7 @@ function dispatchCards(jobs) {
     if (waitCount) out.push(h('div', { class: 'say-sub wt', text: `有 ${waitCount} 件事等你处理。` }));
     if (p.state === 'off') {
       const talk = window.onboarding?.renderTalkBlock?.(p, { where: 'now' });
-      out.push(talk || h('div', { class: 'say-sub', text: '下一步：在 Claude 桌面软件中打开本项目文件夹并开始对话，主控就会自动接入。' }));
+      out.push(talk || h('div', { class: 'say-sub', text: `下一步：${inMainApp('中')}打开本项目文件夹并开始对话，项目经理就会自动接入。` }));
     }
     return out;
   }
@@ -233,10 +233,32 @@ function dispatchCards(jobs) {
       (e) => ['dispatch', 'adopt', 'discard', 'ask'].includes(e.event) || (e.event === 'task' && e.by !== 'user' && e.by !== 'zk'),
       (e) => eventLine(e, true),
     );
+    const pmEng = S.main?.engine || '';
+    const pmEngName = pmEng ? ENGINE_NAME[pmEng] || pmEng : '';
+    const mainAv = pmEng ? roleOnEngine(main, pmEng) : main;
+    const subEl = pmEng
+      ? h(
+          'button',
+          {
+            class: 'msw-card-eng',
+            type: 'button',
+            'data-msw-trigger': 'now',
+            style: { '--eng': ENGINE_COLOR[pmEng] || 'var(--claude)' },
+            title: '点击切换项目经理用哪家',
+            'aria-label': `项目经理现在用 ${pmEngName}，点击换一家`,
+            onclick: (e) => {
+              e.stopPropagation();
+              window.mainSwitch?.open?.(null, e.currentTarget);
+            },
+          },
+          h('span', { class: 'msw-dot', 'aria-hidden': 'true' }),
+          `现在用 ${pmEngName}`,
+        )
+      : h('small', { text: `主控 · ${prettyModel(main?.model || '')}` });
     return h(
       'div',
       { class: 'box2' + (asks.length ? ' ask' : p.state === 'working' ? ' live' : '') },
-      h('div', { class: 'who' }, avatar(main), h('div', {}, h('b', { text: main?.name || '主控' }), h('small', { text: `主控 · ${prettyModel(main?.model || '')}` })), h('span', { class: `pill2 ${asks.length ? 'needs' : p.state}`, text: stText })),
+      h('div', { class: 'who' }, avatar(mainAv), h('div', {}, h('b', { text: main?.name || (pmEng ? '项目经理' : '主控') }), subEl), h('span', { class: `pill2 ${asks.length ? 'needs' : p.state}`, text: stText })),
       ...(multiSession(p)
         ? [h('ul', { class: 'sess-list' }, projectSessions(p).map(sessionRow))]
         : [
@@ -343,7 +365,7 @@ function dispatchCards(jobs) {
     for (const a of p.approvals || []) {
       // 开着几个对话时写是哪个对话在等
       const s = multiSession(p) ? sessionOf(p, a.session) : null;
-      items.push(h('div', { class: 'box2 ask' }, h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: '主控等你批准' }), h('small', { text: `${s ? `「${sessionLabel(s, 16)}」 · ` : ''}在 Claude 桌面软件里批准 · ${ago(a.since)}` }))), a.message ? h('div', { class: 'meta', text: firstLine(a.message, 120) }) : null));
+      items.push(h('div', { class: 'box2 ask' }, h('div', { class: 'who' }, avatar(mainRole()), h('div', {}, h('b', { text: '项目经理等你批准' }), h('small', { text: `${s ? `「${sessionLabel(s, 16)}」 · ` : ''}${inMainApp('里')}批准 · ${ago(a.since)}` }))), a.message ? h('div', { class: 'meta', text: firstLine(a.message, 120) }) : null));
     }
     // 「主控等你批准」的待处理和上面的待批准是同一件事，不重复列；其余复用 app.js 共用部件，项目里也能直接点按钮、回复、展开全文
     for (const it of openInbox().filter((i) => i.project === p.name && !String(i.key || '').startsWith('claude-wait:'))) {
@@ -480,7 +502,7 @@ function dispatchCards(jobs) {
     const p = currentProject();
     const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.kind, j.coveringFor, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, j.queueReason, j.statusNote, recentJob(j)]);
     const waits = openInbox().filter((i) => i.project === p?.name).map((i) => [i.id, i.title, i.detail, i.relayedAt, i.jobId, !!i.canReply, i.options || [], (i.choices || []).map((c) => [c.label, c.action, c.kind, c.engine])]);
-    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, waits, MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face]), window.onboarding?.nowSig?.(p) || '']);
+    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, waits, MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face]), S.main?.engine || '', window.onboarding?.nowSig?.(p) || '']);
     if (s !== sig || force) {
       sig = s;
       render();

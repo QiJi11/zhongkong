@@ -267,6 +267,14 @@ const MEETING_NO_JOIN = new Set(['temp', 'secretary']);
 const ENGINE_COLOR = { claude: 'var(--claude)', codex: 'var(--codex)', gemini: 'var(--gemini)' };
 const roleById = (id) => S.roles.find((r) => r.id === id) || null;
 const mainRole = () => S.roles.find((r) => r.main) || S.roles[0] || null;
+// 当前项目经理用哪家；没有 S.main 时沿用旧行为（Claude 桌面软件）
+const mainEngine = () => S.main?.engine || mainRole()?.engine || 'claude';
+const mainAppName = () => (S.main?.engine ? ENGINE_NAME[S.main.engine] || S.main.engine : 'Claude 桌面软件');
+const inMainApp = (end = '里') => {
+  const name = mainAppName();
+  const sp = /[A-Za-z0-9]$/.test(name) ? ' ' : '';
+  return `在 ${name}${sp}${end}`;
+};
 // 自动头像由后台 roleImage 按职位和工具算好。新建中的职位还没进表，先预览底图。
 function roleOnEngine(role, engine) {
   if (!role || !engine || (role.engine === engine && role.avatarUrl !== undefined)) return role;
@@ -403,6 +411,7 @@ async function refresh() {
   if (!S.projects.find((p) => p.name === current)) current = S.projects[0]?.name || null;
   await loadTasks();
   window.onboarding?.sync?.();
+  window.mainSwitch?.sync?.();
   renderSide();
   renderHud();
   renderHead();
@@ -473,7 +482,7 @@ const PROJECT_STATE = { off: '未运行', idle: '空闲', working: '工作中' }
 // 主控在等你批准：不改项目状态，旁边单独挂一个「待批准」（批准以后后台就不再列出）
 function approvalTag(p) {
   const n = p.approvals?.length || 0;
-  return n ? h('span', { class: 'appr-tag', title: firstLine(p.approvals[0].message, 80) || '主控在 Claude 桌面软件里等你批准', text: n > 1 ? `待批准 ${n}` : '待批准' }) : null;
+  return n ? h('span', { class: 'appr-tag', title: firstLine(p.approvals[0].message, 80) || `项目经理${inMainApp('里')}等你批准`, text: n > 1 ? `待批准 ${n}` : '待批准' }) : null;
 }
 // 同一个项目开着的几个主控对话（后台的 projects[].sessions）：两个及以上才按对话分开显示，只有一个时照旧用项目级的字段
 const projectSessions = (p) => p?.sessions || [];
@@ -940,6 +949,7 @@ function showPage(p) {
   else showView(view);
   if (!currentProject() && (p === 'project' || was === 'project')) renderHead();
   window.onboarding?.onRoute?.();
+  window.mainSwitch?.sync?.();
   views.meeting?.poll(); // 切页时读一次开着的会（左边栏的小点、项目页的「回到会议」）
 }
 // 右栏：会议室里换成参会席、后台纸条、本场消耗；离开会议室换回团队面板
@@ -1179,7 +1189,7 @@ $('newProjectForm').addEventListener('submit', async (e) => {
     $('newProjectDlg').close();
     window.onboarding?.onProjectCreated?.(p, body);
     const hasSetup = !!window.onboarding?.hasSetup?.();
-    toast(p.linked ? (hasSetup ? `已加入「${p.name}」` : `已加入「${p.name}」，在 Claude 桌面软件打开该项目文件夹即可开始`) : `已创建「${p.name}」`);
+    toast(p.linked ? (hasSetup ? `已加入「${p.name}」` : `已加入「${p.name}」，${inMainApp('')}打开该项目文件夹即可开始`) : `已创建「${p.name}」`);
     if (p.warnings?.length) toast(p.warnings.join('；'), true);
     if (hasSetup) {
       view = 'now';
@@ -1327,9 +1337,12 @@ function ring(usage, face, busy, glowColor) {
   return box;
 }
 function renderEngines() {
+  const host = $('engines');
   const u = S.usage || {};
   const running = (kind) => S.jobs.filter((j) => j.kind === kind && j.status === 'running').length;
-  const claudeBusy = S.projects.some((p) => p.state === 'working') || running('claude') > 0;
+  const pmEng = mainEngine();
+  const pmBusy = S.projects.some((p) => p.state === 'working');
+  const engBusy = (eng) => (pmEng === eng && pmBusy) || running(eng) > 0;
   const lib = S.avatarLibrary || [];
   const face = (engine) => {
     const l = lib.find((x) => x.engine === engine);
@@ -1359,6 +1372,45 @@ function renderEngines() {
     if (sameDay(d, new Date(now - 86400000))) return `昨天 ${hm(d)} 的数据`;
     return `${d.getMonth() + 1}月${d.getDate()}日 ${hm(d)} 的数据`;
   };
+  const STALE_MS = 2 * 3600000;
+  const specs = [
+    ['claude', u.claude, engBusy('claude'), '活跃时每 5 分钟自动更新', '暂无额度：活跃时自动获取'],
+    ['codex', u.codex, engBusy('codex'), '派一次外派任务后自动更新', '暂无额度：使用一次后自动获取'],
+    ['gemini', u.gemini, engBusy('gemini'), '每 10 分钟自动读一次', '暂无额度：每 10 分钟自动获取'],
+  ];
+  const sig = JSON.stringify(
+    specs.map(([engine, raw, busy, , none]) => {
+      const off = S.pauses?.[engine]?.window === 'off' || !!S.enginesOff?.[engine];
+      const act = window.mainSwitch?.engineAction?.(engine) || null;
+      const lack = window.onboarding?.engineStatus?.(engine) || null;
+      const l = lib.find((x) => x.engine === engine);
+      const usage = raw && { ...raw, short: fresh(raw.short), long: fresh(raw.long) };
+      const age = usage?.updated ? now - usage.updated : 0;
+      const stale = !!(usage?.updated && age > STALE_MS);
+      const staleHours = stale ? Math.max(2, Math.floor(age / 3600000)) : 0;
+      const wSig = (w) => (w?.reset ? 'reset' : w?.used != null ? [Math.round(w.used), w.resetsAt ? resetText(w.resetsAt) : ''] : null);
+      return [
+        engine,
+        busy,
+        off,
+        S.pauses?.[engine] || null,
+        S.enginesOff?.[engine]?.auto || '',
+        act ? [act.kind, act.label || '', act.reason || ''] : null,
+        lack ? [lack.state, lack.label] : null,
+        l ? [l.faceUrl, l.crop?.face] : null,
+        raw?.error || '',
+        wSig(usage?.short),
+        wSig(usage?.long),
+        usage?.shortLabel || '',
+        usage?.longLabel || '',
+        stale ? `stale:${staleHours}` : usage?.updated ? [age > 30 * 60000, dataTime(usage.updated)] : none,
+      ];
+    }),
+  );
+  // 每 2 秒刷新时内容没变就不重画，避免丢焦点
+  if (sig === renderEngines.sig && host.childElementCount) return;
+  renderEngines.sig = sig;
+
   // 一个窗口一行：「5 小时  47%  · 约 13:20 恢复」。窗口名和百分比不拆开，放不下时只在恢复时间前面换行
   // later：已过恢复时间的窗口什么时候会有新数（Antigravity 是后台定时读的，别家要用一次）
   const quotaLine = (w, label, later, stale) => {
@@ -1369,23 +1421,41 @@ function renderEngines() {
     if (!stale) pct.style.color = quotaColor(w.used);
     return h('div', { class: 'eq' }, nowrap(h('span', { class: 'ew', text: label }), pct), w.resetsAt ? h('span', { class: 'er', text: '· ' + resetText(w.resetsAt) }) : null);
   };
-  const STALE_MS = 2 * 3600000;
+  const pmBadge = (engine, label) => h('span', { class: 'msw-pm-badge', style: { '--eng': ENGINE_COLOR[engine] }, text: label });
+  const switchBtn = (engine, act) =>
+    h('button', {
+      class: 'btn small msw-eng-btn',
+      type: 'button',
+      'data-msw-engine': engine,
+      'aria-label': `项目经理换到 ${act.name}`,
+      text: act.label,
+      onclick: (e) => {
+        e.stopPropagation();
+        window.mainSwitch?.open?.(engine, e.currentTarget);
+      },
+    });
   // how：数据怎么更新（悬停说明）；none：还没读到额度时写什么
   const tile = (engine, raw, busy, how, none) => {
     const off = S.pauses?.[engine]?.window === 'off' || !!S.enginesOff?.[engine];
     const pauseEl = typeof enginePauseNote === 'function' ? enginePauseNote(engine) : null;
+    const act = window.mainSwitch?.engineAction?.(engine) || null;
+    const isMain = act?.kind === 'current';
     if (off) {
       const tip = pauseEl?.title || '已手动停用，可在「团队」页重新启用';
       const ringEl = ring(null, face(engine), false, ENGINE_COLOR[engine]);
       ringEl.title = tip;
       return h(
         'div',
-        { class: 'engine paused', title: tip },
+        { class: 'engine paused' + (isMain ? ' is-main' : ''), 'data-engine': engine, title: tip },
         ringEl,
         h(
           'div',
           { class: 'eb' },
-          h('div', { class: 'eh' }, h('span', { class: 'en', text: ENGINE_NAME[engine] })),
+          h(
+            'div',
+            { class: 'eh' },
+            h('span', { class: 'eh-name' }, h('span', { class: 'en', text: ENGINE_NAME[engine] }), isMain ? pmBadge(engine, act.label) : null),
+          ),
           pauseEl || h('div', { class: 'epause epause-off', title: tip }, h('span', { class: 'epause-txt', text: '已停用' })),
         ),
       );
@@ -1397,33 +1467,44 @@ function renderEngines() {
     const later = engine === 'gemini' ? '10 分钟内自动更新' : engine === 'claude' ? '5 分钟内自动更新' : '下次使用后更新';
     const lines = [quotaLine(usage?.short, usage?.shortLabel || '5 小时', later, stale), quotaLine(usage?.long, usage?.longLabel || '7 天', later, stale)].filter(Boolean);
     const hasData = lines.length > 0;
-    const head = [h('span', { class: 'en', text: ENGINE_NAME[engine] })];
     const lack = window.onboarding?.engineStatus?.(engine);
-    if (!hasData) lines.push(h('div', { class: 'eq none', text: lack ? `还${lack.label}` : raw?.error || none, title: raw?.error ? how : '' }));
+    const unavailText = !lack && act?.kind === 'unavailable' ? act.reason : '';
+    if (!hasData) lines.push(h('div', { class: 'eq none', text: lack ? `还${lack.label}` : unavailText || raw?.error || none, title: raw?.error ? how : '' }));
+    const time = [];
     if (hasData || stale) {
       const old = usage?.updated && age > 30 * 60000;
-      const time = [];
       if (hasData && raw?.error) time.push(h('span', { class: 'ewarn', text: '读取失败', title: raw.error }));
       if (stale) {
         time.push(h('span', { class: 'et stale', text: `数据已过期（${staleHours} 小时前）`, title: `${dataTime(usage.updated)}；${how}` }));
       } else if (usage?.updated) {
         time.push(h('span', { class: 'et' + (old ? ' old' : ''), text: dataTime(usage.updated), title: how }));
       }
-      if (time.length) head.push(h('span', { class: 'etime' }, ...time));
     }
+    const canBtn = act?.kind === 'switch';
+    const headKids = [
+      h('span', { class: 'eh-name' }, h('span', { class: 'en', text: ENGINE_NAME[engine] }), isMain ? pmBadge(engine, act.label) : null),
+      canBtn ? switchBtn(engine, act) : time.length ? h('span', { class: 'etime' }, ...time) : null,
+    ];
+    const unavailBadge = hasData && !pauseEl && unavailText ? h('div', { class: 'epause epause-off' }, h('span', { class: 'epause-txt', text: unavailText })) : null;
     return h(
       'div',
-      { class: 'engine' + (busy ? ' busy' : '') + (pauseEl ? ' paused' : '') + (stale ? ' stale' : ''), title: stale ? `数据采集于 ${staleHours} 小时前，已过期` : busy ? '工作中' : '' },
+      {
+        class: 'engine' + (busy ? ' busy' : '') + (pauseEl ? ' paused' : '') + (stale ? ' stale' : '') + (isMain ? ' is-main' : ''),
+        'data-engine': engine,
+        title: stale ? `数据采集于 ${staleHours} 小时前，已过期` : busy ? '工作中' : '',
+      },
       ring(usage, face(engine), busy, ENGINE_COLOR[engine]),
-      h('div', { class: 'eb' }, h('div', { class: 'eh' }, ...head), ...lines, pauseEl),
+      h(
+        'div',
+        { class: 'eb' },
+        h('div', { class: 'eh' }, ...headKids),
+        canBtn && time.length ? h('div', { class: 'etime-row' }, ...time) : null,
+        ...lines,
+        pauseEl || unavailBadge,
+      ),
     );
   };
-  fill(
-    $('engines'),
-    tile('claude', u.claude, claudeBusy, '活跃时每 5 分钟自动更新', '暂无额度：活跃时自动获取'),
-    tile('codex', u.codex, running('codex') > 0, '派一次外派任务后自动更新', '暂无额度：使用一次后自动获取'),
-    tile('gemini', u.gemini, running('gemini') > 0, '每 10 分钟自动读一次', '暂无额度：每 10 分钟自动获取'),
-  );
+  fill(host, ...specs.map((args) => tile(...args)));
 }
 
 // ---------- 右侧：成员（每个职位这会儿在做什么） ----------
@@ -1631,7 +1712,8 @@ function renderTeam(force) {
   const busy = [];
   const list = $('team');
   // 名单和头像没变时保留行节点，呼吸、鼠标按下和键盘焦点可以跨过轮询。
-  const layout = team.edit ? null : JSON.stringify(S.roles.map((r) => [r.id, r.group, r.name, prettyModel(r.model), r.faceUrl, r.crop?.face, r.color]));
+  const mainEng = S.main?.engine || '';
+  const layout = team.edit ? null : JSON.stringify([mainEng, S.roles.map((r) => [r.id, r.group, r.name, !!r.main, prettyModel(r.model), r.faceUrl, r.crop?.face, r.color])]);
   const reuse = !team.edit && !force && layout === renderTeam.layout;
   renderTeam.layout = layout;
   function update(li, r) {
@@ -1657,13 +1739,37 @@ function renderTeam(force) {
   const member = (r) => {
     const face = avatar(r);
     face.removeAttribute('title');
+    const showMainEng = !!(r.main && mainEng && !team.edit);
+    const mainEngName = ENGINE_NAME[mainEng] || mainEng;
     const li = h(
       'li',
-      { class: 'member ' + (team.edit ? 'editing' : 'clickable'), 'data-role': r.id,
+      { class: 'member ' + (team.edit ? 'editing' : 'clickable') + (showMainEng ? ' has-main-eng' : ''), 'data-role': r.id,
         ...(team.edit ? {} : { tabindex: '0', role: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'memberPop' }) },
       h('span', { class: 'member-face' }, face),
       // 一行放不下时先去掉模型名后面的「（深度思考）」，完整的名字在弹窗里
-      h('div', { class: 'mn' }, r.name, h('small', { text: prettyModel(r.model).replace(/（[^（）]*）$/, '') })),
+      h('div', { class: 'mn' }, r.name, showMainEng ? null : h('small', { text: prettyModel(r.model).replace(/（[^（）]*）$/, '') })),
+      showMainEng
+        ? h(
+            'button',
+            {
+              class: 'msw-side-eng',
+              type: 'button',
+              'data-msw-trigger': 'side',
+              style: { '--eng': ENGINE_COLOR[mainEng] || 'var(--claude)' },
+              title: '点击切换项目经理用哪家',
+              'aria-label': `项目经理现在用 ${mainEngName}，点击换一家`,
+              onclick: (e) => {
+                e.stopPropagation();
+                window.mainSwitch?.open?.(null, e.currentTarget);
+              },
+              onkeydown: (e) => {
+                if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+              },
+            },
+            h('span', { class: 'msw-dot', 'aria-hidden': 'true' }),
+            mainEngName,
+          )
+        : null,
       h('div', { class: 'ms' }),
     );
     update(li, r);
@@ -1807,7 +1913,7 @@ async function renderEnvCtx() {
     $('env'),
     row('folder', shortPath(p.dir), p.dir),
     info ? row('branch', info.branch ? `分支：${info.branch}` : '未开启版本管理') : null,
-    row('chip', `${prettyModel(main?.model || S.models.claude)} · ${ENGINE_NAME.claude}`),
+    row('chip', `${prettyModel(main?.model || S.models?.[mainEngine()] || S.models?.claude)} · ${ENGINE_NAME[mainEngine()] || mainEngine()}`),
   );
   const fmt = (n) => (n >= 10000 ? (n / 10000).toFixed(n >= 100000 ? 0 : 1) + ' 万' : String(n));
   const tipOf = (c) => (c.tokens && c.size ? `${fmt(c.tokens)} / ${fmt(c.size)}` : '');
@@ -1833,7 +1939,7 @@ async function renderEnvCtx() {
   }
   const c = p.context;
   if (!c || c.used == null) {
-    fill($('ctx'), h('div', { class: 'hud-empty', text: p.state === 'off' ? '在 Claude 桌面软件开始对话后显示' : '等待对话产生上下文数据' }));
+    fill($('ctx'), h('div', { class: 'hud-empty', text: p.state === 'off' ? `${inMainApp('')}开始对话后显示` : '等待对话产生上下文数据' }));
     return;
   }
   const used = Math.round(c.used);

@@ -58,10 +58,11 @@
   }
   function roleImpactNoteFor(engine, mode, roleId, isMain) {
     if (mode !== 'self') return dispatchNoteFor(engine, mode);
-    const fixed = engine === 'claude' && (isMain || MEETING_FIXED.has(roleId));
+    const engName = ENGINE_NAME[engine] || engine;
+    const fixed = isMain || MEETING_FIXED.has(roleId);
     return fixed
-      ? '由 Claude Code 直接切换为此身份处理，无需外派。'
-      : '由 Claude Code 直接切换为此身份处理，无需外派，平时用的是 Claude 桌面软件里选的模型；这里的模型只在它被请进紧急会议时使用。';
+      ? `由 ${engName} 直接切换为此身份处理，无需外派。`
+      : `由 ${engName} 直接切换为此身份处理，无需外派，平时用的是${inMainApp('里')}选的模型；这里的模型只在它被请进紧急会议时使用。`;
   }
   const COLORS = ['#7b8494', '#4f4fc4', '#d6457a', '#2f62d6', '#1f8a64', '#d49a12', '#8a4fd1', '#1e8fa8', '#e0742f', '#c2410c'];
   const COLOR_NAME = {
@@ -134,15 +135,20 @@
       const tip = cov.until ? `现在由${standIn(cov.engine)}顶班，约 ${hhmm(cov.until)} 换回来` : `现在由${standIn(cov.engine)}顶班`;
       tags.push(h('span', { class: 'tag cover', text: `${standIn(cov.engine)}顶班`, title: tip }));
     }
+    const hasMain = !!S.main?.engine;
+    const pmEng = r.main && hasMain ? S.main.engine : r.engine;
+    const pmEngName = ENGINE_NAME[pmEng] || pmEng;
     const model = prettyModel(r.model);
     const baseTip = [model, r.modeLabel].filter(Boolean).join(' · ');
     const offTip = isOff ? `${ENGINE_NAME[r.engine]} 已停用，派给它的活会换别家做` : '';
     const footTip = r.main
-      ? `${r.name}是主控对话本身，只能用 Claude Code`
+      ? hasMain
+        ? `项目经理现在用 ${pmEngName}，点「换一家」可切换到别家`
+        : `${r.name}是主控对话本身，只能用 Claude Code`
       : [baseTip, offTip, healthTip].filter(Boolean).join('\n');
     const footAttrs = r.main
       ? {
-          class: 'badge-foot locked',
+          class: hasMain ? 'badge-foot msw-role-foot' : 'badge-foot locked',
           title: footTip,
         }
       : {
@@ -165,24 +171,61 @@
             window.teamSwitch?.openRolePop?.(r, e.currentTarget);
           },
         };
+    const footKids =
+      r.main && hasMain
+        ? [
+            h(
+              'span',
+              { class: 'msw-role-cur' },
+              h('span', { class: 'edot', style: { '--eng': ENGINE_COLOR[pmEng] } }),
+              h('b', { text: `现在用 ${pmEngName}` }),
+            ),
+            h('button', {
+              class: 'btn small msw-role-btn',
+              type: 'button',
+              'data-msw-trigger': 'role',
+              'aria-label': '给项目经理换一家',
+              text: '换一家',
+              onclick: (e) => {
+                e.stopPropagation();
+                window.mainSwitch?.open?.(null, e.currentTarget);
+              },
+              onkeydown: (e) => {
+                if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+              },
+            }),
+          ]
+        : [
+            h('span', { class: 'edot' + (isOff ? ' off' : ''), style: isOff ? null : { '--eng': ENGINE_COLOR[r.engine] } }),
+            h('b', { text: model }),
+            r.modeLabel ? h('span', { class: 'mode', text: `· ${r.modeLabel}` }) : null,
+          ];
     const el = h(
       'div',
       { class: 'badge' + (modelBad ? ' health-bad' : '') },
       lanyard(r.color),
       h(
         'div',
-        { class: 'badge-card', tabindex: '0', role: 'button', title: healthTip || null, 'aria-label': `编辑职位：${r.name}`, onclick: () => edit(r), onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), edit(r)) },
+        {
+          class: 'badge-card',
+          tabindex: '0',
+          role: 'button',
+          title: healthTip || null,
+          'aria-label': `编辑职位：${r.name}`,
+          onclick: () => edit(r),
+          onkeydown: (e) => {
+            if (e.target !== e.currentTarget && e.target.closest?.('button')) return;
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              edit(r);
+            }
+          },
+        },
         h('div', { class: 'slot' }),
-        h('div', { class: 'portrait' }, fig, h('span', { class: 'engine-tag', text: r.engineLabel })),
+        h('div', { class: 'portrait' }, fig, h('span', { class: 'engine-tag', text: r.main && hasMain ? pmEngName : r.engineLabel })),
         h('div', { class: 'badge-body' }, h('div', { class: 'bn' }, h('h3', { text: r.name, title: r.name }), ...tags), h('p', { text: r.desc || '未填写职责' })),
         skillTags(r),
-        h(
-          'div',
-          footAttrs,
-          h('span', { class: 'edot' + (isOff ? ' off' : ''), style: isOff ? null : { '--eng': ENGINE_COLOR[r.engine] } }),
-          h('b', { text: model }),
-          r.modeLabel ? h('span', { class: 'mode', text: `· ${r.modeLabel}` }) : null,
-        ),
+        h('div', footAttrs, ...footKids),
         modelBad
           ? h(
               'div',
@@ -202,7 +245,7 @@
     if (tab === 'skills' && pending) return;
     const box = tab === 'roles' ? $('badgeGrid') : $('skillLib');
     const bar = $('teamSwitchBar');
-    const s = JSON.stringify([tab, S.roles, S.skills, S.skillsMissing, S.covers, S.enginesOff || {}, S.teamPlans || [], S.pauses || {}, S.health || []]);
+    const s = JSON.stringify([tab, S.roles, S.skills, S.skillsMissing, S.covers, S.enginesOff || {}, S.teamPlans || [], S.pauses || {}, S.health || [], S.main?.engine || '', (S.main?.options || []).map((o) => [o.engine, o.state, !!o.full, !!o.off])]);
     if (s === sig && box.childElementCount && (tab !== 'roles' || !bar || bar.childElementCount)) return;
     sig = s;
     if (tab === 'roles') loadCatalog(); // 先在后台把模型列表拿好，点开职位时就不用等
@@ -548,7 +591,7 @@
     const modelOwn = h('input', { placeholder: '模型的完整名字，比如 gpt-6.2-sol', spellcheck: 'false', autocomplete: 'off', hidden: true });
     const modelNote = h('small', { class: 'model-note' });
     const model = h('div', { class: 'model-pick' }, modelSel, modelOwn, modelNote);
-    const modelHint = h('span', { text: '在 Claude 桌面软件中切换', style: { display: 'block', padding: '7px 0', fontSize: '13px', fontWeight: '400', color: 'var(--ink2)' } });
+    const modelHint = h('span', { text: `${inMainApp('中')}切换`, style: { display: 'block', padding: '7px 0', fontSize: '13px', fontWeight: '400', color: 'var(--ink2)' } });
     const refreshLink = h('button', {
       class: 'link',
       type: 'button',
@@ -618,16 +661,17 @@
     const effortRow = h('label', { class: 'field' }, h('span', { text: '思考强度' }), effort);
     const mainBox = h('input', { type: 'checkbox' });
     mainBox.checked = !!r.main;
-    const mainRow = h('label', { class: 'field', style: { flexDirection: 'row', alignItems: 'center', gap: '8px' } }, mainBox, h('span', { text: '设为主控（在 Claude 里跟你对话、给大家分配任务的就是它）' }));
+    const mainRow = h('label', { class: 'field', style: { flexDirection: 'row', alignItems: 'center', gap: '8px' } }, mainBox, h('span', { text: `设为项目经理（${inMainApp('里')}跟你对话、给大家分配任务的就是它）` }));
     const note = h('p', { class: 'dlg-text', style: { fontSize: '12px', color: 'var(--ink3)' } });
-    // 用不到职位上模型的 Claude Code 职位：模型那一项只显示在哪里切换，不能编辑
+    // 用不到职位上模型的项目经理同类职位：模型那一项只显示在哪里切换，不能编辑
     // 派出去跑的职位（工作方式不是「由主控直接处理」的）：说清用哪一家跑、改不改文件
     const syncModel = () => {
       const bg = r.mode !== 'self';
-      const fixed = r.engine === 'claude' && !bg && (mainBox.checked || MEETING_FIXED.has(r.id));
+      const pmEng = mainEngine();
+      const fixed = r.engine === pmEng && !bg && (mainBox.checked || MEETING_FIXED.has(r.id));
       model.hidden = fixed;
       modelHint.hidden = !fixed;
-      mainRow.hidden = r.engine !== 'claude' || bg;
+      mainRow.hidden = r.engine !== pmEng || bg;
       note.textContent = roleImpactNoteFor(r.engine, r.mode, r.id, mainBox.checked);
     };
     mainBox.addEventListener('change', syncModel);
@@ -694,7 +738,11 @@
     const startEngine = r.engine;
     const syncEngine = () => {
       r.engine = engine.value;
-      const modes = S.engines?.[r.engine]?.modes || ['self'];
+      const pmEng = mainEngine();
+      const rawModes = S.engines?.[r.engine]?.modes || ['self'];
+      // 只有当前项目经理用的那家能选「由主控直接处理」（self），其余两家过滤掉
+      const filtered = r.engine === pmEng ? rawModes : rawModes.filter((m) => m !== 'self');
+      const modes = r.mode === 'self' && r.engine === pmEng && !filtered.includes('self') ? ['self', ...filtered] : filtered.length ? filtered : rawModes;
       fill(mode, modes.map((m) => h('option', { value: m, text: MODE_LABEL[m] || m })));
       if (!modes.includes(r.mode)) r.mode = modes[0];
       mode.value = r.mode;
@@ -761,7 +809,7 @@
       r.mode = mode.value;
       if (hasEffort()) r.effort = effort.value;
       else delete r.effort;
-      if (r.engine === 'claude' && r.mode === 'self' && mainBox.checked) r.main = true;
+      if (r.engine === mainEngine() && r.mode === 'self' && mainBox.checked) r.main = true;
       else delete r.main;
       const skills = skillBoxes.map((l) => l.querySelector('input')).filter((c) => c.checked).map((c) => c.value);
       if (skills.length) r.skills = skills;
@@ -825,7 +873,7 @@
     };
     const saveButton = h('button', { class: 'btn primary', type: 'button', text: isNew ? '新建' : '保存', onclick: save });
     const del = async () => {
-      if (r.main) return (err.textContent = '主控不能删。先把别的 Claude Code 职位设为主控。');
+      if (r.main) return (err.textContent = '项目经理不能删。先把别的同类职位设为项目经理。');
       if (!(await confirmDlg(`删除职位「${r.name}」？`, '任务图中分配给它的任务会保留，并显示为「原职位已删除」，请记得改派给其他职位。', '删除', true))) return;
       try {
         if (gone) throw new Error('职位表在别处改过了，刷新后再改');
