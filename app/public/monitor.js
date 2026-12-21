@@ -309,28 +309,32 @@ function taskSession(t) {
   return t.status === 'doing' && t.session && multiSession(p) ? sessionOf(p, t.session) : null;
 }
 
-// 每个任务在第几层（第几列，从 0 数）：前置里最深的那个再往后一层
+// 只排未完成的任务。正在处理的放在第 0 步，可以直接开始的放在第 1 步。
 function taskLevels(tasks) {
-  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const byId = new Map(tasks.filter((t) => t.status !== 'done').map((t) => [t.id, t]));
   const level = new Map();
-  const visit = (t, stack) => {
+  const stack = new Set();
+  const visit = (t) => {
     if (level.has(t.id)) return level.get(t.id);
     if (stack.has(t.id)) return 0;
     stack.add(t.id);
     let L = 0;
-    for (const d of t.after || []) if (byId.get(d)) L = Math.max(L, visit(byId.get(d), stack) + 1);
+    if (t.status === 'todo') {
+      L = 1;
+      for (const d of t.after || []) if (byId.has(d)) L = Math.max(L, 2, visit(byId.get(d)) + 1);
+    }
     stack.delete(t.id);
     level.set(t.id, L);
     return L;
   };
-  tasks.forEach((t) => visit(t, new Set()));
+  byId.forEach(visit);
   return level;
 }
-const taskNum = (t) => parseInt(t.id.slice(1));
-// 按依赖排出先后（同一层按编号）
-function taskOrder(tasks) {
-  const level = taskLevels(tasks);
-  return [...tasks].sort((a, b) => level.get(a.id) - level.get(b.id) || taskNum(a) - taskNum(b));
+const taskNum = (t) => parseInt(String(t.id || '').slice(1), 10) || 0;
+function taskOrder(tasks, level = taskLevels(tasks)) {
+  const priority = (t) => t.status === 'blocked' ? 0 : t.status === 'review' ? 1 : t.who === 'user' ? 2 : 3;
+  return tasks.filter((t) => level.has(t.id)).sort((a, b) =>
+    level.get(a.id) - level.get(b.id) || priority(a) - priority(b) || taskNum(a) - taskNum(b));
 }
 // 冻结：frozen 是你直接冻结的，waitFor 是上游有冻结、要等它们解冻的（只对待开始的任务算数）
 const isFrozen = (t) => !!t.frozen;

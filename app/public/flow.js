@@ -1,38 +1,43 @@
 'use strict';
-// 任务图：每个职位一行（泳道），按依赖从左往右排成列。可以拖动画布、缩放、把任务拖到别的行换人、
-// 从卡片边上的小圆点拉线定先后、点线断开、按任务或按列冻结、点开编辑，也可以让主控把一段需求拆成任务。
+// 任务图和当前进展按同一套步骤排列。按人查看时可以拖动换人。
 (() => {
-  const NODE_W = 208;
-  const NODE_H = 72;
-  const COL_W = 252;
-  const ROW_GAP = 12;
-  const LANE_PAD = 14;
-  const X0 = 186;
-  const HEAD_H = 40; // 列头那一条的高度，泳道从它下面开始
-  const LABEL_W = 168; // 左边职位名片那一栏
-  const EXTRA = 26; // 卡片上多一行（派出去的活、主控正在做的那一步）的高度
+  const ROW_GAP = 14;
+  const LANE_PAD = 9;
+  const HEAD_H = 42;
   const NS = 'http://www.w3.org/2000/svg';
   const ST = TASK_ST; // 和其他视图同一套说法（monitor.js）
   const ST_ICON = {
     todo: '<circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/>',
     doing: '<circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="6 3"/>',
     review: '<circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="6" r="1.7" fill="currentColor"/>',
-    done: '<circle cx="6" cy="6" r="5" fill="currentColor"/><path d="m3.6 6.1 1.7 1.7 3.2-3.4" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
-    blocked: '<circle cx="6" cy="6" r="5" fill="currentColor"/><path d="M6 3.4v3.2M6 8.4v.2" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>',
+    done: '<circle cx="6" cy="6" r="5" fill="currentColor"/><path d="m3.6 6.1 1.7 1.7 3.2-3.4" fill="none" stroke="var(--card)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+    blocked: '<circle cx="6" cy="6" r="5" fill="currentColor"/><path d="M6 3.4v3.2M6 8.4v.2" stroke="var(--card)" stroke-width="1.6" stroke-linecap="round"/>',
   };
   // drag：拖卡片换泳道；pan：拖画布；link：从小圆点拉线；edge：选中的那条线 { from, to }（to 要等 from）
-  // hideDone：null 表示还没手动选过（已完成超过 20 项时默认收起），true / false 表示用户自己选过并记在 localStorage
-  const savedHideDone = localStorage.getItem('zk.flowHideDone');
-  const f = { tx: 24, ty: 16, k: 1, sel: null, fitted: false, visible: false, project: null, sig: '', L: null, drag: null, pan: null, link: null, edge: null, flash: null, hideDone: savedHideDone === '1' ? true : savedHideDone === '0' ? false : null };
-  const isHideDone = (all = T.tasks) => (f.hideDone !== null ? f.hideDone : all.filter((t) => t.status === 'done').length > 20);
+  const group = localStorage.getItem('zk.flowGroup') === 'person' ? 'person' : 'progress';
+  const f = { group, tx: 12, ty: 12, k: 1, sel: null, history: false, historySig: '', fitted: false, visible: false, project: null, sig: '', L: null, drag: null, pan: null, link: null, edge: null, flash: null };
+  const motions = new Set();
+  let lastMove = 0;
 
   const canvas = $('flowCanvas');
-  if (IS_WIN) canvas.setAttribute('aria-label', canvas.getAttribute('aria-label').replace('Command', 'Ctrl'));
+  const instructions = canvas.getAttribute('aria-label').replace('Command', IS_WIN ? 'Ctrl' : 'Command');
   const world = $('flowWorld');
   const lanesEl = $('flowLanes');
   const edgesEl = $('flowEdges');
   const nodesEl = $('flowNodes');
   const panel = $('flowPanel');
+  const historyBtn = h('button', { class: 'flow-done', type: 'button', hidden: true, onclick: showHistory });
+  historyBtn.addEventListener('focus', () => {
+    if (historyBtn.matches(':focus-visible')) revealBox({ x: 0, y: 0, h: historyBtn.offsetHeight }, historyBtn.offsetWidth, 0);
+  });
+  world.insertBefore(historyBtn, edgesEl);
+  const zoomValue = h('button', { type: 'button', title: '默认大小', 'aria-label': '默认大小', onclick: () => zoomBy(1 / f.k) });
+  const zoom = h('div', { class: 'flow-zoom glass', hidden: true },
+    h('button', { type: 'button', text: '－', title: '缩小', 'aria-label': '缩小', onclick: () => zoomBy(1 / 1.2) }),
+    zoomValue,
+    h('button', { type: 'button', text: '＋', title: '放大', 'aria-label': '放大', onclick: () => zoomBy(1.2) }),
+    h('button', { type: 'button', text: '看全部', onclick: () => fit(false) }));
+  canvas.append(zoom);
   // 职位名片单独一层，浮在任务卡上面：任务往左拖时从名片底下滑过，名片始终看得清
   const labelsEl = h('div', { class: 'flow-labels' });
   canvas.append(labelsEl);
@@ -52,11 +57,12 @@
   function stChip(s) {
     const chip = h('span', { class: `st-chip st-${s}` });
     chip.innerHTML = `<svg viewBox="0 0 12 12">${ST_ICON[s] || ST_ICON.todo}</svg>`;
-    chip.append(ST[s] || s);
+    chip.append(h('span', { text: ST[s] || s }));
     return chip;
   }
   const laneOf = (t) => (t.who === 'user' ? 'user' : roleForWho(t.who)?.id || t.who);
   const flashing = (id) => !!f.flash && Date.now() < f.flash.until && f.flash.ids.has(id);
+  const shortTitle = (id) => `「${firstLine(f.L.byId.get(id)?.title || id, 10)}」`;
   const tasksUrl = (project, sub = '') => `/api/projects/${enc(project)}/tasks${sub}`;
 
   // 提示条：能多放一会儿、可以带一个按钮（撤销）
@@ -77,23 +83,22 @@
     $('toasts').append(el);
     setTimeout(() => el.remove(), ms);
   }
-  // 解冻以后：主控闲着时不会自己接着做，要你在桌面软件里说一句
+  // 解冻以后：项目经理闲着时不会自己接着做，要你在桌面软件里说一句
   function thawToast(text) {
     const state = currentProject()?.state;
     if (state === 'working') return toast(text);
     noteToast(state === 'off'
-      ? `${text}。主控当前未运行，请在 Claude 桌面软件中打开本项目并发送「继续」。`
-      : `${text}。主控当前空闲，请在 Claude 桌面软件中发送「继续」。`, null, 12000);
+      ? `${text}。项目经理当前未运行，请在 Claude 桌面软件中打开本项目并发送「继续」。`
+      : `${text}。项目经理当前空闲，请在 Claude 桌面软件中发送「继续」。`, null, 12000);
   }
 
-  // 卡片上的实时信息：派出去的活（最近 3 个）、主控正在做的那一步（live：liveActions 给的，每个对话在做的那张卡写它自己的）、
+  // 卡片上的实时信息：派出去的活（最近 3 个）、项目经理正在做的那一步（live：liveActions 给的，每个对话在做的那张卡写它自己的）、
   // 开着两个及以上对话时被哪个对话认领了（sess）
   function extrasOf(t, live) {
     const jobs = taskJobs(t);
-    const chips = t.status === 'done' ? [] : jobs.filter((j) => !j.netRetryAt || !j.retriedBy).slice(-3);
+    const chips = jobs.filter((j) => !j.netRetryAt || !j.retriedBy).slice(-3);
     return { chips, live: live.get(t.id) || '', sess: taskSession(t) };
   }
-  const heightOf = (x) => NODE_H + (x.chips.length ? EXTRA : 0) + (x.live ? EXTRA : 0);
   function jobChip(j) {
     const r = jobWorker(j);
     const name = jobWorkerName(j);
@@ -104,7 +109,7 @@
     if (note) return h('span', { class: 'jobchip net-retry', title: `${name} · ${note}`, text: note });
     if (j.status === 'queued') {
       const qt = queueText(j);
-      return h('span', { class: 'jobchip queued', title: `${name} · ${qt}` }, avatar(r), qt);
+      return h('span', { class: 'jobchip queued', title: `${name} · ${qt}` }, avatar(r), h('span', { text: qt }));
     }
     if (j.status === 'running') {
       cls = 'running';
@@ -118,50 +123,88 @@
       cls = 'bad';
       text += j.needsHuman ? ' · 需要人工干预' : j.status === 'lost' ? ' · 已中断' : ' · 已失败';
     }
-    return h('span', { class: `jobchip ${cls}`, title: `${name} · ${text}` }, avatar(r), text);
+    return h('span', { class: `jobchip ${cls}`, title: `${name} · ${text}` }, avatar(r), h('span', { text }));
   }
 
-  // all：完整任务图（定列）；tasks：要画出来的（收起已完成时不含已完成的）
-  function layout(all, tasks, extras) {
-    const level = taskLevels(all);
-    // 整列都收起来的列挤掉，剩下的先后不变
-    const cols = [...new Set(tasks.map((t) => level.get(t.id)))].sort((a, b) => a - b);
-    const colOf = new Map(cols.map((L, i) => [L, i]));
-    const keys = [];
-    if (tasks.some((t) => t.who === 'user')) keys.push('user');
-    for (const r of S.roles) if (tasks.some((t) => laneOf(t) === r.id)) keys.push(r.id);
-    for (const t of tasks) if (!keys.includes(laneOf(t))) keys.push(laneOf(t));
-    const sorted = [...tasks].sort((a, b) => level.get(a.id) - level.get(b.id) || taskNum(a) - taskNum(b));
-    const stack = new Map(); // 泳道|列 → 已经排到的高度
-    const need = new Map(keys.map((k) => [k, 0]));
-    const off = new Map();
-    const hgtOf = new Map();
-    for (const t of sorted) {
-      const key = laneOf(t) + '|' + level.get(t.id);
-      const y0 = stack.get(key) || 0;
-      const ht = heightOf(extras.get(t.id));
-      off.set(t.id, y0);
-      hgtOf.set(t.id, ht);
-      stack.set(key, y0 + ht + ROW_GAP);
-      need.set(laneOf(t), Math.max(need.get(laneOf(t)), y0 + ht));
-    }
-    const lanes = [];
-    let y = HEAD_H;
-    for (const k of keys) {
-      const hgt = Math.max(100, need.get(k) + LANE_PAD * 2);
-      lanes.push({ key: k, top: y, height: hgt });
-      y += hgt;
-    }
-    const laneTop = new Map(lanes.map((l) => [l.key, l.top]));
+  // 先按最终宽度排好卡片内容，再一次读完高度。标题、对话和外派任务换行都会计入行高。
+  function layout(tasks, level, nodes, done) {
+    const width = canvas.getBoundingClientRect().width;
+    const compact = width < 600;
+    const people = f.group === 'person' && tasks.length > 0;
+    const doneW = compact ? 112 : width < 700 ? 140 : 154;
+    const doneSpace = done.length ? doneW + (compact ? 14 : 18) : 0;
+    const labelW = people ? (compact ? 72 : width < 700 ? 92 : 154) : 0;
+    const nodeW = compact ? (people ? 148 : 178) : width < 700 ? 198 : 208;
+    const gap = compact ? 30 : width < 700 ? 38 : 44;
+    const colW = nodeW + gap;
+    const x0 = doneSpace + labelW || gap / 2;
+    canvas.style.setProperty('--node-w', nodeW + 'px');
+    canvas.style.setProperty('--label-w', labelW + 'px');
+    historyBtn.style.width = doneW + 'px';
+    fill(nodesEl, nodes);
+    const heights = nodes.map((node) => node.offsetHeight);
+    const cols = [...new Set(tasks.map((t) => level.get(t.id)))];
+    const colX = new Map(cols.map((lv, i) => [lv, x0 + i * colW]));
     const pos = new Map();
-    for (const t of tasks) pos.set(t.id, { x: X0 + colOf.get(level.get(t.id)) * COL_W, y: laneTop.get(laneOf(t)) + LANE_PAD + off.get(t.id), h: hgtOf.get(t.id) });
-    return { lanes, pos, cols, level, width: X0 + Math.max(1, cols.length) * COL_W, height: y, byId: new Map(all.map((t) => [t.id, t])) };
+    const rows = new Map();
+    tasks.forEach((t, i) => {
+      const lane = people ? laneOf(t) : '';
+      if (!rows.has(lane)) rows.set(lane, { key: lane, height: 0, stack: new Map() });
+      const row = rows.get(lane);
+      const x = colX.get(level.get(t.id));
+      const y = row.stack.get(x) || 0;
+      pos.set(t.id, { x, y, h: heights[i], lane });
+      row.stack.set(x, y + heights[i] + ROW_GAP);
+      row.height = Math.max(row.height, y + heights[i] + 2 * LANE_PAD);
+    });
+    let bottom = HEAD_H;
+    for (const row of rows.values()) {
+      row.top = bottom;
+      bottom += row.height;
+    }
+    for (const ps of pos.values()) ps.y += rows.get(ps.lane).top + LANE_PAD;
+    const lanes = people ? [...rows.values()] : [];
+    const height = Math.max(bottom, done.length ? historyBtn.offsetHeight : 0);
+    return { viewport: width, lanes, pos, cols, colX, nodeW, colW, gap, doneSpace, labelW, x0, width: x0 + cols.length * colW - gap, height };
   }
 
   function applyView() {
     world.style.transform = `translate(${f.tx}px, ${f.ty}px) scale(${f.k})`;
-    lanesEl.style.transform = `translate(0px, ${f.ty}px) scale(${f.k})`;
-    labelsEl.style.transform = `translate(0px, ${f.ty}px) scale(${f.k})`;
+    // 泳道横条只跟着纵向缩放，横着始终铺满画布
+    lanesEl.style.transform = `translate(0px, ${f.ty}px) scaleY(${f.k})`;
+    const left = Math.max(0, f.tx + f.L.doneSpace * f.k);
+    labelsEl.style.transform = `translate(${left}px, ${f.ty}px) scale(${f.k})`;
+    const percent = Math.round(f.k * 100) + '%';
+    if (zoomValue.textContent !== percent) {
+      zoomValue.textContent = percent;
+      zoomValue.setAttribute('aria-label', `缩放 ${percent}，恢复默认大小`);
+    }
+  }
+
+  function stopMotion() {
+    lastMove = Date.now();
+    for (const motion of motions) motion.cancel();
+    motions.clear();
+  }
+
+  function placeNodes(nodes, previous) {
+    const animate = previous && !f.pan && !f.drag && !f.link && Date.now() - lastMove > 220 &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for (const node of nodes) {
+      const id = node.dataset.id;
+      const ps = f.L.pos.get(id);
+      node.style.left = ps.x + 'px';
+      node.style.top = ps.y + 'px';
+      if (!animate) continue;
+      const old = previous.pos.get(id);
+      if (old && old.x === ps.x && old.y === ps.y) continue;
+      const frames = old
+        ? [{ transform: `translate(${old.x - ps.x}px, ${old.y - ps.y}px)` }, { transform: 'translate(0, 0)' }]
+        : [{ opacity: 0 }, { opacity: 1 }];
+      const motion = node.animate(frames, { duration: 220, easing: 'ease-out' });
+      motions.add(motion);
+      motion.onfinish = () => motions.delete(motion);
+    }
   }
 
   function svgPath(d, cls) {
@@ -170,177 +213,340 @@
     if (cls) p.setAttribute('class', cls);
     return p;
   }
-  // 从 (x1,y1) 往右出、到 (x2,y2) 的曲线，和它中点的位置
-  function curve(x1, y1, x2, y2) {
-    const dx = Math.max(40, (x2 - x1) / 2);
-    const c1 = x1 + dx;
-    const c2 = x2 - dx;
-    return { d: `M ${x1} ${y1} C ${c1} ${y1}, ${c2} ${y2}, ${x2} ${y2}`, mx: (x1 + 3 * c1 + 3 * c2 + x2) / 8, my: (y1 + y2) / 2 };
+
+  // 跨列和回连时，竖段只走列间空隙，横段取沿途所有卡片之间最近的空档。
+  function connector(a, b) {
+    const { nodeW, gap, colW, pos } = f.L;
+    const x1 = a.x + nodeW, y1 = a.y + a.h / 2;
+    const x2 = b.x - 4, y2 = b.y + b.h / 2;
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    if (b.x - a.x === colW) {
+      return { d: `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`, mx, my };
+    }
+    const out = x1 + gap / 2, into = b.x - gap / 2;
+    const blocks = [...pos.values()].filter((p) => p.x > Math.min(out, into) && p.x < Math.max(out, into));
+    let above = my, below = my;
+    blocks.sort((p, q) => p.y - q.y);
+    for (const p of blocks) if (below > p.y - 6 && below < p.y + p.h + 6) below = p.y + p.h + 6;
+    for (const p of blocks.reverse()) if (above > p.y - 6 && above < p.y + p.h + 6) above = p.y - 6;
+    const y = above >= HEAD_H && my - above <= below - my ? above : below;
+    const dir = Math.sign(into - out);
+    const r1 = Math.min(7, Math.abs(y - y1) / 2), r2 = Math.min(7, Math.abs(y - y2) / 2);
+    const dy1 = Math.sign(y - y1) * r1, dy2 = Math.sign(y2 - y) * r2;
+    const d = `M${x1} ${y1} H${out - r1} Q${out} ${y1} ${out} ${y1 + dy1} V${y - dy1} Q${out} ${y} ${out + dir * r1} ${y}` +
+      ` H${into - dir * r2} Q${into} ${y} ${into} ${y + dy2} V${y2 - dy2} Q${into} ${y2} ${into + r2} ${y2} H${x2}`;
+    return { d, mx: (out + into) / 2, my: y };
+  }
+
+  function dependencies(tasks) {
+    const up = new Map(), down = new Map();
+    for (const t of tasks) down.set(t.id, []);
+    for (const t of tasks) {
+      const parents = (t.after || []).filter((id) => down.has(id));
+      up.set(t.id, parents);
+      for (const id of parents) down.get(id).push(t.id);
+    }
+    return { up, down };
+  }
+
+  function chain(id, links) {
+    const seen = new Set();
+    const stack = [id];
+    while (stack.length) {
+      const next = stack.pop();
+      if (seen.has(next)) continue;
+      seen.add(next);
+      stack.push(...links.get(next));
+    }
+    return seen;
+  }
+
+  function renderEdges() {
+    const { up, pos, byId, width, height } = f.L;
+    edgesEl.setAttribute('width', width + 40);
+    edgesEl.setAttribute('height', height + 40);
+    const ancestors = new Map();
+    const ancestorsOf = (id) => {
+      if (!ancestors.has(id)) ancestors.set(id, chain(id, up));
+      return ancestors.get(id);
+    };
+    function indirect(from, parents) {
+      return parents.some((other) => {
+        if (other === from) return false;
+        if (!ancestorsOf(other).has(from)) return false;
+        // 环上节点互为祖先时保留编号小的那条，避免整组连线都被省掉
+        return !ancestorsOf(from).has(other) || from > other;
+      });
+    }
+    const paths = [];
+    const defs = document.createElementNS(NS, 'defs');
+    defs.innerHTML = ['arr', 'arrHot'].map((id) =>
+      `<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 8 4 0 8z" fill="var(--${id === 'arr' ? 'ink3' : 'accent'})"/></marker>`).join('');
+    paths.push(defs);
+    let cut = null;
+    f.L.edges = [];
+    for (const [to, parents] of up) {
+      for (const from of parents) {
+        const picked = f.edge?.from === from && f.edge?.to === to;
+        if (!picked && f.sel !== from && f.sel !== to && indirect(from, parents)) continue;
+        const c = connector(pos.get(from), pos.get(to));
+        const hit = svgPath(c.d, 'hit');
+        hit.dataset.from = from;
+        hit.dataset.to = to;
+        const path = svgPath(c.d, 'wire' + (isFrozen(byId.get(from)) ? ' cold' : '') + (picked ? ' pick' : ''));
+        f.L.edges.push({ from, to, path, picked });
+        paths.push(hit, path);
+        if (picked) cut = { x: c.mx, y: c.my, from, to };
+      }
+    }
+    if (!cut) f.edge = null;
+    edgesEl.replaceChildren(...paths);
+    fill(edgeUi, cut ? h('button', { class: 'edge-cut', type: 'button', style: { left: cut.x + 'px', top: cut.y + 'px' },
+      title: `${shortTitle(cut.to)}不再等${shortTitle(cut.from)}（也可以按 Delete）`, text: '断开', onclick: cutEdge }) : null);
+    highlight();
+  }
+
+  function highlight() {
+    if (!f.L) return;
+    const { up, down, edges, nodes } = f.L;
+    const id = f.link || f.drag?.moved ? null : f.hover || f.focus || f.sel;
+    const active = up.has(id);
+    const before = active && chain(id, up);
+    const after = active && chain(id, down);
+    for (const n of nodes) {
+      const key = n.dataset.id;
+      n.classList.toggle('dim', active && !before.has(key) && !after.has(key));
+      n.classList.toggle('related', active && (before.has(key) || after.has(key)));
+    }
+    for (const { from, to, path, picked } of edges) {
+      const hot = active && ((before.has(from) && before.has(to)) || (after.has(from) && after.has(to)));
+      path.classList.toggle('hot', hot);
+      path.classList.toggle('dim', active && !hot && !picked);
+      path.setAttribute('marker-end', hot || picked ? 'url(#arrHot)' : 'url(#arr)');
+    }
+  }
+
+  const doneTime = (t) => t.statusSince || t.updated || t.created;
+  function doneAge(at) {
+    const days = Math.floor((Date.now() - Date.parse(at)) / 86400000);
+    return days > 0 ? `${days} 天前` : ago(at);
+  }
+  function renderDone(done) {
+    historyBtn.hidden = !done.length;
+    historyBtn.setAttribute('aria-expanded', String(f.history));
+    historyBtn.setAttribute('aria-label', `已完成 ${done.length}，查看全部`);
+    fill(historyBtn, h('span', { class: 'done-heading' }, '已完成', h('b', { text: done.length }), icon('chev')),
+      done.slice(0, 3).map((t) => {
+        const at = doneTime(t);
+        return h('span', { class: 'done-preview', title: `${t.title} · ${whoLabel(t.who)}` },
+          h('span', { class: 'done-title', text: t.title }), whoAvatar(t.who),
+          h('small', { text: doneAge(at) }));
+      }));
+  }
+
+  function showHistory() {
+    if (f.history) return select(null);
+    select(null);
+    closeMonPanel();
+    f.history = true;
+    historyBtn.setAttribute('aria-expanded', 'true');
+    renderHistory(true);
+    panel.scrollTop = 0;
+    panel.querySelector('button')?.focus({ preventScroll: true });
+  }
+
+  function renderHistory(force = false) {
+    panel.hidden = false;
+    delete panel.dataset.id;
+    const sig = JSON.stringify([f.L.done.map((t) => [t.id, t.title, t.who, doneTime(t)]), S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.faceUrl, r.crop?.face])]);
+    if (!force && f.historySig === sig) return;
+    f.historySig = sig;
+    const scroll = panel.scrollTop;
+    const focusId = panel.contains(document.activeElement) ? document.activeElement.dataset?.id || null : null;
+    const rows = [];
+    let lastDay;
+    for (const t of f.L.done) {
+      const at = doneTime(t);
+      const day = at ? new Date(at).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' }) : '时间未知';
+      if (day !== lastDay) rows.push(h('h4', { text: day }));
+      lastDay = day;
+      rows.push(h('button', { class: 'done-row', type: 'button', 'data-id': t.id, title: t.title, onclick: () => select(t.id) },
+        h('span', { class: 'done-title', text: t.title }), whoAvatar(t.who), h('span', { text: whoLabel(t.who) }), h('time', { text: at ? hhmm(at) : '' })));
+    }
+    fill(panel, h('h3', {}, `已完成 ${f.L.done.length}`,
+      h('button', { class: 'btn small', type: 'button', text: '关闭', onclick: () => select(null) })),
+      h('div', { class: 'done-list' }, rows));
+    panel.scrollTop = scroll;
+    if (focusId) panel.querySelector(`.done-row[data-id="${CSS.escape(focusId)}"]`)?.focus({ preventScroll: true });
+  }
+
+  function waitLabel(t, byId) {
+    if (isFrozen(t)) return h('span', { class: 'fz', title: '项目经理不会开始，点开卡片可解冻' }, snowIcon(), '已冻结');
+    const thaw = thawWait(t);
+    const titles = (thaw || t.after || []).map((id) => byId.get(id)?.title).filter(Boolean);
+    if (!titles.length) return null;
+    const suffix = thaw ? '解冻' : '';
+    const text = (titles.length === 1 ? `等「${titles[0]}」` : `等 ${titles.length} 件`) + suffix;
+    return h('span', { class: thaw ? 'fz wait' : 'wait', title: titles.map((title) => `等「${title}」${suffix}`).join('\n') },
+      thaw ? snowIcon() : null, h('span', { text }));
+  }
+
+  function taskNode(t, live, byId) {
+    const ex = extrasOf(t, live);
+    const name = whoLabel(t.who);
+    const doing = t.status === 'doing';
+    const wait = t.status === 'todo' || isFrozen(t) ? waitLabel(t, byId) : null;
+    // 底下一行没有别的可写时，编号提到名字那一行，卡片矮一截
+    const foot = !!(wait || ex.sess);
+    const id = h('span', { class: 'id', text: t.id });
+    const node = h('div', {
+      class: `node st-${t.status}${isFrozen(t) ? ' frozen' : ''}${thawWait(t) ? ' thaw' : ''}${f.sel === t.id ? ' sel' : ''}${flashing(t.id) ? ' flash' : ''}`,
+      'data-id': t.id, tabindex: '0', role: 'button', title: t.note || t.title,
+    },
+    h('div', { class: 'nt', text: t.title, title: t.title }),
+    h('div', { class: 'nm' }, whoAvatar(t.who), h('span', { class: 'owner', text: name, title: name }),
+      // 派出去的活自己带着转圈和用时，名字旁边不再转一个
+      !doing ? stChip(t.status) : ex.chips.some((j) => j.status === 'running') ? null : h('span', { class: 'spin', role: 'img', 'aria-label': ST.doing, title: ST.doing }), foot ? null : id),
+    ex.live ? h('div', { class: 'step', title: ex.live, text: ex.live }) : null,
+    ex.chips.length ? h('div', { class: 'jobs' }, ex.chips.map(jobChip)) : null,
+    !foot ? null : h('div', { class: 'node-foot' }, wait,
+      ex.sess ? h('span', { class: 'sess-tag', text: sessionLabel(ex.sess, 10), title: `${sessionLabel(ex.sess)}在做` }) : null,
+      id),
+    port(t, 'in'), port(t, 'out'));
+    node.addEventListener('pointerdown', (e) => nodeDown(e, t, node));
+    node.addEventListener('pointerenter', () => { f.hover = t.id; highlight(); });
+    node.addEventListener('pointerleave', () => { f.hover = null; highlight(); });
+    node.addEventListener('focus', () => {
+      if (!f.drag && !f.link && f.focus !== t.id) {
+        f.hover = null;
+        reveal(t.id);
+      }
+      f.focus = t.id;
+      highlight();
+    });
+    node.addEventListener('blur', () => { f.focus = null; highlight(); });
+    node.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        select(t.id);
+      }
+    });
+    return node;
   }
 
   function render() {
     const all = T.tasks;
-    const tasks = isHideDone(all) ? all.filter((t) => t.status !== 'done') : all;
-    const p = currentProject();
-    $('flowEmpty').hidden = !!all.length;
-    renderBar(p, all);
-    renderFreezeBar(all);
-    renderTicker();
+    const level = taskLevels(all);
+    const tasks = taskOrder(all, level);
+    const done = all.filter((t) => t.status === 'done').sort((a, b) => (Date.parse(doneTime(b)) || 0) - (Date.parse(doneTime(a)) || 0) || taskNum(b) - taskNum(a));
+    const previous = f.L;
+    const focused = nodesEl.contains(document.activeElement) ? f.focus : null;
+    f.focus = f.hover = null;
+    if (!done.length) {
+      f.history = false;
+      f.historySig = '';
+    }
     if (!all.length) {
-      for (const el of [lanesEl, labelsEl, nodesEl, edgesEl, colsEl, edgeUi]) el.replaceChildren();
       panel.hidden = true;
       f.sel = null;
       f.edge = null;
-      fill(
-        $('flowEmpty'),
-        h(
-          'div',
-          { class: 'empty-card' },
-          h('div', { class: 'empty-faces' }, S.roles.slice(0, 5).map((r) => avatar(r))),
-          h('h2', { text: '任务图还是空的' }),
-          h('p', { text: '把想法告诉主控，主控会在这里排出每一步：做什么、交给谁、要等哪几步。' }),
-          h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '智能加任务', onclick: openPlan }), h('button', { class: 'btn', type: 'button', text: '手动加任务', onclick: addTask })),
-        ),
-      );
-      return;
+    }
+    renderBar(all);
+    renderFreezeBar(all);
+    renderTicker();
+    renderDone(done);
+    zoom.hidden = !tasks.length;
+    const empty = $('flowEmpty');
+    empty.hidden = !!tasks.length;
+    if (!tasks.length) {
+      fill(empty, h('div', { class: 'empty-card' },
+        done.length ? null : h('div', { class: 'empty-faces' }, S.roles.slice(0, 5).map((r) => avatar(r))),
+        h('h2', { text: done.length ? '都做完了' : '任务图还是空的' }),
+        done.length ? null : h('p', { text: '把想法告诉项目经理，项目经理会在这里排出每一步：做什么、交给谁、要等哪几步。' }),
+        h('div', { class: 'acts' }, h('button', { class: 'btn primary', type: 'button', text: '智能加任务', onclick: openPlan }),
+          done.length ? null : h('button', { class: 'btn', type: 'button', text: '手动加任务', onclick: addTask }))));
     }
     const live = liveActions(tasks);
-    const extras = new Map(tasks.map((t) => [t.id, extrasOf(t, live)]));
-    const L = (f.L = layout(all, tasks, extras));
-    // 泳道（底色）和职位名片（单独一层）
-    fill(
-      lanesEl,
-      L.lanes.map((l) => h('div', { class: 'lane', 'data-lane': l.key, style: { top: l.top + 'px', height: l.height + 'px', width: '8000px' } })),
-    );
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const nodes = tasks.map((t) => taskNode(t, live, byId));
+    const L = f.L = { ...layout(tasks, level, nodes, done), ...dependencies(tasks), nodes, byId, done };
+    empty.style.left = done.length ? L.doneSpace + 12 + 'px' : '';
+    placeNodes(nodes, previous);
+    labelsEl.hidden = !L.lanes.length;
     labelsEl.style.height = L.height + 'px';
-    fill(
-      labelsEl,
-      L.lanes.map((l) => {
-        const r = l.key === 'user' ? null : roleById(l.key);
-        return h(
-          'div',
-          { class: 'lane-label', style: { top: l.top + l.height / 2 + 'px' } },
-          l.key === 'user' ? avatar('user') : avatar(r),
-          h('div', {}, h('b', { text: l.key === 'user' ? '你' : r?.name || '原职位已删除' }), h('small', { text: l.key === 'user' ? '拍板、验收' : r ? `${prettyModel(r.model)}` : '记得把任务改派给别人' })),
-        );
-      }),
-    );
-    // 列头
-    fill(
-      colsEl,
-      L.cols.map((lv, i) => colHead(all, L.level, lv, X0 + i * COL_W)),
-    );
-    // 连线：每条线下面垫一条看不见的粗线，好点中
-    edgesEl.setAttribute('width', L.width + 40);
-    edgesEl.setAttribute('height', L.height + 40);
-    const paths = [];
-    const defs = document.createElementNS(NS, 'defs');
-    defs.innerHTML = '<marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" fill="currentColor"/></marker>';
-    paths.push(defs);
-    let cut = null;
-    for (const t of tasks)
-      for (const d of t.after || []) {
-        const a = L.pos.get(d);
-        const b = L.pos.get(t.id);
-        if (!a || !b) continue;
-        const c = curve(a.x + NODE_W, a.y + a.h / 2, b.x - 4, b.y + b.h / 2);
-        const dep = L.byId.get(d);
-        const picked = f.edge?.from === d && f.edge?.to === t.id;
-        const cls = [];
-        if (dep?.status === 'done') cls.push('done');
-        if (dep && isFrozen(dep) && dep.status !== 'done') cls.push('cold'); // 从冻结任务出来的线画成虚线
-        if (f.sel && (f.sel === t.id || f.sel === d)) cls.push('hot');
-        if (picked) cls.push('pick');
-        const hit = svgPath(c.d, 'hit');
-        hit.dataset.from = d;
-        hit.dataset.to = t.id;
-        const path = svgPath(c.d, cls.join(' '));
-        path.setAttribute('marker-end', 'url(#arr)');
-        path.style.color = picked || cls.includes('hot') ? 'var(--accent)' : 'var(--line2)';
-        paths.push(hit, path);
-        if (picked) cut = { x: c.mx, y: c.my, from: d, to: t.id };
-      }
-    if (f.edge && !cut) f.edge = null;
-    edgesEl.replaceChildren(...paths);
-    fill(
-      edgeUi,
-      cut ? h('button', { class: 'edge-cut', type: 'button', style: { left: cut.x + 'px', top: cut.y + 'px' }, title: `${cut.to} 不再等 ${cut.from}（也可以按 Delete）`, text: '断开', onclick: cutEdge }) : null,
-    );
-    // 节点
-    fill(
-      nodesEl,
-      tasks.map((t) => {
-        const ps = L.pos.get(t.id);
-        const ex = extras.get(t.id);
-        const blockedBy = (t.after || []).filter((d) => L.byId.get(d) && L.byId.get(d).status !== 'done');
-        const fz = freezeTag(t);
-        const node = h(
-          'div',
-          {
-            class: `node st-${t.status}${t.status === 'done' ? ' done' : ''}${isFrozen(t) ? ' frozen' : ''}${thawWait(t) ? ' thaw' : ''}${f.sel === t.id ? ' sel' : ''}${flashing(t.id) ? ' flash' : ''}`,
-            'data-id': t.id,
-            tabindex: '0',
-            style: { left: ps.x + 'px', top: ps.y + 'px' },
-            title: t.note || t.title,
-          },
-          h('div', { class: 'nt', text: t.title }),
-          h('div', { class: 'nm' }, whoAvatar(t.who), stChip(t.status), fz || (t.status === 'todo' && blockedBy.length ? h('span', { class: 'wait', text: `等 ${blockedBy.join('、')}` }) : null), ex.sess ? h('span', { class: 'sess-tag', text: sessionLabel(ex.sess, 10), title: `${sessionLabel(ex.sess)}在做` }) : null, h('span', { class: 'id', text: t.id })),
-          ex.chips.length ? h('div', { class: 'jobs' }, ex.chips.map(jobChip)) : null,
-          ex.live ? h('div', { class: 'live' }, h('span', { class: 'spin' }), h('span', { text: ex.live })) : null,
-          port(t, 'in'),
-          port(t, 'out'),
-        );
-        node.addEventListener('pointerdown', (e) => nodeDown(e, t, node));
-        node.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            select(t.id);
-          }
-        });
-        return node;
-      }),
-    );
-    applyView();
-    if (!f.fitted) {
-      f.fitted = true;
-      requestAnimationFrame(() => fit(true));
+    fill(lanesEl, L.lanes.map((l) => h('div', { class: 'lane', 'data-lane': l.key, style: { top: l.top + 'px', height: l.height + 'px' } })));
+    fill(labelsEl, L.lanes.map((l) => {
+      const r = l.key === 'user' ? null : roleById(l.key);
+      const name = l.key === 'user' ? '你' : r?.name || '原职位已删除';
+      const detail = l.key === 'user' ? '拍板、验收' : r ? prettyModel(r.model) : '记得把任务改派给别人';
+      return h('div', { class: 'lane-label', title: `${name} · ${detail}`, style: { top: l.top + l.height / 2 + 'px' } },
+        l.key === 'user' ? avatar('user') : avatar(r), h('div', {}, h('b', { text: name }), h('small', { text: detail })));
+    }));
+    fill(colsEl, L.cols.map((lv) => colHead(tasks.filter((t) => level.get(t.id) === lv), lv, L.colX.get(lv))));
+    renderEdges();
+    if (!f.fitted || !tasks.length) fit(true);
+    else applyView();
+    if (focused && L.pos.has(focused)) {
+      f.focus = focused;
+      nodes.find((n) => n.dataset.id === focused).focus({ preventScroll: true });
     }
   }
 
   // 卡片左右边缘中间的小圆点：从右边的点拖出去 = 那张卡要等这张；从左边的点拖出去 = 这张卡要等那张
   function port(t, side) {
-    const el = h('span', { class: `port ${side}`, title: side === 'out' ? `拖到别的卡片上：让它等 ${t.id} 做完` : `拖到别的卡片上：让 ${t.id} 等它做完` });
+    const el = h('span', { class: `port ${side}`, title: side === 'out' ? `拖到别的卡片上，让它等「${t.title}」做完` : `拖到别的卡片上，让「${t.title}」等它做完` });
     el.addEventListener('pointerdown', (e) => linkStart(e, t, side));
     return el;
   }
 
-  // 列头：第几列，加上「冻结此列」（这一列有待开始的任务时）/「解冻此列」（这一列有冻结的任务时）
-  function colHead(all, level, lv, x) {
-    const here = all.filter((t) => level.get(t.id) === lv);
-    const toFreeze = here.filter((t) => t.status === 'todo' && !isFrozen(t));
-    const toThaw = here.filter(isFrozen);
-    const name = `第 ${lv + 1} 列`;
-    return h(
-      'div',
-      { class: 'col-head', style: { left: x + 'px' } },
-      h('span', { class: 'cn', text: name }),
-      toThaw.length
-        ? h(
-            'button',
-            { class: 'col-btn', type: 'button', title: `解冻这一列的 ${toThaw.length} 个任务`, onclick: () => setFrozen(toThaw.map((t) => t.id), false, (n) => `已解冻${name}的 ${n} 个任务`) },
-            snowIcon(),
-            '解冻此列',
-          )
-        : null,
-      toFreeze.length
-        ? h(
-            'button',
-            { class: 'col-btn', type: 'button', title: `冻结这一列待开始的 ${toFreeze.length} 个任务，正在做的不受影响`, onclick: () => setFrozen(toFreeze.map((t) => t.id), true, (n) => `已冻结${name}的 ${n} 个任务`) },
-            snowIcon(),
-            '冻结此列',
-          )
-        : null,
-    );
+  function closeColumnMenu() {
+    const menu = colsEl.querySelector('.col-menu.open');
+    if (!menu) return;
+    menu.classList.remove('open');
+    menu.hidden = true;
+    const more = menu.parentNode.querySelector('.col-more');
+    more.setAttribute('aria-expanded', 'false');
+    return more;
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.col-head')) closeColumnMenu();
+  });
+
+  function colHead(here, lv, x) {
+    const name = ['正在做', '可以开始', '接着做', '再往后'][lv] || '';
+    const head = h('div', { class: 'col-head' + (lv === 0 ? ' current' : ''), style: { left: x + 'px' } },
+      name ? h('span', { class: 'cn', text: name }) : null, h('span', { class: 'col-count', text: here.length }));
+    const cold = here.filter(isFrozen);
+    const warm = here.filter((t) => t.status === 'todo' && !isFrozen(t));
+    if (!cold.length && !warm.length) return head;
+    const action = (items, freeze) => {
+      const verb = freeze ? '冻结' : '解冻';
+      return h('button', { class: 'col-btn', type: 'button', title: `${verb}这一列的 ${items.length} 个任务`,
+        onclick: () => {
+          closeColumnMenu();
+          setFrozen(items.map((t) => t.id), freeze, (n) => `已${verb}这一列的 ${n} 个任务`);
+        } }, snowIcon(), verb + '此列');
+    };
+    const menu = h('div', { class: 'col-menu', hidden: true }, cold.length ? action(cold, false) : null, warm.length ? action(warm, true) : null);
+    const label = `${name || '再往后'}，列操作`;
+    const more = h('button', { class: 'col-more' + (cold.length ? ' cold' : ''), type: 'button', 'aria-label': label, title: label,
+      'aria-expanded': 'false', onclick: () => {
+        const open = menu.hidden;
+        closeColumnMenu();
+        if (!open) return;
+        menu.hidden = false;
+        menu.classList.add('open');
+        more.setAttribute('aria-expanded', 'true');
+        menu.querySelector('button').focus({ preventScroll: true });
+      } }, cold.length ? snowIcon() : null, icon('more'));
+    more.addEventListener('focus', () => {
+      if (more.matches(':focus-visible')) revealBox({ x, y: 0, h: HEAD_H + 76 });
+    });
+    head.append(more, menu);
+    head.addEventListener('focusout', (e) => {
+      if (e.relatedTarget && !head.contains(e.relatedTarget)) closeColumnMenu();
+    });
+    return head;
   }
 
   async function setFrozen(ids, frozen, done) {
@@ -365,74 +571,62 @@
       fill(
         freezeBar,
         snowIcon(),
-        h('span', { class: 'fz-text', text: `${cold.length} 个任务已冻结：主控不会开始，正在做的不受影响；新加的任务也会默认冻结。` }),
+        h('span', { class: 'fz-text', text: `${cold.length} 个任务已冻结：项目经理不会开始，正在做的不受影响；新加的任务也会默认冻结。` }),
         h('button', { class: 'btn small', type: 'button', text: '全部解冻', onclick: () => setFrozen(cold.map((t) => t.id), false, () => '已全部解冻') }),
       );
     // 右边面板从画布顶上开始，不压住提示条
     panel.style.top = canvas.offsetTop + 18 + 'px';
   }
 
-  function renderBar(p, tasks) {
+  function renderBar(tasks) {
     const count = {};
     for (const t of tasks) count[t.status] = (count[t.status] || 0) + 1;
     const P = plans.get(T.project);
-    fill(
-      $('flowBar'),
-      h(
-        'button',
-        { class: 'btn small primary', type: 'button', title: P?.phase === 'running' ? `${pmName()}正在拆任务` : P?.phase === 'done' ? '拆好了，点开确认' : P?.phase === 'failed' ? '没拆成，点开看原因' : `说说想做什么，${pmName()}帮你拆成任务`, onclick: openPlan },
+    canvas.setAttribute('aria-label', f.group === 'person' ? instructions : instructions.replace('把任务拖到另一行就换人', '切到按人后，把任务拖到另一行就换人'));
+    function groupButton(value, text) {
+      const on = f.group === value;
+      return h('button', { class: on ? 'on' : '', type: 'button', text, 'data-group': value, 'aria-pressed': String(on),
+        onclick: () => {
+          if (on) return;
+          f.group = value;
+          localStorage.setItem('zk.flowGroup', value);
+          f.fitted = false;
+          render();
+          $('flowBar').querySelector(`[data-group="${value}"]`).focus({ preventScroll: true });
+        } });
+    }
+    fill($('flowBar'),
+      h('button', { class: 'btn small primary', type: 'button', title: P?.phase === 'running' ? `${pmName()}正在拆任务` : P?.phase === 'done' ? '拆好了，点开确认' : P?.phase === 'failed' ? '没拆成，点开看原因' : `说说想做什么，${pmName()}帮你拆成任务`, onclick: openPlan },
         P?.phase === 'running' ? h('span', { class: 'spin light' }) : P?.phase === 'done' || P?.phase === 'failed' ? h('span', { class: 'plan-dot' + (P.phase === 'failed' ? ' bad' : '') }) : null,
-        '智能加任务',
-      ),
+        '智能加任务'),
       h('button', { class: 'btn small', type: 'button', text: '手动加任务', onclick: addTask }),
-      count.done
-        ? h('button', {
-            class: 'btn small' + (isHideDone(tasks) ? ' on' : ''),
-            type: 'button',
-            text: isHideDone(tasks) ? `显示已完成（${count.done}）` : '收起已完成',
-            onclick: () => {
-              const next = !isHideDone(tasks);
-              f.hideDone = next;
-              localStorage.setItem('zk.flowHideDone', next ? '1' : '0');
-              f.fitted = false;
-              f.sig = '';
-              update();
-            },
-          })
-        : null,
-      h(
-        'div',
-        { class: 'flow-zoom' },
-        h('button', { class: 'btn small', type: 'button', text: '适应窗口', onclick: () => fit(false) }),
-        h('button', { class: 'btn small', type: 'button', text: '默认大小', onclick: () => fit(true) }),
-        h('button', { class: 'btn small', type: 'button', text: '－', title: '缩小', onclick: () => zoomBy(1 / 1.2) }),
-        h('button', { class: 'btn small', type: 'button', text: '＋', title: '放大', onclick: () => zoomBy(1.2) }),
-      ),
-      h(
-        'div',
-        { class: 'legend' },
-        Object.keys(ST).map((s) => h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } }, stChip(s), String(count[s] || 0))),
-      ),
-    );
+      h('div', { class: 'seg', role: 'group', 'aria-label': '任务分组' }, groupButton('progress', '按进度'), groupButton('person', '按人')),
+      h('div', { class: 'legend' }, Object.keys(ST).filter((s) => count[s]).map((s) =>
+        h('span', { title: `${ST[s]} ${count[s]}`, 'aria-label': `${ST[s]} ${count[s]}` }, stChip(s), String(count[s])))));
   }
 
-  // readable=true：开图时用，缩到看得清字为止，横向放不下就拖着看；按钮「适应窗口」才缩到全部放下
   function fit(readable) {
     if (!f.L) return;
     const r = canvas.getBoundingClientRect();
-    const availW = r.width - (panel.hidden ? 30 : 330);
-    const all = Math.min(1, availW / (f.L.width + 20), (r.height - 30) / (f.L.height + 10));
-    const k = readable === true ? Math.max(0.72, Math.min(1, (r.height - 30) / (f.L.height + 10))) : Math.max(0.3, all);
-    f.k = k;
-    f.tx = 12;
-    f.ty = Math.max(12, (r.height - f.L.height * k) / 2);
+    const L = f.L;
+    const availW = r.width - 24 - (panel.hidden ? 0 : panel.offsetWidth + 14);
+    const availH = r.height - (ticker.hidden ? 62 : 108);
+    if (!readable) stopMotion();
+    const all = Math.max(0.01, Math.min(1, availW / L.width, availH / L.height));
+    // 首屏至少放下前两列；再远的列可以平移查看。
+    const first = L.x0 + Math.min(2, L.cols.length) * L.colW - L.gap;
+    f.k = readable && all < 0.85 ? Math.max(0.85, Math.min(1, availW / first)) : all;
+    if (!L.nodes.length) f.k = 1;
+    f.tx = f.ty = 12;
+    f.fitted = !!L.nodes.length;
     applyView();
   }
   function zoomBy(m, cx, cy) {
     const r = canvas.getBoundingClientRect();
-    const px = cx ?? r.width / 2;
+    stopMotion();
+    const px = cx ?? (r.width - (panel.hidden ? 0 : panel.offsetWidth + 14)) / 2;
     const py = cy ?? r.height / 2;
-    const k2 = Math.max(0.3, Math.min(2, f.k * m));
+    const k2 = Math.max(Math.min(0.3, f.k), Math.min(2, f.k * m));
     f.tx = px - ((px - f.tx) * k2) / f.k;
     f.ty = py - ((py - f.ty) * k2) / f.k;
     f.k = k2;
@@ -441,13 +635,15 @@
   // 卡片不在看得见的地方（被职位名片、右边面板、底部动态挡着也算）就挪过去
   function reveal(id) {
     const ps = f.L?.pos.get(id);
-    if (!ps) return;
+    if (ps) revealBox(ps);
+  }
+  function revealBox(ps, width = f.L.nodeW, inset = labelsEl.hidden ? 0 : labelsEl.offsetWidth) {
     const r = canvas.getBoundingClientRect();
-    const left = LABEL_W * f.k + 12;
-    const right = r.width - (panel.hidden ? 16 : 330);
-    const bottom = r.height - (ticker.hidden ? 12 : 56);
+    const left = inset * f.k + 12;
+    const right = r.width - (panel.hidden ? 16 : panel.offsetWidth + 26);
+    const bottom = r.height - (ticker.hidden ? 50 : 100);
     const x1 = ps.x * f.k + f.tx;
-    const x2 = (ps.x + NODE_W) * f.k + f.tx;
+    const x2 = (ps.x + width) * f.k + f.tx;
     const y1 = ps.y * f.k + f.ty;
     const y2 = (ps.y + ps.h) * f.k + f.ty;
     if (x1 < left) f.tx += left - x1;
@@ -462,9 +658,11 @@
     'wheel',
     (e) => {
       e.preventDefault();
+      if (!f.L?.nodes.length) return;
       const r = canvas.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) zoomBy(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
       else {
+        stopMotion();
         f.tx -= e.deltaX;
         f.ty -= e.deltaY;
         applyView();
@@ -475,6 +673,8 @@
   );
   canvas.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.node, button') || e.button !== 0 || f.link) return;
+    if (!f.L?.nodes.length) return select(null);
+    stopMotion();
     // 按在线上：没拖动就算点中这条线，拖了就是拖画布
     const hit = e.target.closest('path.hit');
     f.pan = { x: e.clientX, y: e.clientY, tx: f.tx, ty: f.ty, moved: false, edge: hit ? { from: hit.dataset.from, to: hit.dataset.to } : null };
@@ -499,14 +699,16 @@
       f.pan = null;
       canvas.classList.remove('panning');
       if (!moved && edge) pickEdge(edge);
-      else if (!moved && (f.sel || f.edge)) select(null);
+      else if (!moved && (f.sel || f.edge || f.history)) select(null);
     } else if (f.drag) dragEnd(e);
   };
   canvas.addEventListener('pointerup', endPointer);
   canvas.addEventListener('pointercancel', endPointer);
   canvas.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (f.link) linkEnd(true);
+      const more = closeColumnMenu();
+      if (more) more.focus({ preventScroll: true });
+      else if (f.link) linkEnd(true);
       else if (f.edge) pickEdge(null);
       else select(null);
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && f.edge) {
@@ -524,6 +726,7 @@
   function nodeDown(e, t, node) {
     if (e.button !== 0 || f.link) return;
     e.stopPropagation();
+    stopMotion();
     f.drag = { t, node, x: e.clientX, y: e.clientY, moved: false, lane: laneOf(t) };
     canvas.setPointerCapture(e.pointerId);
   }
@@ -532,21 +735,28 @@
     const dx = (e.clientX - d.x) / f.k;
     const dy = (e.clientY - d.y) / f.k;
     if (!d.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
-    d.moved = true;
+    if (!d.moved) {
+      d.moved = true;
+      highlight();
+    }
+    if (f.group !== 'person') return;
     d.node.classList.add('dragging');
     d.node.style.transform = `translate(${dx}px, ${dy}px)`;
     const l = laneAt(e.clientY);
+    if (d.target === l) return;
+    d.target = l;
     lanesEl.querySelectorAll('.lane').forEach((el) => el.classList.toggle('drop', !!l && el.dataset.lane === l.key && l.key !== d.lane));
   }
   async function dragEnd(e) {
     const d = f.drag;
     f.drag = null;
     lanesEl.querySelectorAll('.lane.drop').forEach((el) => el.classList.remove('drop'));
-    if (!d.moved) return select(d.t.id);
+    highlight();
+    if (e.type !== 'pointercancel' && !d.moved) return select(d.t.id);
     const l = laneAt(e.clientY);
     d.node.style.transform = '';
     d.node.classList.remove('dragging');
-    if (!l || l.key === d.lane) return;
+    if (e.type === 'pointercancel' || !l || l.key === d.lane) return;
     try {
       await saveTask(d.t.id, { who: l.key });
       toast(`「${d.t.title}」交给了${whoLabel(l.key)}`);
@@ -554,29 +764,9 @@
       toast(err.message, true);
     }
   }
-  // 拖到泳道之外的空白行：给没有任务的职位开一行
-  // （没有任务的职位不显示泳道，要换给它，点开任务在面板里选）
 
-  // ---------- 拉线：B 要等 A ----------
-  // 从 A 右边的点拖到 B，或者从 B 左边的点拖到 A，都是「B 要等 A」。成环按完整任务图判断（不管收没收起已完成）
+  // 拉线时成环仍按完整任务图判断，已完成的任务也可能在链上。
   const linkPair = (origin, side, other) => (side === 'out' ? { src: origin, dep: other } : { src: other, dep: origin });
-  function upstreamOf(id, byId) {
-    const seen = new Set();
-    const stack = [...(byId.get(id)?.after || [])];
-    while (stack.length) {
-      const x = stack.pop();
-      if (seen.has(x)) continue;
-      seen.add(x);
-      stack.push(...(byId.get(x)?.after || []));
-    }
-    return seen;
-  }
-  function linkProblem(src, dep, byId) {
-    if (src === dep) return '不能连自己';
-    if ((byId.get(dep)?.after || []).includes(src)) return '已经连着了';
-    if (upstreamOf(src, byId).has(dep)) return '会互相等待';
-    return '';
-  }
   function toWorld(cx, cy) {
     const r = canvas.getBoundingClientRect();
     return [(cx - r.left - f.tx) / f.k, (cy - r.top - f.ty) / f.k];
@@ -587,16 +777,18 @@
     e.preventDefault();
     const ps = f.L?.pos.get(t.id);
     if (!ps) return;
-    const byId = new Map(T.tasks.map((x) => [x.id, x]));
-    const why = new Map(
-      T.tasks.map((x) => {
-        const { src, dep } = linkPair(t.id, side, x.id);
-        return [x.id, linkProblem(src, dep, byId)];
-      }),
-    );
-    f.link = { id: t.id, side, ax: side === 'out' ? ps.x + NODE_W : ps.x, ay: ps.y + ps.h / 2, cx: e.clientX, cy: e.clientY, why, over: null };
+    stopMotion();
+    const { up, down } = dependencies(T.tasks);
+    const blocked = chain(t.id, side === 'out' ? up : down);
+    const linked = new Set((side === 'out' ? down : up).get(t.id));
+    const why = new Map();
+    for (const id of f.L.byId.keys()) {
+      why.set(id, id === t.id ? '不能连自己' : linked.has(id) ? '已经连着了' : blocked.has(id) ? '会互相等待' : '');
+    }
+    f.link = { id: t.id, side, ax: side === 'out' ? ps.x + f.L.nodeW : ps.x, ay: ps.y + ps.h / 2, cx: e.clientX, cy: e.clientY, why, over: null };
     canvas.setPointerCapture(e.pointerId);
     canvas.focus({ preventScroll: true });
+    highlight();
     canvas.classList.add('linking');
     nodesEl.querySelectorAll('.node').forEach((n) => {
       const r = why.get(n.dataset.id);
@@ -632,11 +824,11 @@
     const bad = k.why.get(k.over);
     const { src, dep } = linkPair(k.id, k.side, k.over);
     const r = canvas.getBoundingClientRect();
-    linkTip.textContent = bad || `${dep} 要等 ${src}`;
+    linkTip.textContent = bad || `${shortTitle(dep)}要等${shortTitle(src)}`;
     linkTip.className = 'link-tip' + (bad ? ' bad' : '');
-    linkTip.style.left = k.cx - r.left + 14 + 'px';
-    linkTip.style.top = k.cy - r.top + 16 + 'px';
     linkTip.hidden = false;
+    linkTip.style.left = Math.min(k.cx - r.left + 14, r.width - linkTip.offsetWidth - 8) + 'px';
+    linkTip.style.top = Math.min(k.cy - r.top + 16, r.height - linkTip.offsetHeight - 8) + 'px';
   }
   // 拖到画布边上：慢慢往那边移（不移出任务图太远）
   function linkTick() {
@@ -644,11 +836,11 @@
     if (!k) return;
     const r = canvas.getBoundingClientRect();
     const right = panel.hidden ? r.right : panel.getBoundingClientRect().left;
-    const bottom = ticker.hidden ? r.bottom : ticker.getBoundingClientRect().top;
+    const bottom = zoom.getBoundingClientRect().top;
     const E = 48;
     const V = 11;
     const sp = (d) => (d < E ? ((E - Math.max(0, d)) / E) * V : 0);
-    let vx = sp(k.cx - r.left - LABEL_W * f.k) - sp(right - k.cx);
+    let vx = sp(k.cx - r.left - labelsEl.offsetWidth * f.k) - sp(right - k.cx);
     let vy = sp(k.cy - r.top) - sp(bottom - k.cy);
     const minX = Math.min(24, right - r.left - (f.L.width + 30) * f.k);
     const minY = Math.min(16, bottom - r.top - (f.L.height + 20) * f.k);
@@ -676,7 +868,7 @@
     const t = T.tasks.find((x) => x.id === dep);
     try {
       await saveTask(dep, { after: [...(t?.after || []), src] });
-      toast(`已连上：${dep} 要等 ${src}`);
+      toast(`已连上，${shortTitle(dep)}要等${shortTitle(src)}`);
     } catch (err) {
       toast(err.message, true);
       render();
@@ -687,7 +879,7 @@
   function pickEdge(edge) {
     f.edge = edge;
     canvas.focus({ preventScroll: true });
-    render();
+    renderEdges();
   }
   async function cutEdge() {
     const e = f.edge;
@@ -696,14 +888,14 @@
     if (!t) return render();
     try {
       await saveTask(t.id, { after: (t.after || []).filter((a) => a !== e.from) });
-      noteToast(`已断开：${e.to} 不再等 ${e.from}`, {
+      noteToast(`已断开，${shortTitle(e.to)}不再等${shortTitle(e.from)}`, {
         label: '撤销',
         run: async () => {
           const cur = T.tasks.find((x) => x.id === e.to);
           if (!cur) return toast(`${e.to} 已经不在任务图里了`, true);
           try {
             await saveTask(cur.id, { after: [...new Set([...(cur.after || []), e.from])] });
-            toast(`已恢复：${e.to} 要等 ${e.from}`);
+            toast(`已恢复，${shortTitle(e.to)}要等${shortTitle(e.from)}`);
           } catch (err) {
             toast(err.message, true);
           }
@@ -717,6 +909,10 @@
 
   // ---------- 编辑面板 ----------
   function select(id) {
+    const wasHistory = f.history;
+    f.history = false;
+    f.historySig = '';
+    historyBtn.setAttribute('aria-expanded', 'false');
     f.sel = id;
     f.edge = null;
     if (id) {
@@ -725,7 +921,10 @@
     }
     nodesEl.querySelectorAll('.node').forEach((n) => n.classList.toggle('sel', n.dataset.id === id));
     renderPanel(true);
-    render();
+    panel.scrollTop = 0;
+    if (f.L) renderEdges();
+    if (id) reveal(id);
+    if (wasHistory) (id ? panel.querySelector('button') : historyBtn)?.focus({ preventScroll: true });
   }
   function renderPanel(force) {
     const t = T.tasks.find((x) => x.id === f.sel);
@@ -872,7 +1071,7 @@
   async function reload() {
     await loadTasks();
     f.sig = '';
-    update();
+    await update();
     renderTeamSafe();
   }
   function renderTeamSafe() {
@@ -886,7 +1085,6 @@
       const t = await api(tasksUrl(T.project || current), { method: 'POST', body: { title: '新任务' } });
       await reload();
       select(t.id);
-      reveal(t.id);
       const input = panel.querySelector('input');
       input?.focus();
       input?.select();
@@ -901,7 +1099,7 @@
   const planDlg = $('planDlg');
   const planBody = $('planBody');
   const plans = new Map();
-  const pmName = () => mainRole()?.name || '主控';
+  const pmName = () => mainRole()?.name || '项目经理';
 
   function openPlan() {
     const name = T.project || current;
@@ -915,7 +1113,7 @@
   // 状态变了：弹窗开着就重画，工具条上的按钮也跟着变
   function planChanged(P) {
     if (planDlg.open && planDlg.dataset.project === P.project) drawPlan(P);
-    if (f.visible && T.project === P.project) renderBar(currentProject(), T.tasks);
+    if (f.visible && T.project === P.project) renderBar(T.tasks);
   }
   function backToInput(P) {
     Object.assign(P, { phase: 'input', job: null, rows: null, error: '', busy: false });
@@ -988,7 +1186,7 @@
     const cb = h('input', { type: 'checkbox', disabled: !!P.busy });
     cb.checked = !!P.freeze;
     cb.addEventListener('change', () => (P.freeze = cb.checked));
-    return h('label', { class: 'plan-freeze' }, cb, snowIcon(), '加入后先冻结（主控暂不开始）');
+    return h('label', { class: 'plan-freeze' }, cb, snowIcon(), '加入后先冻结（项目经理暂不开始）');
   };
   const said = (P) => h('div', { class: 'plan-said', text: P.text });
 
@@ -1124,23 +1322,31 @@
     );
   }
 
+  function syncProject() {
+    if (f.project === T.project) return;
+    views.flow.reset();
+    f.project = T.project;
+  }
+
   async function update() {
     if (!f.visible) return;
     await loadFeed();
-    if (f.project !== T.project) {
-      f.project = T.project;
-      f.sel = null;
-      f.edge = null;
-      f.fitted = false;
-      panel.hidden = true;
-    }
-    if (f.drag || f.link) return; // 拖着卡片、拉着线的时候不重画
+    if (!f.visible || f.drag || f.link || f.pan) return;
+    syncProject();
     const p = currentProject();
-    const sig = JSON.stringify([T.tasks, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.kind, j.coveringFor, j.status, j.outcome, j.mustFix, j.queueReason, j.statusNote, j.retriedBy]), mainAction(p), projectSessions(p).map((s) => [s.session, s.title, s.state, s.action?.text]), MON.events.length, MON.events[MON.events.length - 1]?.t, isHideDone(T.tasks)]);
-    if (sig === f.sig) return;
+    const sig = JSON.stringify([T.tasks, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face, r.color]), S.jobs.filter((j) => j.project === T.project).map((j) => [j.id, j.kind, j.coveringFor, j.status, j.outcome, j.mustFix, j.queueReason, j.statusNote, j.retriedBy]), mainAction(p), projectSessions(p).map((s) => [s.session, s.title, s.state, s.action?.text]), MON.events.length, MON.events[MON.events.length - 1]?.t]);
+    if (sig === f.sig) {
+      historyBtn.querySelectorAll('small').forEach((el, i) => {
+        if (!f.L?.done[i]) return;
+        const age = doneAge(doneTime(f.L.done[i]));
+        if (el.textContent !== age) el.textContent = age;
+      });
+      return;
+    }
     f.sig = sig;
     render();
-    if (f.sel && !panel.contains(document.activeElement)) renderPanel(true);
+    if (f.history) renderHistory();
+    else if (!panel.contains(document.activeElement) || !f.sel) renderPanel(true);
     if (MON.panel) renderMonPanel();
   }
 
@@ -1149,7 +1355,6 @@
       f.visible = true;
       f.sig = '';
       update();
-      if (f.L && !f.fitted) fit(true);
     },
     hide() {
       f.visible = false;
@@ -1159,26 +1364,20 @@
       f.edge = null;
       f.fitted = false;
       f.sig = '';
-      if (localStorage.getItem('zk.flowHideDone') === null) f.hideDone = null;
+      f.history = false;
+      f.historySig = '';
+      f.L = null;
+      f.flash = null;
       panel.hidden = true;
     },
     update,
     // 从「现在」「时间轴」或动态里点过来：选中这个任务，挪到看得见的地方
     focus(id) {
       if (!T.tasks.some((t) => t.id === id)) return;
-      if (isHideDone(T.tasks) && T.tasks.find((t) => t.id === id)?.status === 'done') {
-        f.hideDone = false;
-        f.sig = '';
-        update();
-      }
+      syncProject();
+      if (!f.L || !f.sig) render();
       select(id);
-      const ps = f.L?.pos.get(id);
-      if (!ps) return;
-      const r = canvas.getBoundingClientRect();
-      // 放在职位名片那一栏和右边面板之间的正中
-      f.tx = Math.min(12, (LABEL_W * f.k + r.width - 330) / 2 - (ps.x + NODE_W / 2) * f.k);
-      f.ty = r.height / 2 - (ps.y + ps.h / 2) * f.k;
-      applyView();
+      if (!f.L.pos.has(id)) return;
       // 从别处跳过来的：卡片闪两下，一眼找到（这段时间里重画也带着）
       f.flash = { ids: new Set([id]), until: Date.now() + 2400 };
       const el = nodesEl.querySelector(`[data-id="${CSS.escape(id)}"]`);
@@ -1192,10 +1391,17 @@
     selected(id) {
       if (f.visible || f.sel === id) return;
       f.sel = id;
+      f.history = false;
       f.sig = '';
     },
   };
   new ResizeObserver(() => {
-    if (f.visible && f.L && f.k) applyView();
+    if (!f.visible || !f.L || f.drag || f.link || f.pan) return;
+    if (canvas.getBoundingClientRect().width !== f.L.viewport) {
+      f.fitted = false;
+      render();
+      if (f.sel) reveal(f.sel);
+    }
+    panel.style.top = canvas.offsetTop + 18 + 'px';
   }).observe(canvas);
 })();

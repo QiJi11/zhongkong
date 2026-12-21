@@ -98,10 +98,11 @@ function dispatchCards(jobs) {
   let showDone = false;
   function route(tasks) {
     if (!tasks.length) return h('div', { class: 'route-empty', text: '任务图还是空的：主控开工后会在这里排任务。' });
-    const order = taskOrder(tasks);
-    const done = order.filter((t) => t.status === 'done');
-    const fold = order.length > PER_ROW && done.length > 1;
-    const shown = fold && !showDone ? order.filter((t) => t.status !== 'done') : order;
+    const active = taskOrder(tasks);
+    const done = tasks.filter((t) => t.status === 'done');
+    const fold = tasks.length > PER_ROW && done.length > 1;
+    // 进度线从左往右走：做完的在左，接着是正在做的，最后是没轮到的
+    const shown = fold && !showDone ? active : done.concat(active);
     const n = Math.max(1, Math.ceil(shown.length / PER_ROW));
     const per = Math.ceil(shown.length / n); // 几行尽量一样长
     const rows = [];
@@ -123,7 +124,7 @@ function dispatchCards(jobs) {
       { class: 'route' + (rows.length > 1 ? ' multi' : '') },
       toggle,
       rows.length ? rows.map((row) => rail(row, rows.length > 1 ? per : row.length)) : h('div', { class: 'route-empty', text: '任务都已完成。' }),
-      rows.length === 1 && !fold ? h('div', { class: 'ends' }, h('span', { text: firstLine(order[0].title, 16) }), h('span', { text: firstLine(order[order.length - 1].title, 16) })) : null,
+      rows.length === 1 && !fold ? h('div', { class: 'ends' }, h('span', { text: firstLine(shown[0].title, 16) }), h('span', { text: firstLine(shown[shown.length - 1].title, 16) })) : null,
     );
   }
 
@@ -174,8 +175,9 @@ function dispatchCards(jobs) {
       const byWhat = new Map();
       for (const c of g.items) byWhat.set(c.what, [...(byWhat.get(c.what) || []), c.id]);
       const text = [...byWhat].map(([what, ids]) => `${ids.join('、')} ${what}`).join(' · ');
-      const center = Math.min(88, Math.max(12, g.items.reduce((a, c) => a + c.pos, 0) / g.items.length));
       const half = Math.min(40, text.length * 0.9); // 估算标签占的宽度（百分比的一半）
+      const edge = Math.max(12, half); // 长标签往里让，别被两边切掉
+      const center = Math.min(100 - edge, Math.max(edge, g.items.reduce((a, c) => a + c.pos, 0) / g.items.length));
       let r = ends.findIndex((end) => center - half >= end);
       if (r < 0) r = ends[0] <= ends[1] ? 0 : 1;
       ends[r] = center + half;
@@ -393,16 +395,23 @@ function dispatchCards(jobs) {
   }
 
   function nextList() {
-    const order = taskOrder(T.tasks).filter((t) => t.status === 'todo' && t.who !== 'user');
-    const list = [...order.filter(isReady), ...order.filter((t) => !isReady(t))].slice(0, 4);
+    const order = taskOrder(T.tasks);
+    const list = order.filter((t) => t.status === 'todo' && t.who !== 'user').slice(0, 4);
     if (!list.length) return null;
+    const titles = new Map(order.map((t) => [t.id, t.title]));
     return h(
       'ul',
       { class: 'next' },
       list.map((t) => {
-        const wait = (t.after || []).filter((d) => T.tasks.find((x) => x.id === d)?.status !== 'done');
-        const note = isFrozen(t) ? [snowIcon(), '已冻结'] : thawWait(t) ? [snowIcon(), thawText(thawWait(t))] : [wait.length ? `等 ${wait.join('、')}` : '可以开始了'];
-        return h('li', { onclick: () => openProcess(t.id) }, whoAvatar(t.who), h('span', { class: 'id', text: t.id }), h('span', { class: 'nt', text: t.title }), h('small', { class: isFrozen(t) || thawWait(t) ? 'cold' : '' }, ...note));
+        const thaw = thawWait(t);
+        const wait = (thaw || t.after || []).map((id) => titles.get(id)).filter(Boolean);
+        const suffix = thaw ? '解冻' : '';
+        const label = wait.length > 1 ? `等 ${wait.length} 件` : wait.length ? `等「${firstLine(wait[0], 8)}」` : '';
+        const note = isFrozen(t) ? '已冻结' : wait.length ? label + suffix : '可以开始';
+        const tip = isFrozen(t) ? '已冻结' : wait.length ? wait.map((title) => `等「${title}」${suffix}`).join('\n') : '可以开始';
+        const cold = isFrozen(t) || thaw;
+        return h('li', { onclick: () => openProcess(t.id) }, whoAvatar(t.who), h('span', { class: 'id', text: t.id }), h('span', { class: 'nt', text: t.title }),
+          h('small', { class: cold ? 'cold' : '', title: tip, style: { maxWidth: '45%' } }, cold ? snowIcon() : null, h('span', { text: note, style: { overflow: 'hidden', textOverflow: 'ellipsis' } })));
       }),
     );
   }

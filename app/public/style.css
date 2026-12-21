@@ -448,94 +448,6 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
   box-shadow: 0 0 0 2px var(--card);
 }
 
-/* ---------- 任务图 ---------- */
-.flow-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--line);
-  flex-wrap: wrap;
-}
-.flow-bar .legend { display: flex; gap: 12px; margin-left: auto; font-size: 12px; color: var(--ink2); flex-wrap: wrap; }
-.flow-canvas {
-  flex: 1;
-  position: relative;
-  overflow: hidden;
-  cursor: grab;
-  background-color: var(--card);
-  background-image: radial-gradient(circle, var(--line2) 1px, transparent 1.2px);
-  background-size: 22px 22px;
-  outline: none;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-.flow-canvas.panning { cursor: grabbing; }
-.flow-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-.flow-edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-.flow-edges path { fill: none; stroke: var(--line2); stroke-width: 1.6; }
-.flow-edges path.done { stroke: color-mix(in srgb, var(--st-done) 45%, transparent); }
-.flow-edges path.hot { stroke: var(--accent); stroke-width: 2.2; }
-.flow-lanes { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
-.lane {
-  position: absolute;
-  left: 0;
-  border-top: 1px dashed var(--line);
-}
-.lane:nth-child(odd) { background: color-mix(in srgb, var(--sunk) 45%, transparent); }
-.lane.drop { background: var(--accent-soft); }
-.lane-label {
-  position: absolute;
-  left: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 140px;
-  padding: 6px 8px;
-  border-radius: 12px;
-  background: var(--glass-strong);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 0 0 1px var(--line), 0 4px 12px rgba(28, 34, 80, 0.06);
-}
-.lane-label .av { width: 32px; height: 32px; }
-.lane-label b { display: block; font-size: 13px; line-height: 1.25; }
-.lane-label small { display: block; font-size: 11px; color: var(--ink3); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 88px; }
-
-.node {
-  position: absolute;
-  width: 208px;
-  padding: 9px 11px 9px 12px;
-  border-radius: 14px;
-  background: var(--card);
-  box-shadow: 0 0 0 1px var(--line2), 0 3px 10px rgba(28, 34, 80, 0.07);
-  cursor: pointer;
-  user-select: none;
-  transition: box-shadow 0.12s;
-}
-.node::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--sc, var(--st-todo));
-}
-.node:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 6px 16px rgba(28, 34, 80, 0.1); }
-.node.sel { box-shadow: 0 0 0 2px var(--accent), 0 6px 18px rgba(10, 124, 255, 0.18); }
-.node.dragging { box-shadow: 0 0 0 2px var(--accent), 0 16px 34px rgba(28, 34, 80, 0.22); z-index: 5; cursor: grabbing; transition: none; }
-.node.done { opacity: 0.78; }
-.node .nt { font-size: 13.5px; font-weight: 550; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.node .nm { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11.5px; color: var(--ink3); }
-.node .nm .av { width: 18px; height: 18px; }
-.node .nm .id { margin-left: auto; font-family: var(--mono); }
-/* 开着几个对话时：进行中的卡片是哪个对话在做 */
-.node .nm .sess-tag { min-width: 0; max-width: 11em; padding: 0 6px; border-radius: 999px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--st-doing); background: var(--accent-soft); }
 .st-chip {
   display: inline-flex;
   align-items: center;
@@ -556,18 +468,6 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .st-doing svg { animation: spin 1.6s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.flow-panel {
-  position: absolute;
-  right: 14px;
-  top: 64px;
-  bottom: 14px;
-  width: 300px;
-  padding: 16px;
-  border-radius: 16px;
-  overflow-y: auto;
-  z-index: 6;
-}
-.flow-panel h3 { margin: 0 0 12px; font-size: 14px; display: flex; align-items: center; justify-content: space-between; }
 .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
 .field > span, .role-doc > label { font-size: 12px; color: var(--ink2); font-weight: 500; }
 .field input, .field textarea, .field select {
@@ -593,113 +493,12 @@ html.is-app .card-head button, html.is-app .card-head .seg { -webkit-app-region:
 .model-note { font-size: 12px; line-height: 1.5; color: var(--ink3); }
 .model-note.warn { color: var(--st-review); }
 .model-note code { font-size: 11.5px; color: var(--ink2); }
-.who-pick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
-.who-pick button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 7px 4px 6px;
-  border: 0;
-  border-radius: 11px;
-  background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--line);
-  font-size: 11.5px;
-}
-.who-pick button .av { width: 28px; height: 28px; }
-.who-pick button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.who-pick button.on { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
-.st-pick { display: flex; flex-wrap: wrap; gap: 5px; }
-.st-pick button { border: 0; padding: 3px 10px; border-radius: 999px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; }
-.st-pick button.on { background: color-mix(in srgb, var(--sc) 14%, var(--card)); box-shadow: inset 0 0 0 1.5px var(--sc); color: var(--sc); font-weight: 550; }
-.deps { display: flex; flex-direction: column; gap: 1px; max-height: 190px; overflow-y: auto; padding: 4px; border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
-.deps label { display: flex; align-items: center; gap: 7px; padding: 4px 6px; line-height: 1.4; border-radius: 6px; font-size: 12.5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.deps label:hover { background: var(--hover); }
-.deps label code { color: var(--ink3); font-size: 11px; }
-.field .deps input { width: auto; padding: 0; box-shadow: none; flex: none; }
-.panel-acts { display: flex; gap: 6px; justify-content: space-between; margin-top: 6px; }
-/* 列头：和画布一起平移缩放 */
-.flow-cols { position: absolute; left: 0; top: 0; }
-.col-head { position: absolute; top: 8px; width: 208px; height: 26px; display: flex; align-items: center; gap: 4px; }
-.col-head .cn { font-size: 11.5px; color: var(--ink3); font-weight: 600; margin-right: auto; padding-left: 4px; }
-.col-btn { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border: 0; border-radius: 999px; font-size: 11.5px; color: var(--ink2); background: var(--card); box-shadow: inset 0 0 0 1px var(--line2); white-space: nowrap; }
-.col-btn:hover { color: var(--frozen); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--frozen) 60%, transparent); background: color-mix(in srgb, var(--frozen) 8%, var(--card)); }
-.col-btn .snow { width: 11px; height: 11px; color: var(--frozen); }
 
 /* 冻结 */
 .snow { width: 12px; height: 12px; flex: none; }
-.flow-freeze { display: flex; align-items: center; gap: 8px; padding: 7px 16px; font-size: 12.5px; color: color-mix(in srgb, var(--frozen) 75%, var(--ink)); background: color-mix(in srgb, var(--frozen) 9%, var(--card)); border-bottom: 1px solid color-mix(in srgb, var(--frozen) 22%, transparent); }
-.flow-freeze > .snow { width: 14px; height: 14px; color: var(--frozen); }
-.flow-freeze .fz-text { flex: 1; min-width: 0; }
-.flow-freeze .btn { flex: none; }
 .fz { display: inline-flex; align-items: center; gap: 3px; min-width: 0; padding: 1px 7px 1px 5px; border-radius: 999px; font-size: 11.5px; color: var(--frozen); background: color-mix(in srgb, var(--frozen) 12%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fz .snow { width: 11px; height: 11px; }
 .fz.wait { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--frozen) 45%, transparent); }
-.node.frozen { background: color-mix(in srgb, var(--frozen) 6%, var(--card)); outline: 1.5px dashed color-mix(in srgb, var(--frozen) 70%, transparent); outline-offset: -1px; }
-.node.frozen::before { background: var(--frozen); }
-.node .nm .wait { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.flow-edges path.cold { stroke: color-mix(in srgb, var(--frozen) 70%, transparent); stroke-dasharray: 6 5; }
-.fz-act { margin-top: 2px; }
-.fz-btn .snow { color: var(--frozen); }
-
-/* 拉线：卡片左右的小圆点，平时很淡，悬停或选中时清楚 */
-.node .port { position: absolute; top: 50%; width: 20px; height: 20px; margin-top: -10px; display: grid; place-items: center; cursor: crosshair; z-index: 1; }
-.node .port.in { left: -10px; }
-.node .port.out { right: -10px; }
-.node .port::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--card); box-shadow: 0 0 0 1.5px var(--line2); opacity: 0.35; transition: opacity 0.12s, transform 0.12s, background 0.12s; }
-.node:hover .port::after, .node.sel .port::after, .node:focus-visible .port::after { opacity: 1; box-shadow: 0 0 0 1.5px var(--accent); }
-.node .port:hover::after { transform: scale(1.4); background: var(--accent); }
-.flow-canvas.linking, .flow-canvas.linking .node { cursor: crosshair; }
-.flow-canvas.linking .port::after { opacity: 0; }
-.node.nolink { opacity: 0.32; }
-.node.link-from { box-shadow: 0 0 0 2px var(--accent), 0 6px 18px rgba(10, 124, 255, 0.18); }
-.node.link-to { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px var(--accent-soft), 0 6px 18px rgba(10, 124, 255, 0.18); }
-.flow-linkline { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
-.flow-linkline path.temp { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; }
-.link-tip { position: absolute; z-index: 8; padding: 3px 9px; border-radius: 8px; font-size: 12px; color: #fff; background: var(--accent); pointer-events: none; white-space: nowrap; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15); }
-.link-tip.bad { background: rgba(28, 29, 35, 0.9); }
-
-/* 点中一条线：中间出现「断开」 */
-.flow-edges path.hit { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
-.flow-edges path.hit:hover + path { stroke: color-mix(in srgb, var(--accent) 60%, transparent); }
-.flow-edges path.pick { stroke: var(--accent); stroke-width: 2.4; }
-.flow-edgeui { position: absolute; left: 0; top: 0; pointer-events: none; }
-.edge-cut { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; white-space: nowrap; padding: 2px 10px; border: 0; border-radius: 999px; font-size: 12px; font-weight: 550; color: var(--st-blocked); background: var(--card); box-shadow: 0 0 0 1.5px var(--accent), 0 4px 12px rgba(28, 34, 80, 0.16); }
-.edge-cut:hover { background: color-mix(in srgb, var(--st-blocked) 10%, var(--card)); }
-
-/* 智能加任务 */
-.btn .spin.light { border-color: rgba(255, 255, 255, 0.35); border-top-color: #fff; }
-.plan-dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35); }
-.plan-dot.bad { background: #ffd5d6; }
-.plan-dlg .dlg { max-height: 86vh; display: flex; flex-direction: column; }
-.plan-dlg .field textarea { min-height: 120px; }
-.plan-freeze { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink2); cursor: pointer; }
-.plan-freeze .snow { color: var(--frozen); }
-.plan-wait { display: flex; align-items: center; gap: 9px; font-size: 13.5px; }
-.plan-clock { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--ink3); }
-.plan-said { margin: 12px 0 0; padding: 8px 12px; border-left: 3px solid var(--line2); border-radius: 4px; background: var(--sunk); color: var(--ink2); font-size: 12.5px; white-space: pre-wrap; max-height: 7.5em; overflow-y: auto; flex: none; }
-.plan-hint { margin: 10px 0 0; font-size: 12px; color: var(--ink3); }
-.plan-fail { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; font-size: 13px; background: color-mix(in srgb, var(--st-blocked) 7%, transparent); color: color-mix(in srgb, var(--st-blocked) 80%, var(--ink)); white-space: pre-wrap; max-height: 12em; overflow-y: auto; }
-.plan-back { margin-right: auto; }
-.plan-rows { list-style: none; margin: 12px 0 0; padding: 0 2px 0 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; flex: 1; }
-.plan-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line); }
-.plan-row > input { margin: 7px 0 0; }
-.plan-row.off .pbody { opacity: 0.5; }
-.pbody { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.pbody .ptop { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 6px; }
-.pbody input, .pbody select, .pbody textarea { width: 100%; padding: 6px 9px; border: 0; border-radius: 8px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line2); outline: none; }
-.pbody input:focus, .pbody select:focus, .pbody textarea:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
-.pbody .pt { font-weight: 550; }
-.pbody textarea { resize: vertical; min-height: 58px; line-height: 1.5; font-size: 12.5px; }
-.pbody .pmeta { font-size: 12px; color: var(--ink2); }
-.pbody .pwhy { font-size: 12px; color: var(--ink3); line-height: 1.5; }
-.plan-foot { flex: none; margin-top: 12px; }
-.plan-foot .dlg-actions { margin-top: 10px; align-items: center; }
-.plan-gap { margin-top: 8px; font-size: 12.5px; color: color-mix(in srgb, var(--st-review) 85%, var(--ink)); }
-
-.flow-empty { position: absolute; inset: 52px 0 0; display: grid; place-items: center; pointer-events: none; }
-.flow-empty .empty-card { pointer-events: auto; }
-.flow-zoom { display: flex; gap: 2px; }
 
 /* ---------- 右侧团队面板 ---------- */
 .hud {
