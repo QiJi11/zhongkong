@@ -66,7 +66,7 @@ xattr -dr com.apple.quarantine "$ZK" "../启动中控.command" 2>/dev/null
 ok "脚本已设为可双击运行"
 
 # ---------- 4. Claude Code ----------
-title "4. Claude Code（主控）"
+title "4. Claude Code（项目经理）"
 CLAUDE_BIN="$(command -v claude 2>/dev/null)"
 if [ -z "$CLAUDE_BIN" ]; then
   warn "没装 Claude Code"
@@ -93,6 +93,7 @@ fi
 
 # ---------- 5. Codex ----------
 title "5. Codex 命令行（写代码 / 审查）"
+log "  Codex 和 Antigravity 可以以后再装，现在只用 Claude Code 也能开始。"
 CODEX_BIN="$(command -v codex 2>/dev/null)"
 if [ -z "$CODEX_BIN" ]; then
   warn "没装 Codex 命令行"
@@ -116,7 +117,7 @@ if [ -n "$CODEX_BIN" ]; then
     echo "$LINES" | grep -q 'model_provider' && warn "你的 Codex 配了 model_provider，可能走的不是 ChatGPT 订阅。"
   fi
 else
-  bad "Codex 没装上"
+  log "  暂未安装 Codex"
 fi
 
 # ---------- 6. Antigravity ----------
@@ -135,7 +136,7 @@ if [ -n "$AGY_BIN" ]; then
   V="$("$AGY_BIN" --version 2>&1 | head -1)"
   ok "agy $V（$AGY_BIN）"
 else
-  bad "Antigravity 命令行没装上"
+  log "  暂未安装 Antigravity 命令行"
 fi
 
 # ---------- 7. 记下找到的程序位置 ----------
@@ -150,9 +151,9 @@ fs.writeFileSync("state/detected.json", JSON.stringify(d, null, 2));
 ' && ok "已写入 state/detected.json"
 
 # ---------- 下一步 ----------
-title "下一步：登录三家（各做一次）"
-log "  1) Claude Code：在终端运行 claude ，按提示用你的 Claude 订阅账号登录，进去后输入 /exit 退出。"
-log "  2) Codex：在终端运行 codex login ，选用 ChatGPT 账号登录。"
-log "  3) Antigravity：在终端运行 agy ，用 Google 账号登录，进去后退出。"
-log "  都登录好以后，双击「自检.command」检查三家能不能叫通，再双击 General 里的「启动中控.command」。"
+title "下一步：登录已装好的工具"
+[ -n "$CLAUDE_BIN" ] && log "  Claude Code：在终端运行 claude，按提示用你的 Claude 订阅账号登录，进去后输入 /exit 退出。"
+[ -n "$CODEX_BIN" ] && log "  Codex：在终端运行 codex login，选用 ChatGPT 账号登录。"
+[ -n "$AGY_BIN" ] && log "  Antigravity：在终端运行 agy，用 Google 账号登录，进去后退出。"
+[ -n "$CLAUDE_BIN" ] && log "  登录后，双击「启动中控.command」。"
 finish 0

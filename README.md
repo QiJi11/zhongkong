@@ -12,7 +12,7 @@ Claude Code、Codex、Antigravity 各有各的位子。你只跟项目经理说�
 
 简体中文 | [English](README.en.md)
 
-<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-59-6f7dff?style=flat-square&labelColor=2b3054" alt="version 59"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%28beta%29-5b6478?style=flat-square&labelColor=2b3054" alt="platform macOS | Windows (beta)"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude Code"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Antigravity-8E75B2?style=flat-square" alt="Antigravity">
+<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-60-6f7dff?style=flat-square&labelColor=2b3054" alt="version 60"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%28beta%29-5b6478?style=flat-square&labelColor=2b3054" alt="platform macOS | Windows (beta)"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude Code"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Antigravity-8E75B2?style=flat-square" alt="Antigravity">
 
 [快速开始](#快速开始) · [使用说明](使用说明.md) · [五个想法](#五个想法) · [认识团队](#认识一下这支团队) · [工作原理](#工作原理) · [常见问题](#常见问题) · [更新记录](接手以来的新功能.md)
 
@@ -102,11 +102,11 @@ Claude Code、Codex、Antigravity 各有各的位子。你只跟项目经理说�
 
 ### 4. 活在图上走，不在聊天记录里沉底
 
-每件事是任务图上的一张卡片，谁要等谁用线连着。把卡片拖到另一行，就换了负责人；不想现在开工的，冻住。同一个项目可以开几个对话一起推进，已经有人认领的任务，别的对话不会重复做。
+每件事是任务图上的一张卡片，从左往右是正在做、可以开始、接着做、再往后，谁要等谁用线连着。切到「按人」看，把卡片拖到另一行就换了负责人；不想现在开工的，冻住。同一个项目可以开几个对话一起推进，已经有人认领的任务，别的对话不会重复做。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/flow-dark.webp">
-  <img src="docs/flow.webp" alt="任务图：每个职位一行，按先后从左往右排" width="100%">
+  <img src="docs/flow.webp" alt="任务图：从左往右是正在做、接着做、再往后，做完的收在左边" width="100%">
 </picture>
 
 ### 5. 动手的人，不给自己过关
@@ -170,7 +170,7 @@ Claude Code、Codex、Antigravity 各有各的位子。你只跟项目经理说�
 
 - 一台 Mac，或者 Windows 10 1809（Build 17763）/ Windows 11 电脑（Windows 版目前为**测试版**，原生运行，不用 WSL）。
 - [Claude 桌面软件](https://claude.com/download)和一个 Claude 订阅，项目经理由 Claude Code 担任。
-- 推荐再配上 Codex（用 ChatGPT 账号登录）和 Antigravity（用 Google 账号登录）。缺哪家，就在「团队」页把它停用。
+- 推荐再配上 Codex（用 ChatGPT 账号登录）和 Antigravity（用 Google 账号登录）。首次使用时，没装或没登录的会自动停用。装好并登录后，点「重新检查」就会自动启用。
 
 ### Mac
 
@@ -207,7 +207,7 @@ if (!(Test-Path CLAUDE.md)) { Copy-Item _zhongkong\templates\主控规则.md CLA
 
 **第 3 步：各登录一次。** 装了哪家，就在新开的终端里运行哪家的：`claude`、`codex login`、`agy`（或 `agy login`）。
 
-**第 4 步：自检并打开中控。** 双击 `_zhongkong\自检.cmd` 检查三家能不能叫通，再双击 `_zhongkong\启动中控.cmd`，浏览器会打开 `http://127.0.0.1:7788`。
+**第 4 步：打开中控。** 双击 `_zhongkong\启动中控.cmd`，浏览器会打开 `http://127.0.0.1:7788`。
 
 ### 开始用
 
@@ -258,7 +258,7 @@ flowchart TB
 <summary><b>只有 Claude Code，能用吗？</b></summary>
 <br>
 
-能。在「团队」页把 Codex 和 Antigravity 停用，它们名下的职位会换成 Claude Code 来坐。只是额度用完时没有别家能接，接力这部分就用不上了。
+能。首次使用时，没装或没登录的 Codex 和 Antigravity 会自动停用，它们名下的职位会换成 Claude Code 来坐。只是额度用完时没有别家能接，接力这部分就用不上了。
 
 </details>
 

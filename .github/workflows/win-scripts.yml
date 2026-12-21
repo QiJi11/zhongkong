@@ -195,7 +195,7 @@ jobs:
           if (report.includes("\uFFFD") || report.includes("???")) {
             throw new Error("setup-report.txt contains garbled characters:\n" + report);
           }
-          for (const must of ["中控安装报告", "Claude Code", "Codex", "Antigravity", "已写入 state/detected.json", "7. 在终端里直接用 zk", "下一步：登录三家"]) {
+          for (const must of ["中控安装报告", "Claude Code", "Codex", "Antigravity", "已写入 state/detected.json", "7. 在终端里直接用 zk", "下一步：登录已装好的工具", "在终端运行 claude", "在终端运行 codex login", "在终端运行 agy"]) {
             if (!report.includes(must)) {
               throw new Error(`setup-report.txt missing expected text: ${must}\n${report}`);
             }

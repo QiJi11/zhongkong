@@ -97,7 +97,7 @@ export async function fixture(t) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), '.history-test-'));
   t.after(() => removeTree(root));
   const home = path.join(root, '_zk');
-  for (const f of ['lib/platform.mjs', 'lib/auto-project.mjs','lib/core.mjs','lib/voices.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/project-stage.mjs','lib/avatar-meta.mjs','lib/sidebar.mjs','lib/meeting.mjs','lib/meeting-brief.mjs','lib/peers.mjs','lib/freeze.mjs','lib/task-plan.mjs','lib/finance.mjs','lib/finance-data.mjs','lib/finance-text.mjs','lib/net-retry.mjs', 'lib/relay.mjs','lib/models.mjs','lib/usage.mjs','lib/pause.mjs','lib/decisions.mjs','lib/secretary.mjs','lib/global-hook.mjs','lib/global-hooks.mjs','lib/team-switch.mjs','lib/health.mjs','rules/MEETING.md','rules/CLAUDE-BG.md','rules/CLAUDE-WRITE.md','rules/CODEX.md','rules/GEMINI.md','rules/review-schema.json','templates/CLAUDE.md']) {
+  for (const f of ['lib/platform.mjs', 'lib/auto-project.mjs','lib/core.mjs','lib/voices.mjs','lib/history.mjs','lib/zk.mjs','lib/feed.mjs','lib/project-stage.mjs','lib/avatar-meta.mjs','lib/sidebar.mjs','lib/meeting.mjs','lib/meeting-brief.mjs','lib/peers.mjs','lib/freeze.mjs','lib/task-plan.mjs','lib/finance.mjs','lib/finance-data.mjs','lib/finance-text.mjs','lib/net-retry.mjs', 'lib/relay.mjs','lib/models.mjs','lib/usage.mjs','lib/pause.mjs','lib/decisions.mjs','lib/secretary.mjs','lib/global-hook.mjs','lib/global-hooks.mjs','lib/team-switch.mjs','lib/health.mjs', 'lib/setup.mjs','rules/MEETING.md','rules/CLAUDE-BG.md','rules/CLAUDE-WRITE.md','rules/CODEX.md','rules/GEMINI.md','rules/review-schema.json','templates/CLAUDE.md']) {
     fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });
     fs.copyFileSync(path.join(repo, f), path.join(home, f));
   }
@@ -139,9 +139,9 @@ export async function api(f) {
   const { server } = await import(pathToFileURL(path.join(f.home, 'app/server.mjs')));
   const host = '127.0.0.1:' + (process.env.ZK_PORT || f.C.loadConfig().port);
   let token;
-  async function request(url, method = 'GET', data) {
+  async function request(url, method = 'GET', data, { withToken = true } = {}) {
     const req = Readable.from(data ? [Buffer.from(JSON.stringify(data))] : []);
-    Object.assign(req, { url, method, headers: { host, origin: 'http://' + host, 'x-zk-token': token } });
+    Object.assign(req, { url, method, headers: { host, origin: 'http://' + host, ...(withToken ? { 'x-zk-token': token } : {}) } });
     const res = new EventEmitter();
     res.output = '';
     res.writeHead = (code) => Object.assign(res, { code });

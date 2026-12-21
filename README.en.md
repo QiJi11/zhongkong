@@ -12,7 +12,7 @@ Claude Code, Codex and Antigravity each get a seat. You talk to one project mana
 
 [简体中文](README.md) | English
 
-<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-59-6f7dff?style=flat-square&labelColor=2b3054" alt="version 59"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%28beta%29-5b6478?style=flat-square&labelColor=2b3054" alt="platform macOS | Windows (beta)"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude Code"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Antigravity-8E75B2?style=flat-square" alt="Antigravity">
+<a href="接手以来的新功能.md"><img src="https://img.shields.io/badge/version-60-6f7dff?style=flat-square&labelColor=2b3054" alt="version 60"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%28beta%29-5b6478?style=flat-square&labelColor=2b3054" alt="platform macOS | Windows (beta)"> <a href="开发说明.md"><img src="https://img.shields.io/badge/tests-400%2B-2ea44f?style=flat-square&labelColor=2b3054" alt="400+ tests"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6f7dff?style=flat-square&labelColor=2b3054" alt="license MIT"></a> <img src="https://img.shields.io/badge/web%20app-0%20npm%20dependencies-2ea44f?style=flat-square&labelColor=2b3054&logo=nodedotjs&logoColor=white" alt="web app: 0 npm dependencies"><br><img src="https://img.shields.io/badge/Claude%20Code-D97757?style=flat-square&logo=claude&logoColor=white" alt="Claude Code"> <img src="https://img.shields.io/badge/Codex-3b3f5c?style=flat-square" alt="Codex"> <img src="https://img.shields.io/badge/Antigravity-8E75B2?style=flat-square" alt="Antigravity">
 
 [Quick start](#quick-start) · [Five ideas](#five-ideas) · [Meet the team](#meet-the-team) · [How it works](#how-it-works) · [FAQ](#faq) · [Docs](#docs)
 
@@ -102,11 +102,11 @@ Everything waiting on you, from every project, sits on one page. Click an option
 
 ### 4. Work lives on a map, not at the bottom of a chat
 
-Each task is a card, with lines showing what waits for what. Drag a card to another row to change its owner, or freeze it if it shouldn’t start yet. Several chats can push the same project forward, and a task claimed by one won’t be repeated by another.
+Each task is a card. From left to right you see what’s in progress, what’s ready, what’s next and what comes later, with lines showing what waits for what. Switch to the by-person view (按人) and drag a card to another row to change its owner, or freeze it if it shouldn’t start yet. Several chats can push the same project forward, and a task claimed by one won’t be repeated by another.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/flow-dark.webp">
-  <img src="docs/flow.webp" alt="Task map: one row per role, left to right in order" width="100%">
+  <img src="docs/flow.webp" alt="Task map: in progress, next and later from left to right, with finished work tucked away on the left" width="100%">
 </picture>
 
 ### 5. Nobody signs off their own work
@@ -170,7 +170,7 @@ You’ll need:
 
 - A Mac, or a Windows 10 1809 (Build 17763) / Windows 11 PC (Windows support is currently in **beta**, runs natively without WSL).
 - The [Claude desktop app](https://claude.com/download) and a Claude subscription. Claude Code plays the project manager.
-- Codex (sign in with ChatGPT) and Antigravity (sign in with Google) are recommended. If you don’t have one, switch it off on the Team page (团队).
+- Codex (sign in with ChatGPT) and Antigravity (sign in with Google) are recommended. On first use, ZhongKong automatically disables either tool if it’s missing or signed out. Once you install it and sign in, click Check again (重新检查) to enable it automatically.
 
 ### Mac
 
@@ -207,7 +207,7 @@ If `General` already has a `CLAUDE.md`, the third line skips it and you’ll nee
 
 **Step 3: sign in once to each.** In a new terminal window, run the ones you installed: `claude`, `codex login`, `agy` (or `agy login`).
 
-**Step 4: self-check and launch.** Double-click `_zhongkong\自检.cmd` to check that all three tools respond, then double-click `_zhongkong\启动中控.cmd`. Your browser opens `http://127.0.0.1:7788`.
+**Step 4: open ZhongKong.** Double-click `_zhongkong\启动中控.cmd`. Your browser opens `http://127.0.0.1:7788`.
 
 ### Start talking
 
@@ -258,7 +258,7 @@ ZhongKong itself is free. If you sign in as described in Quick start, it uses th
 <summary><b>Can I use it with only Claude Code?</b></summary>
 <br>
 
-Yes. Switch off Codex and Antigravity on the Team page and Claude Code takes their roles. You lose the relay, though: when its quota runs out, there is nobody to take over.
+Yes. If you start with just Claude Code, ZhongKong automatically disables Codex and Antigravity and assigns their roles to Claude Code. You lose the relay, though: when its quota runs out, there is nobody to take over.
 
 </details>
 
