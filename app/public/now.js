@@ -76,7 +76,7 @@ function dispatchCards(jobs) {
       const act = mainAction(p);
       if (act) parts.push(`，正在${firstLine(act, 30)}`);
     } else if (p.state === 'idle') parts.push('主控当前空闲');
-    else parts.push('主控当前未运行');
+    else parts.push(window.onboarding?.offTitle?.(p) || '主控当前未运行');
     parts.push('。');
     const out = [h('div', { class: 'say' }, ...parts)];
     if (running.length) {
@@ -89,7 +89,10 @@ function dispatchCards(jobs) {
       out.push(h('div', { class: 'say-sub', text: `外派：${lines.join('；')}。` }));
     }
     if (waitCount) out.push(h('div', { class: 'say-sub wt', text: `有 ${waitCount} 件事等你处理。` }));
-    if (p.state === 'off') out.push(h('div', { class: 'say-sub', text: '下一步：在 Claude 桌面软件中打开本项目文件夹并开始对话，主控就会自动接入。' }));
+    if (p.state === 'off') {
+      const talk = window.onboarding?.renderTalkBlock?.(p, { where: 'now' });
+      out.push(talk || h('div', { class: 'say-sub', text: '下一步：在 Claude 桌面软件中打开本项目文件夹并开始对话，主控就会自动接入。' }));
+    }
     return out;
   }
 
@@ -468,7 +471,7 @@ function dispatchCards(jobs) {
     const p = currentProject();
     const jobs = S.jobs.filter((j) => j.project === p?.name).map((j) => [j.id, j.kind, j.coveringFor, j.status, j.outcome, j.mustFix, j.quota?.reason, j.parent, j.substituteFor, j.substitutedBy, j.retriedBy, j.queueReason, j.statusNote, recentJob(j)]);
     const waits = openInbox().filter((i) => i.project === p?.name).map((i) => [i.id, i.title, i.detail, i.relayedAt, i.jobId, !!i.canReply, i.options || [], (i.choices || []).map((c) => [c.label, c.action, c.kind, c.engine])]);
-    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, waits, MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face])]);
+    const s = JSON.stringify([p?.name, p?.state, p?.approvals, p?.mainAction?.text, projectSessions(p).map((x) => [x.session, x.title, x.state, x.action?.text, x.approval, Math.round(x.context?.used ?? -1)]), T.tasks, jobs, waits, MON.events.length, MON.events[MON.events.length - 1]?.t, MON.context?.length, MON.context?.[MON.context.length - 1]?.t, MON.sel, S.roleAvatars, S.roles.map((r) => [r.id, r.name, r.customAvatar, r.avatarUrl, r.faceUrl, r.crop?.face]), window.onboarding?.nowSig?.(p) || '']);
     if (s !== sig || force) {
       sig = s;
       render();
@@ -487,6 +490,12 @@ function dispatchCards(jobs) {
     },
     reset() {
       sig = '';
+    },
+    rerender() {
+      if (visible) {
+        sig = '';
+        render();
+      }
     },
     update,
     selected() {

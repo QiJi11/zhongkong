@@ -285,7 +285,10 @@
       const count = roles.filter((r) => r.engine === eng).length;
       const qPause = quotaPauseOf(eng);
       const since = mmdd(offRec?.at);
-      const stat = off ? (since ? `已停用 · ${since} 起` : '已停用') : `开着 · ${count} 个职位`;
+      // 没装、没登录：不写「开着」，也不给「启用」（启用了也用不了），只说怎么接上
+      const setupInfo = window.onboarding?.engineStatus?.(eng) || null;
+      const setupKey = 'setup:' + eng;
+      const stat = setupInfo ? (off ? '' : `${count} 个职位`) : off ? (since ? `已停用 · ${since} 起` : '已停用') : `开着 · ${count} 个职位`;
       const lastOne = !off && onCount <= 1;
       const actKey = (off ? 'on:' : 'off:') + eng;
       const btn = h('button', {
@@ -313,9 +316,21 @@
         { class: 'ts-cap' + (off ? ' off' : ''), 'data-engine': eng },
         h('span', { class: 'ts-dot', style: off ? null : { '--eng': ENGINE_COLOR[eng] } }),
         h('span', { class: 'ts-name', text: ENGINE_NAME[eng] }),
-        h('span', { class: 'ts-stat', text: stat }),
+        stat ? h('span', { class: 'ts-stat', text: stat }) : null,
         qPause ? h('span', { class: 'ts-qpause', text: '额度暂停', title: qTip }) : null,
-        btn,
+        setupInfo ? h('span', { class: `ob-eng-tag is-${setupInfo.state}`, text: setupInfo.label }) : null,
+        setupInfo
+          ? h('button', {
+              class: 'link ob-eng-how' + (P.key === setupKey ? ' on' : ''),
+              type: 'button',
+              'data-ts-act': setupKey,
+              'aria-haspopup': 'dialog',
+              'aria-expanded': String(P.key === setupKey),
+              text: '怎么接上',
+              onclick: (e) => openSetupPop(eng, e.currentTarget),
+            })
+          : null,
+        setupInfo && off ? null : btn,
       );
     });
     const plansN = (S.teamPlans || []).length;
@@ -333,6 +348,36 @@
       plansN ? h('span', { class: 'ts-plans-n', text: String(plansN) }) : null,
     );
     fill(box, h('div', { class: 'ts-engines' }, caps), plansBtn);
+  }
+
+  function openSetupPop(engine, anchor) {
+    const key = 'setup:' + engine;
+    const engName = ENGINE_NAME[engine] || engine;
+    const seq = openPop({
+      kind: 'setup',
+      key,
+      anchor,
+      anchorSel: `#teamSwitchBar [data-ts-act="${CSS.escape(key)}"]`,
+      placement: 'below',
+      align: 'left',
+      cls: 'ts-pop-setup',
+      label: `接上 ${engName}`,
+    });
+    if (seq === null) return;
+    const draw = () => {
+      if (seq !== P.seq) return;
+      const body = window.onboarding?.renderEngineFixContent?.(engine, {
+        onUpdated: draw,
+        onReady: () => {
+          if (seq === P.seq) close();
+        },
+        onClose: close,
+      });
+      fill(pop, popHead(`接上 ${engName}`), body);
+      position();
+    };
+    draw();
+    pop.focus({ preventScroll: true });
   }
 
   async function openDisablePop(engine, anchor) {

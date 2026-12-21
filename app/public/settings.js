@@ -602,6 +602,7 @@
           minutesRow('watchdog.permissionRemindMin', '等待批准再提醒', '主控在 Claude 桌面软件里等你批准超过这么久，再提醒一次。'),
         ),
         buildReadOnlyModels(),
+        window.onboarding?.settingsSection?.(leave) || null,
       ),
       h(
         'div',
