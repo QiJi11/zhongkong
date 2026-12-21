@@ -257,6 +257,27 @@ test('网络重试派出新单后，对原单号 zk stop 停的是正在跑的�
   assert.equal(C.getJob(id).status, 'failed');
 });
 
+test('刚派出去就停：运行器还没准备好收尾，工单照样变成已停止，任务退回待做', async (t) => {
+  const { C, zk, id } = await dispatch(t, `
+    sid(); setTimeout(done, 60000);
+  `, [0, 0, 0], (f) => {
+    // 运行器起步慢 1.5 秒，停止请求必然先到
+    const slow = path.join(f.home, 'slow.mjs');
+    fs.writeFileSync(slow, "if (process.argv[2] === '_run') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);");
+    f.env.NODE_OPTIONS = `--import=${pathToFileURL(slow).href}`;
+    return {};
+  });
+  const job = C.getJob(id);
+  assert.deepEqual([job.status, job.pid > 0], ['running', true]);
+  assert.match(zk(['stop', id]), new RegExp(`已让工单 ${id} 停下`));
+  assert.equal(await until(() => C.getJob(id).status === 'stopped', 10000), true);
+  assert.ok(await until(() => !C.isAlive(job.pid), 10000));
+  assert.equal(C.getJob(id).status, 'stopped');
+  assert.equal(C.loadTasks('甲').tasks[0].status, 'todo');
+  assert.deepEqual(C.recentEvents().filter((e) => e.event === 'return' && e.job === id).map((e) => e.status), ['stopped']);
+  assert.deepEqual(C.listInbox(), []);
+});
+
 test('等完以后工单锁一直拿不到：旧单不再停在等重试，任务图标受阻、进待处理', async (t) => {
   const f = await fixture(t);
   const { C } = f;

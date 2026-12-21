@@ -429,7 +429,8 @@ test('取消排队单时在锁里复查：刚被派出去的照正在跑的停�
   assert.match(stdout, new RegExp(`已让工单 ${id} 停下`));
   assert.doesNotMatch(stdout, /已取消排队中的工单/);
   const job = C.getJob(id);
-  assert.deepEqual([job.status, job.stopRequested], ['running', true], '状态留给运行器收尾时写，不被直接盖成已停止');
+  // 这个假运行器收到停止就退出，不写结果，由 zk stop 等它退出后补记；不能当成「取消排队」
+  assert.deepEqual([job.status, job.stopRequested], ['stopped', true]);
   const signal = await Promise.race([runnerExit, new Promise((r) => setTimeout(() => r('timeout'), 5000))]);
   assert.equal(signal, platformName() === 'win' ? 0 : 'SIGTERM', '正在跑的运行器收到了停止请求');
 });
