@@ -40,7 +40,8 @@ test('钩子给每个对话写最新状态；两个对话时旧的结束不影�
   const records = C.readSessionStates();
   assert.deepEqual(records.map((r) => [r.session, r.project, r.event]).sort(), [['new-session', '甲', 'prompt'], ['old-session', '甲', 'end']]);
   const latest = C.readSessionState('new-session');
-  assert.deepEqual(Object.keys(latest).sort(), ['event', 'project', 'session', 't', 'transcript']);
+  assert.deepEqual(Object.keys(latest).sort(), ['engine', 'event', 'project', 'session', 't', 'transcript']);
+  assert.equal(latest.engine, 'claude');
   assert.equal(latest.transcript, '/对话/new-session.jsonl');
   assert.equal(projectSessionStates(records).get('甲').state, 'working');
   // 干活中途压缩上下文（SessionStart，source 是 compact）：还在干活；空闲时手动压缩的照常算空闲
@@ -88,7 +89,7 @@ test('等批准时对话照常算干活中；用完工具后清掉批准并关�
   assert.equal(after.transcript, '/对话/s.jsonl');
   assert.deepEqual(C.listInbox(), []);
   const resume = H.historyEvents().filter((e) => e.event === 'resume');
-  assert.deepEqual(resume.map(({ t, ...e }) => e), [{ event: 'resume', project: '甲', session: 's' }]);
+  assert.deepEqual(resume.map(({ t, ...e }) => e), [{ event: 'resume', project: '甲', session: 's', engine: 'claude' }]);
   assert.deepEqual(projectSessionStates(C.readSessionStates()).get('甲').approvals, []);
 
   // 已经恢复了、或者本来就在干活：tool 钩子不写状态、不记事件
