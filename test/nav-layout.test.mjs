@@ -24,7 +24,7 @@ function createHarness({ files = ['app.js', 'monitor.js', 'member.js'], fetchImp
   const ids = new Map();
 
   function matchPart(el, part) {
-    const tagM = /^[a-z]+/i.exec(part);
+    const tagM = /^[a-z][a-z0-9]*/i.exec(part);
     if (tagM && el.tagName !== tagM[0].toUpperCase()) return false;
     for (const [, id] of part.matchAll(/#([\w-]+)/g)) if (el.id !== id) return false;
     for (const [, cls] of part.matchAll(/\.([\w-]+)/g)) if (!el.classList.contains(cls)) return false;
@@ -113,6 +113,7 @@ function createHarness({ files = ['app.js', 'monitor.js', 'member.js'], fetchImp
     }
     setAttribute(k, v) {
       this.attrs[k] = String(v);
+      if (k === 'class') this.className = String(v);
       if (k === 'id') {
         this.id = String(v);
         ids.set(this.id, this);
@@ -259,9 +260,12 @@ function createHarness({ files = ['app.js', 'monitor.js', 'member.js'], fetchImp
     b.textContent = label;
     recTabs.append(b);
   }
-  // 预建 flowBar 挂载到 view-flow 下，支持 flowBar.after(freezeBar)
-  const viewFlow = ensureId('view-flow');
-  viewFlow.append(ensureId('flowBar'), ensureId('flowCanvas'));
+  const canvas = ensureId('flowCanvas');
+  canvas.setAttribute('aria-label', '任务图。拖空白处移动，按住 Command 滚动缩放，把任务拖到另一行就换人。');
+  const world = ensureId('flowWorld');
+  world.append(ensureId('flowEdges'), ensureId('flowNodes'));
+  canvas.append(ensureId('flowLanes'), world);
+  ensureId('view-flow').append(ensureId('flowBar'), canvas, ensureId('flowPanel'), ensureId('flowEmpty'));
 
   const body = new El('body');
   body._root = true;
@@ -316,6 +320,7 @@ function createHarness({ files = ['app.js', 'monitor.js', 'member.js'], fetchImp
     clearInterval() {},
     requestAnimationFrame: (fn) => (fn(), 0),
     cancelAnimationFrame() {},
+    matchMedia: () => ({ matches: true }),
     console,
   });
   vm.runInContext('globalThis.window = globalThis; window.addEventListener = () => {}; window.history = { replaceState() {} };', ctx);
@@ -701,14 +706,13 @@ test('总览页右栏按全部项目算、隐藏项目信息与对话容量、�
   assert.equal($('ctxSec').hidden, false);
 });
 
-test('任务图 S4：已完成超过 20 项且用户没选过时默认收起，记住用户选择；交接记录 M3 去掉 Markdown 和「。；还剩」', async () => {
-  const h = createHarness({ files: ['app.js', 'monitor.js', 'member.js', 'now.js', 'flow.js'] });
-  const { run, $, textOf, localStore } = h;
-
-  run(`
+function flowHarness(options = {}) {
+  const h = createHarness({ files: ['app.js', 'monitor.js', 'member.js', 'now.js', 'flow.js'], ...options });
+  h.run(`
     S.roles = [
       { id: 'pm', name: '项目经理', engine: 'claude', mode: 'self', main: true },
       { id: 'backend', name: '后端大师', engine: 'codex', mode: 'write', model: 'gpt-6.3-astra' },
+      { id: 'frontend', name: '前端大师', engine: 'codex', mode: 'write' },
     ];
     S.projects = [{ name: '甲', state: 'idle', dir: '/tmp/a' }];
     current = '甲';
@@ -716,33 +720,267 @@ test('任务图 S4：已完成超过 20 项且用户没选过时默认收起，�
     MON.project = '甲';
     MON.fetched = Date.now();
     MON.events = [];
-    T = {
-      project: '甲',
-      type: 'code',
-      tasks: Array.from({ length: 20 }, (_, i) => ({ id: 't' + (i + 1), title: '完成项' + (i + 1), who: 'backend', status: 'done', after: [] })),
-    };
+    T = { project: '甲', type: 'code', tasks: [] };
+    const task = (n, status = 'todo', after = [], who = 'backend', title = '任务' + n) =>
+      ({ id: 't' + n, status, after: after.map((id) => 't' + id), who, title, updated: '2026-12-20T12:00:00Z' });
   `);
+  return h;
+}
 
-  // 20 项已完成（不超过 20）：默认不收起
-  run('views.flow.show();');
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal($('flowNodes').children.length, 20);
-  assert.match(textOf($('flowBar')), /收起已完成/);
+test('任务图只按未完成的前置分步，忽略已删除的依赖，成环也能排完', () => {
+  const { run } = flowHarness();
+  run(`T.tasks = [task(1, 'done'), task(2, 'doing', [1]), task(3, 'review', [2]), task(4, 'blocked'),
+    task(5, 'todo', [1, 99]), task(6, 'todo', [2]), task(7, 'todo', [5]), task(8, 'todo', [6, 7]),
+    task(9, 'todo', [8]), task(10, 'todo', [11]), task(11, 'todo', [10]), task(12, 'todo', [], 'user')];
+    const levels = taskLevels(T.tasks);`);
+  assert.equal(run('levels.has("t1")'), false);
+  assert.equal(run('T.tasks.slice(1,9).map(t => levels.get(t.id)).join()'), '0,0,0,1,2,2,3,4');
+  assert.ok(run('["t10","t11"].every(id => Number.isFinite(levels.get(id)))'));
+  assert.equal(run('taskOrder(T.tasks).slice(0,5).map(t => t.id).join()'), 't4,t3,t2,t12,t5');
+});
 
-  // 21 项已完成（超过 20）且未选过：默认收起
-  run("T.tasks.push({ id: 't21', title: '完成项21', who: 'backend', status: 'done', after: [] });");
-  await run('views.flow.update();');
+test('当前进展的进度线从左往右走：做完的在左、正在做的接着、没轮到的在右，长标签不出边', async () => {
+  const { run, $, textOf } = flowHarness();
+  run(`T.tasks = [task(1, 'done'), task(2, 'done'), task(3, 'todo', [4]), task(4, 'doing', [2]), task(5, 'doing', [2], 'frontend')];
+    views.now.show()`);
+  await new Promise((r) => setImmediate(r));
+  const rail = $('nowBody').querySelector('.rail');
+  assert.deepEqual(rail.querySelectorAll('.stop').map(textOf), ['t1', 't2', 't4', 't5', 't3']);
+  assert.equal(rail.querySelector('.fill').style.width, '25%');
+  for (const cap of rail.querySelectorAll('.cap')) {
+    const half = Math.min(40, textOf(cap).length * 0.9);
+    const left = parseFloat(cap.style.left);
+    assert.ok(left - half >= 0 && left + half <= 100, textOf(cap));
+  }
+});
+
+test('119 件已完成只占一张窄卡，三个窗口的首屏都从正在做、可以开始排起，工具条只列非零状态', async () => {
+  for (const width of [872, 712, 470]) {
+    const { run, $, textOf } = flowHarness();
+    $('flowCanvas').getBoundingClientRect = () => ({ width, height: 600, left: 0, top: 0, right: width, bottom: 600 });
+    await run(`T.tasks = Array.from({length:119}, (_,i) => task(i+1, 'done', i ? [i] : []));
+      T.tasks.push(task(120,'doing',[119],'pm'), task(121), task(122,'todo',[120]),
+        task(123,'todo',[122]), task(124,'todo',[123]), task(125,'todo',[121]));
+      views.flow.show(); views.flow.update()`);
+    assert.equal($('flowNodes').children.length, 6);
+    assert.equal($('flowLanes').children.length, 0);
+    assert.equal($('flowEdges').querySelectorAll('.hit').length, 4);
+    const world = $('flowWorld');
+    assert.deepEqual(world.querySelectorAll('.cn').map(textOf), ['正在做', '可以开始', '接着做', '再往后']);
+    assert.deepEqual(world.querySelectorAll('.col-count').map(textOf), ['1', '1', '2', '1', '1']);
+    assert.equal(world.querySelectorAll('.done-preview').length, 3);
+    assert.match(textOf(world.querySelector('.done-heading')), /已完成 119/);
+    assert.deepEqual($('flowBar').querySelector('.legend').children.map(textOf), ['待开始 5', '进行中 1', '已完成 119']);
+    const scale = Number(world.style.transform.match(/scale\((.+)\)/)[1]);
+    assert.ok(scale >= 0.85);
+    assert.match(world.style.transform, /translate\(12px, 12px\)/);
+    const second = world.querySelectorAll('.col-head')[1];
+    assert.ok(12 + (parseFloat(second.style.left) + parseFloat($('flowCanvas').style['--node-w'])) * scale <= width);
+    $('flowCanvas').fire('wheel', { deltaX: 180, deltaY: 80 });
+    const moved = world.style.transform;
+    await run('T.tasks[119].title = "新标题"; views.flow.update()');
+    assert.equal(world.style.transform, moved);
+  }
+});
+
+test('按人只画有活的泳道，切换分组能记住，冻结入口在列菜单里', async () => {
+  const { run, $, textOf, localStore } = flowHarness();
+  const open = `T.tasks = [task(1,'doing',[],'pm'), task(2), task(3), task(4,'done',[],'frontend')];
+    views.flow.show(); views.flow.update()`;
+  await run(open);
+  const groupBtn = (value) => $('flowBar').querySelector(`[data-group="${value}"]`);
+  assert.equal(groupBtn('progress').getAttribute('aria-pressed'), 'true');
+  groupBtn('person').fire('click');
+  assert.equal(localStore.getItem('zk.flowGroup'), 'person');
+  assert.equal($('flowLanes').children.length, 2);
+  const again = flowHarness({ local: { 'zk.flowGroup': localStore.getItem('zk.flowGroup') } });
+  await again.run(open);
+  assert.equal(again.$('flowLanes').children.length, 2);
+  groupBtn('progress').fire('click');
+  assert.equal($('flowLanes').children.length, 0);
+  assert.equal(localStore.getItem('zk.flowGroup'), 'progress');
+  const menu = $('flowWorld').querySelector('.col-menu');
+  const more = $('flowWorld').querySelector('.col-more');
+  assert.ok(menu.hidden);
+  more.fire('click');
+  assert.equal(menu.hidden, false);
+  assert.equal(textOf(menu.querySelector('button')), '冻结此列');
+  $('flowCanvas').fire('keydown', { key: 'Escape' });
+  assert.ok(menu.hidden);
+});
+
+test('省掉可间接到达的线，悬停或聚焦突出整条链，选中端点恢复可断开的直连', async () => {
+  const { run, $ } = flowHarness();
+  await run(`T.tasks = [task(1,'doing'), task(2,'todo',[1]), task(3,'todo',[1,2]), task(4,'todo',[3]), task(5)];
+    views.flow.show(); views.flow.update()`);
+  const edges = $('flowEdges');
+  const hits = () => edges.querySelectorAll('.hit').map((p) => p.dataset.from + '>' + p.dataset.to);
+  const node = (n) => $('flowNodes').querySelector(`[data-id="t${n}"]`);
+  assert.deepEqual(hits(), ['t1>t2','t2>t3','t3>t4']);
+  node(2).fire('pointerenter');
+  assert.equal(edges.querySelectorAll('.hot').length, 3);
+  assert.ok(node(5).classList.contains('dim'));
+  assert.ok(node(4).classList.contains('related'));
+  node(2).fire('pointerleave');
+  assert.equal(edges.querySelectorAll('.hot').length, 0);
+  node(3).fire('focus');
+  assert.equal(edges.querySelectorAll('.hot').length, 3);
+  node(3).fire('keydown', { key: 'Enter' });
+  assert.ok(hits().includes('t1>t3'));
+  assert.match(edges.querySelectorAll('.hit').find((p) => p.dataset.from === 't1' && p.dataset.to === 't3').getAttribute('d'), / V/);
+  $('flowCanvas').fire('keydown', { key: 'Escape' });
+  assert.ok(!hits().includes('t1>t3'));
+  await run("T.tasks = [task(1,'todo',[2]), task(2,'todo',[1]), task(3,'todo',[1,2])]; views.flow.update()");
+  assert.ok(hits().includes('t1>t3') || hits().includes('t2>t3'));
+});
+
+test('任务图和当前进展顺序一致，等待显示标题或件数，提示包含全部标题', async () => {
+  const { run, $, textOf } = flowHarness();
+  await run(`T.tasks = [task(1,'done'), task(2,'todo',[1,4,99]), task(3,'todo',[2,4]), task(4,'doing',[1],'pm','体验 2：第一批'), task(5)];
+    views.flow.show(); views.flow.update()`);
+  const nodes = $('flowNodes');
+  assert.deepEqual(nodes.children.map((n) => n.dataset.id), ['t4','t5','t2','t3']);
+  assert.doesNotMatch(textOf(nodes.children[0]), /进行中/);
+  assert.match(textOf(nodes.children[0]), /项目经理/);
+  assert.equal(textOf(nodes.children[2].querySelector('.wait')), '等「体验 2：第一批」');
+  const wait = nodes.children[3].querySelector('.wait');
+  assert.equal(textOf(wait), '等 2 件');
+  assert.match(wait.getAttribute('title'), /任务2[\s\S]*体验 2：第一批/);
+  run('views.now.show()');
+  await new Promise((r) => setImmediate(r));
+  const now = $('nowBody');
+  assert.deepEqual(now.querySelectorAll('.stop').map(textOf), ['t1','t4','t5','t2','t3']);
+  assert.deepEqual(now.querySelectorAll('.next small').map(textOf), ['可以开始','等「体验 2：第一批」','等 2 件']);
+});
+
+test('全部做完仍可智能加任务，历史按完成日分组，点一行或从通知直达打开详情', async () => {
+  const { run, $, textOf } = flowHarness();
+  await run(`T.tasks = Array.from({length:20}, (_,i) => task(i+1, 'done'));
+    T.tasks[0].statusSince = '2026-12-17T12:00:00Z';
+    T.tasks[0].updated = '2026-12-21T12:00:00Z';
+    views.flow.show(); views.flow.update()`);
   assert.equal($('flowNodes').children.length, 0);
-  const toggleBtn = $('flowBar').querySelectorAll('button').find((b) => b.textContent.includes('显示已完成'));
-  assert.ok(toggleBtn, '收起时应显示「显示已完成（21）」按钮');
-  assert.equal(toggleBtn.textContent, '显示已完成（21）');
+  assert.ok(parseFloat($('flowEmpty').style.left) > 0);
+  assert.match(textOf($('flowEmpty')), /都做完了 智能加任务/);
+  $('flowEmpty').querySelector('button').fire('click');
+  assert.ok($('planDlg').open);
+  $('planDlg').close();
+  await run("T.tasks.push(task(21,'done')); views.flow.update()");
+  assert.equal($('flowNodes').children.length, 0);
+  const history = $('flowWorld').querySelector('.flow-done');
+  assert.equal(history.querySelectorAll('.done-preview').length, 3);
+  history.fire('click');
+  const panel = $('flowPanel');
+  assert.equal(panel.hidden, false);
+  assert.equal(panel.querySelectorAll('.done-row').length, 21);
+  assert.equal(panel.querySelectorAll('h4').length, 2);
+  assert.match(textOf(panel.querySelector('.done-row')), /任务21.*后端大师/);
+  panel.scrollTop = 120;
+  await run("MON.events.push({ t: Date.now(), event: 'stop' }); views.flow.update()");
+  assert.equal(panel.scrollTop, 120);
+  history.fire('click');
+  assert.equal(panel.hidden, true);
+  history.fire('click');
+  assert.equal(panel.hidden, false);
+  panel.querySelector('.done-row').fire('click');
+  assert.equal(panel.dataset.id, 't21');
+  run("views.flow.focus('t1')");
+  assert.equal(panel.dataset.id, 't1');
+  assert.equal(panel.hidden, false);
+  assert.equal($('flowNodes').children.length, 0);
+});
 
-  // 用户手动点展开：记住选择 '0'，不再自动收起
-  toggleBtn.fire('click');
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(localStore.getItem('zk.flowHideDone'), '0');
-  assert.equal($('flowNodes').children.length, 21);
+test('按人拖动改派、拉线、断线撤销、按列冻结和编辑沿用任务接口', async () => {
+  const posts = [];
+  const { run, $, doc, textOf, ctx } = flowHarness({ local: { 'zk.flowGroup': 'person' } });
+  const tasks = run("[task(1,'doing',[],'pm'), task(2), task(3,'done',[1]), task(4,'todo',[3])]");
+  const flush = () => new Promise((r) => setImmediate(r));
+  const canvas = $('flowCanvas');
+  canvas.setPointerCapture = () => {};
+  const node = (id) => $('flowNodes').querySelector(`[data-id="${id}"]`);
+  const pointer = { clientX: 200, clientY: 90, button: 0, pointerId: 1 };
+  const respond = async (url, { body }) => {
+    const action = url.split('/').at(-1);
+    const patch = body && JSON.parse(body);
+    if (patch) {
+      posts.push([action, patch]);
+      if (action === 'freeze') tasks.filter((t) => patch.ids.includes(t.id)).forEach((t) => t.frozen = patch.frozen);
+      else Object.assign(tasks.find((t) => t.id === action), patch);
+    }
+    return { ok: true, json: async () => ({ tasks, ids: patch?.ids }) };
+  };
+  ctx.fetch = respond;
+  ctx.requestAnimationFrame = () => 1;
+  ctx.fixtureTasks = tasks;
+  await run('T.tasks = fixtureTasks; views.flow.show(); views.flow.update()');
+  const second = $('flowLanes').children[1];
+  const drop = { ...pointer, clientY: 12 + parseFloat(second.style.top) + 30 };
+  node('t1').fire('pointerdown', pointer);
+  canvas.fire('pointermove', drop);
+  assert.ok(second.classList.contains('drop'));
+  canvas.fire('pointerup', drop);
+  await flush();
+  assert.deepEqual(posts.at(-1), ['t1', { who: 'backend' }]);
+  // 已完成的 t3 把 t1、t4 串起来；虽然不画这两条边，反向拉线仍然会成环。
+  doc.elementFromPoint = () => node('t1');
+  node('t4').querySelector('.port.out').fire('pointerdown', pointer);
+  assert.equal(canvas.querySelector('.link-tip').textContent, '会互相等待');
+  canvas.fire('pointerup', pointer);
+  assert.equal(posts.length, 1);
+  doc.elementFromPoint = () => node('t2');
+  node('t1').querySelector('.port.out').fire('pointerdown', pointer);
+  canvas.fire('pointerup', pointer);
+  await flush();
+  assert.deepEqual(posts.at(-1), ['t2', { after: ['t1'] }]);
+  const hit = $('flowEdges').querySelector('path.hit');
+  canvas.fire('pointerdown', { ...pointer, target: hit });
+  canvas.fire('pointerup', pointer);
+  $('flowWorld').querySelector('.edge-cut').fire('click');
+  await flush();
+  assert.deepEqual(posts.at(-1), ['t2', { after: [] }]);
+  $('toasts').querySelector('.toast-act').fire('click');
+  await flush();
+  assert.deepEqual(posts.at(-1), ['t2', { after: ['t1'] }]);
+  const head = $('flowWorld').querySelectorAll('.col-head')[1];
+  head.querySelector('.col-more').fire('click');
+  head.querySelector('.col-btn').fire('click');
+  await flush();
+  assert.deepEqual(posts.at(-1), ['freeze', { ids: ['t4'], frozen: true }]);
+  assert.ok(node('t4').classList.contains('frozen'));
+  assert.ok($('flowWorld').querySelector('.col-more.cold'));
+  node('t2').fire('keydown', { key: 'Enter' });
+  $('flowPanel').querySelector('input').value = '新名称';
+  $('flowPanel').querySelector('.panel-acts .primary').fire('click');
+  await flush();
+  assert.equal(posts.at(-1)[1].title, '新名称');
+  assert.match(textOf(node('t2')), /新名称/);
+});
 
+test('任务变更只过渡移动和新增的卡片，缩放取消过渡，减少动态效果时不启动', async () => {
+  const { run, $, ctx } = flowHarness();
+  const motions = [];
+  ctx.Node.prototype.animate = function (frames, options) {
+    const motion = { id: this.dataset.id, frames, options, cancel() { this.cancelled = true; } };
+    motions.push(motion);
+    return motion;
+  };
+  ctx.matchMedia = () => ({ matches: false });
+  await run("T.tasks = [task(1, 'doing'),task(2),task(3,'todo',[2])]; views.flow.show(); views.flow.update()");
+  await run("T.tasks[1].after = ['t1']; T.tasks.push(task(4)); views.flow.update()");
+  assert.deepEqual(motions.map((m) => m.id), ['t4','t2','t3']);
+  assert.equal(motions[0].frames[0].opacity, 0);
+  assert.match(motions[1].frames[0].transform, /translate/);
+  assert.equal(motions[1].options.duration, 220);
+  ctx.matchMedia = () => ({ matches: true });
+  await run("T.tasks.push(task(5)); views.flow.update()");
+  assert.equal(motions.length, 3);
+  $('flowCanvas').fire('wheel', { ctrlKey: true, deltaY: 24, clientX: 200, clientY: 180 });
+  assert.ok(motions.every((m) => m.cancelled));
+});
+
+test('当前进展 M3 去掉交接记录的 Markdown 和「。；还剩」，保留等你处理', async () => {
+  const { run, $, textOf } = flowHarness();
+  run("T.tasks = Array.from({length:21}, (_,i) => task(i+1, 'done'));");
   // 当前进展 M3：交接记录去掉 Markdown 和「。；还剩」，且展示「等你处理」共用部件
   run(`
     MON.context = [{ t: Date.now(), role: { id: 'backend' }, engine: 'codex', task: '## 实现 **接口**', status: 'done', summary: '改好了 \`a.js\`。', open: '1. **补测试**' }];
