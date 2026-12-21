@@ -19,7 +19,7 @@ const COPY_FILES = [
   'lib/meeting.mjs', 'lib/meeting-brief.mjs', 'lib/peers.mjs', 'lib/freeze.mjs',
   'lib/task-plan.mjs', 'lib/finance.mjs', 'lib/finance-data.mjs', 'lib/finance-text.mjs',
   'lib/net-retry.mjs', 'lib/relay.mjs', 'lib/models.mjs', 'lib/usage.mjs', 'lib/pause.mjs',
-  'lib/decisions.mjs', 'lib/secretary.mjs', 'lib/global-hook.mjs', 'lib/global-hooks.mjs', 'lib/team-switch.mjs', 'lib/health.mjs',
+  'lib/decisions.mjs', 'lib/secretary.mjs', 'lib/global-hook.mjs', 'lib/global-hooks.mjs', 'lib/team-switch.mjs', 'lib/health.mjs', 'lib/setup.mjs',
   'rules/MEETING.md', 'rules/CLAUDE-BG.md', 'rules/CLAUDE-WRITE.md', 'rules/CODEX.md',
   'rules/GEMINI.md', 'rules/review-schema.json', 'templates/CLAUDE.md',
 ];

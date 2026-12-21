@@ -406,7 +406,7 @@ if ([string]::IsNullOrWhiteSpace($gitEmail)) {
 $missingTools = $false
 
 # ---------- 3. Claude Code ----------
-Write-Title '3. Claude Code（主控）'
+Write-Title '3. Claude Code（项目经理）'
 $claudeBin = Find-ZkClaude
 if (-not $claudeBin) {
     Write-Warn '没装 Claude Code'
@@ -460,6 +460,7 @@ if (-not [string]::IsNullOrEmpty($env:ANTHROPIC_API_KEY)) {
 
 # ---------- 4. Codex ----------
 Write-Title '4. Codex 命令行（写代码 / 审查）'
+Write-Log '  Codex 和 Antigravity 可以以后再装，现在只用 Claude Code 也能开始。'
 $codexBin = Find-ZkCodex -NodePath $nodeBin
 if (-not $codexBin) {
     Write-Warn '没装 Codex 命令行'
@@ -468,7 +469,7 @@ if (-not $codexBin) {
     } elseif (Ask-Install '用 npm 安装 Codex 命令行（@openai/codex）？') {
         $npmBin = Find-ZkNpm -NodePath $nodeBin
         if (-not $npmBin) {
-            Write-Bad '没找到 npm，无法安装 Codex 命令行'
+            Write-Warn '没找到 npm，可以以后再装 Codex 命令行'
         } else {
             Invoke-ZkPassthrough -FilePath $npmBin -ArgumentList @('install', '-g', '@openai/codex', '--no-audit', '--no-fund', '--loglevel=error')
             $rc = $global:ZkLastExitCode
@@ -520,8 +521,7 @@ if ($codexBin) {
         } catch {}
     }
 } else {
-    Write-Bad 'Codex 没装上'
-    $missingTools = $true
+    Write-Log '  暂未安装 Codex'
 }
 
 # ---------- 5. Antigravity ----------
@@ -546,8 +546,7 @@ if ($agyBin) {
     $agyVer = Get-FirstOutputLine -Stdout $agyVerRes.Stdout -Stderr $agyVerRes.Stderr
     Write-Ok ("agy " + $agyVer + "（" + $agyBin + "）")
 } else {
-    Write-Bad 'Antigravity 命令行没装上'
-    $missingTools = $true
+    Write-Log '  暂未安装 Antigravity 命令行'
 }
 
 # ---------- 6. 记下找到的程序位置 ----------
@@ -578,11 +577,11 @@ $zkPathNote = '加上以后，Claude Code 和终端里可以直接用 zk 命令�
 [void](Ensure-UserPathDir -DirPath $zkBinDir -AlreadyOkMessage ("中控命令行目录已在 PATH 里（" + $zkBinDir + "）") -WarnMessage ("中控命令行目录（" + $zkBinDir + "）不在你的用户 PATH 里。" + $zkPathNote) -AskMessage ("把 " + $zkBinDir + " 追加到你的用户 PATH？") -NoteAfter $zkPathNote)
 
 # ---------- 下一步 ----------
-Write-Title '下一步：登录三家（各做一次）'
-Write-Log '  1) Claude Code：在终端运行 claude ，按提示用你的 Claude 订阅账号登录，进去后输入 /exit 退出。'
-Write-Log '  2) Codex：在终端运行 codex login ，选用 ChatGPT 账号登录。'
-Write-Log '  3) Antigravity：在终端运行 agy ，用 Google 账号登录，进去后退出。'
-Write-Log '  都登录好以后，双击「自检.cmd」检查三家能不能叫通，再双击「启动中控.cmd」。'
+Write-Title '下一步：登录已装好的工具'
+if ($claudeBin) { Write-Log '  Claude Code：在终端运行 claude，按提示用你的 Claude 订阅账号登录，进去后输入 /exit 退出。' }
+if ($codexBin) { Write-Log '  Codex：在终端运行 codex login，选用 ChatGPT 账号登录。' }
+if ($agyBin) { Write-Log '  Antigravity：在终端运行 agy，用 Google 账号登录，进去后退出。' }
+if ($claudeBin) { Write-Log '  登录后，双击「启动中控.cmd」。' }
 
 if (-not $SkipTools -and $missingTools) {
     Finish-Install 1

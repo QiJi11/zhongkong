@@ -115,6 +115,13 @@ test('install.ps1、start.ps1、selfcheck.ps1 包含派活单要求的参数与�
     assert.ok(install.includes(token), `win/install.ps1 缺少关键逻辑：${token}`);
   }
   assert.ok(!install.includes('agy login'), 'win/install.ps1 登录提示不应写未核实的 agy login');
+  const optional = install.slice(install.indexOf('# ---------- 4. Codex'), install.indexOf('# ---------- 6. 记下找到'));
+  assert.match(optional, /可以以后再装，现在只用 Claude Code 也能开始/);
+  assert.doesNotMatch(optional, /Write-Bad|\$missingTools = \$true|Finish-Install 1/);
+  const next = install.slice(install.indexOf('# ---------- 下一步'));
+  assert.match(next, /if \(\$claudeBin\).*在终端运行 claude/);
+  assert.match(next, /if \(\$codexBin\).*在终端运行 codex login/);
+  assert.match(next, /if \(\$agyBin\).*在终端运行 agy/);
 
   const start = readPs1('win/start.ps1');
   for (const token of ['[switch]$NoBrowser', '[switch]$NoPause', '/healthz', 'ZK_VERSION', 'Get-ZkListeningPids', 'server.mjs']) {

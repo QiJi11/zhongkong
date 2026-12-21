@@ -24,7 +24,8 @@ import { buildSidebar } from '../lib/sidebar.mjs';
 import { listDecisions, revertDecision } from '../lib/decisions.mjs';
 import { answerInbox, checkAutoConfirm, chooseInbox } from '../lib/secretary.mjs';
 import { applyPlan, assignRole, deletePlan, engineOff, engineOn, enginesOff, listPlans, savePlan } from '../lib/team-switch.mjs';
-import { ensureHealthSince, resolveFixedHealthInbox, runHealthCheck, syncHealthInbox, syncProjectSettingsInbox } from '../lib/health.mjs';
+import { ensureHealthSince, resolveFixedHealthInbox, runHealthCheck, setupHealth, syncHealthInbox, syncProjectSettingsInbox } from '../lib/health.mjs';
+import { checkSetup, dismissSetup, getSetup, openClaude, setupCheckDue, updateTips } from '../lib/setup.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -60,7 +61,7 @@ function roleAvatars(roles, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '59';
+export const ZK_VERSION = '60';
 export const STARTED_AT = Date.now();
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
@@ -105,14 +106,14 @@ let healthCache = null;
 function invalidateHealthCache() {
   healthCache = null;
 }
-function cachedHealthCheck({ nowMs, rolesSnap, off, jobs, usage, cfg }) {
-  const key = `${rolesSnap.version}|${Object.keys(off).sort().join(',')}`;
+function cachedHealthCheck({ nowMs, rolesSnap, off, jobs, usage, cfg, setupEngines }) {
+  const key = `${rolesSnap.version}|${Object.keys(off).sort().join(',')}|${JSON.stringify(setupEngines)}`;
   if (healthCache && healthCache.key === key && nowMs - healthCache.at < HEALTH_CACHE_MS) {
     return healthCache.value;
   }
   let value = [];
   try {
-    value = runHealthCheck({ now: nowMs, roles: rolesSnap.roles, enginesOff: off, jobs, usage, cfg });
+    value = runHealthCheck({ now: nowMs, roles: rolesSnap.roles, enginesOff: off, jobs, usage, cfg, setupEngines });
   } catch (e) {
     console.error('中控自查失败', e?.message || e);
   }
@@ -148,7 +149,8 @@ function snapshotState() {
     };
   });
   const off = enginesOff();
-  const health = cachedHealthCheck({ nowMs, rolesSnap, off, jobs, usage, cfg });
+  const setup = getSetup(projects);
+  const health = cachedHealthCheck({ nowMs, rolesSnap, off, jobs, usage, cfg, setupEngines: setup.engines });
   return {
     now: Date.now(),
     projects,
@@ -169,8 +171,9 @@ function snapshotState() {
     // 额度快用完的（过了 failover.warnAt）、达到阈值暂停派活的、正在顶班的职位：成员栏、额度面板、职位页标出来
     lowQuota: Object.fromEntries(Object.keys(C.ENGINES).map((e) => [e, lowQuota(e, { usage, cfg })]).filter(([, l]) => l)),
     pauses: allPauseStates({ usage, cfg, now: nowMs }),
-    // 用户停用的工具（停用的 pauses[engine].window 是 'off'）和团队方案（新的在前）
+    // 停用的工具（停用的 pauses[engine].window 是 'off'）和团队方案（新的在前）
     enginesOff: off,
+    setup,
     health,
     teamPlans: listPlans(),
     covers: covers(),
@@ -412,6 +415,15 @@ async function handleApi(req, res, url) {
   const method = req.method;
   const body = method === 'POST' ? await readBody(req) : {};
 
+  if (parts[1] === 'setup') {
+    if (method === 'GET' && parts.length === 2) return send(res, 200, getSetup());
+    if (method === 'POST' && parts.length === 3) {
+      if (parts[2] === 'check') return send(res, 200, await checkSetup());
+      if (parts[2] === 'dismiss') return send(res, 200, dismissSetup(body?.dismissed));
+      if (parts[2] === 'tips') return send(res, 200, updateTips(body));
+    }
+  }
+
   // 职位页的模型下拉框：每家能用哪些模型（?refresh=1 重新问一遍各家）
   if (method === 'GET' && parts[1] === 'models' && parts.length === 2) {
     return send(res, 200, await modelCatalog({ refresh: url.searchParams.get('refresh') === '1' }));
@@ -522,7 +534,13 @@ async function handleApi(req, res, url) {
         case 'events': return send(res, 200, history.eventPage(query));
         case 'skills': return send(res, 200, history.skillsPage(query));
         case 'contexts': return send(res, 200, history.historyContexts());
-        case 'health': return send(res, 200, history.healthChecks({ Claude: claudeUsage()?.updated, Codex: codexUsage()?.updated }));
+        case 'health': {
+          const report = history.healthChecks({ Claude: claudeUsage()?.updated, Codex: codexUsage()?.updated });
+          const setup = setupHealth();
+          // 异常项已由 /api/state 的 health 列出，清单只补充正常项和提示。
+          if (setup.ok) report.checks.unshift(setup);
+          return send(res, 200, report);
+        }
       }
     }
     if (parts[2] === 'detail' && ((parts[3] === 'job' && parts.length === 5) ||
@@ -745,6 +763,10 @@ async function handleApi(req, res, url) {
     const p = findProject(parts[2]);
     if (!p) return send(res, 404, { error: '没有这个项目' });
     const action = parts[3];
+    if (method === 'POST' && action === 'open-claude' && parts.length === 4) {
+      const result = await openClaude(p, { prompt: body?.prompt });
+      return send(res, result.ok ? 200 : 400, result);
+    }
     if (method === 'GET' && action === 'feed') {
       const events = projectFeed(C.recentEvents(2 * 1024 * 1024), p.name, url.searchParams.get('limit'));
       // 顺带这个项目的团队共享上下文（「当前进展」里列最近几件）
@@ -893,6 +915,10 @@ async function handleApi(req, res, url) {
   return send(res, 404, { error: '没有这个接口' });
 }
 
+function checkSetupInBackground() {
+  checkSetup().catch(() => console.error('没能完成安装和登录检查'));
+}
+
 export const server = http.createServer(async (req, res) => {
   try {
     if (!hostOk(req)) return send(res, 403, '只允许本机访问', 'text/plain; charset=utf-8');
@@ -904,6 +930,7 @@ export const server = http.createServer(async (req, res) => {
     }
     if (req.method !== 'GET') return send(res, 405, '不支持', 'text/plain; charset=utf-8');
     if (url.pathname === '/' || url.pathname === '/index.html') {
+      if (setupCheckDue()) setImmediate(checkSetupInBackground);
       const html = C.readText(path.join(PUBLIC, 'index.html')).replaceAll('__ZK_TOKEN__', TOKEN).replaceAll('__ZK_PLATFORM__', platformName());
       return send(res, 200, html, MIME['.html']);
     }
@@ -1085,7 +1112,10 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && samePath(realPath(proce
       syncGlobal();
       financeTick();
       claudeTick(true);
-      geminiTick(true);
+      setImmediate(() => {
+        checkSetupInBackground();
+        geminiTick(true); // 和登录检查共用这次 agy usage
+      });
       pauseTick();
       autoConfirmTick();
       quietTick();
