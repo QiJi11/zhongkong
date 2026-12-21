@@ -145,8 +145,22 @@
     return svg;
   }
 
+  // 有 S.main 时按当前项目经理用哪家算；没有 S.main 时和以前一字不变（始终看 Claude Code）
+  function pmEngine() {
+    return S?.main?.engine || 'claude';
+  }
+
+  function pmEngineName() {
+    const eng = pmEngine();
+    return ENGINE_NAME[eng] || eng;
+  }
+
+  function otherEngineNames(eng) {
+    return ['claude', 'codex', 'gemini'].filter((e) => e !== eng).map((e) => ENGINE_NAME[e] || e).join('、');
+  }
+
   function claudeUnavailable(setup) {
-    const s = setup?.engines?.claude?.state;
+    const s = setup?.engines?.[pmEngine()]?.state;
     return s === 'missing' || s === 'signed-out';
   }
 
@@ -215,7 +229,7 @@
         }
       }
       if (newlyDone.length) {
-        const names = { claude: '连上 Claude Code', project: '建第一个项目', talk: '跟项目经理说第一句话' };
+        const names = { claude: `连上 ${pmEngineName()}`, project: '建第一个项目', talk: '跟项目经理说第一句话' };
         st.liveText = `已完成：${newlyDone.map((k) => names[k]).join('、')}`;
       }
       if (st.prevDone === false && setup.done === true) {
@@ -251,21 +265,22 @@
     }
   }
 
-  // ---------- 1. 全局顶栏：Claude Code 不可用提示 ----------
+  // ---------- 1. 全局顶栏：当前项目经理工具不可用提示 ----------
   function renderGlobalBanner() {
     const el = $('obGlobalBanner');
     if (!el) return;
     const setup = setupData();
-    // 总览上三步卡片正停在「连上 Claude Code」，说的是同一件事，顶上就不重复了
+    // 总览上三步卡片正停在第 1 步，说的是同一件事，顶上就不重复了
     const onCard = page === 'overview' && !setup?.steps?.claude && shouldShowCard(setup);
     const show = !!setup && claudeUnavailable(setup) && !onCard;
-    const text = show ? 'Claude Code 还没连上，项目经理开不了工' : '';
+    const text = show ? `${pmEngineName()} 还没连上，项目经理开不了工` : '';
     const sig = show ? `show:${text}` : 'hide';
     if (st.lastBannerSig === sig && el.hidden === !show) return;
     st.lastBannerSig = sig;
     if (!show) {
       el.hidden = true;
       fill(el);
+      window.mainSwitch?.syncBanner?.();
       return;
     }
     el.hidden = false;
@@ -284,6 +299,7 @@
         onclick: () => goSeeClaudeSetup(),
       }),
     );
+    window.mainSwitch?.syncBanner?.();
   }
 
   async function goSeeClaudeSetup() {
@@ -320,7 +336,7 @@
         await refresh();
       }
       const next = setupData();
-      if (next?.engines?.claude?.state === 'ready') st.liveText = 'Claude Code 已连上';
+      if (next?.engines?.[pmEngine()]?.state === 'ready') st.liveText = `${pmEngineName()} 已连上`;
       return next;
     } catch (err) {
       st.checking = false;
@@ -465,33 +481,43 @@
     if (!p?.name || st.openingProjects.has(p.name)) return;
     st.openingProjects.add(p.name);
     notifyViews();
+    const appName = mainAppName();
+    const useOpenMain = !!(S.main?.engine && S.main.engine !== 'claude');
+    const endpoint = useOpenMain ? `/api/projects/${enc(p.name)}/open-main` : `/api/projects/${enc(p.name)}/open-claude`;
     try {
-      // 没说过话的项目把第一句话一起带过去，Claude 会直接填进输入框，由用户自己按回车
+      // 没说过话的项目把第一句话一起带过去，工具会直接填进输入框，由用户自己按回车
       const prefilled = !hasTalkedBefore(p);
-      const res = await api(`/api/projects/${enc(p.name)}/open-claude`, { method: 'POST', body: prefilled ? { prompt: firstPromptText(p) } : {} });
+      const reqBody = prefilled ? { prompt: firstPromptText(p) } : {};
+      const res = await api(endpoint, { method: 'POST', body: reqBody });
       st.openingProjects.delete(p.name);
       if (res && res.ok === false) {
         st.manualFallback.set(p.name, {
-          message: res.error || res.message || '没能自动打开 Claude 桌面软件',
+          message: res.error || res.message || `没能自动打开 ${appName}`,
           dir: res.dir || p.dir || '',
           url: res.url || '',
         });
         st.liveText = '未能自动打开，已展开手动打开步骤';
       } else {
-        const opened = { opened: true, prefilled };
+        const promptToCopy = prefilled ? (res?.prompt || reqBody.prompt || '') : (res?.prompt || '');
+        const hasPrompt = !!String(promptToCopy || '').trim();
+        let copied = false;
+        if (res?.copy && hasPrompt) {
+          copied = await copyText(promptToCopy, '已复制第一句话');
+        }
+        const opened = { opened: true, prefilled: hasPrompt, copy: !!res?.copy, copied, needTrust: !!res?.needTrust };
         st.manualFallback.set(p.name, opened);
-        // 一分钟后收起这句提示，人早就在 Claude 里了
+        // 一分钟后收起这句提示，人已经在对话里了
         setTimeout(() => {
           if (st.manualFallback.get(p.name) !== opened) return;
           st.manualFallback.delete(p.name);
           notifyViews();
         }, 60000);
-        st.liveText = '正在打开 Claude 桌面软件';
+        st.liveText = `正在打开 ${appName}`;
       }
     } catch (err) {
       st.openingProjects.delete(p.name);
       st.manualFallback.set(p.name, {
-        message: err.message || '没能自动打开 Claude 桌面软件',
+        message: err.message || `没能自动打开 ${appName}`,
         dir: err.data?.dir || p.dir || '',
         url: err.data?.url || '',
       });
@@ -502,8 +528,10 @@
 
   function renderTalkBlock(p, { where = 'now', forceFirstSentence = false } = {}) {
     if (!setupData()) return null;
+    const appName = mainAppName();
     if (!p) {
-      return h('div', { class: 'ob-talk' }, h('p', { class: 'ob-step-note', text: '先建好项目，就可以直接打开 Claude 桌面软件开工。' }));
+      const openDesc = /[A-Za-z0-9]$/.test(appName) ? `打开 ${appName} 开工` : `打开 ${appName}开工`;
+      return h('div', { class: 'ob-talk' }, h('p', { class: 'ob-step-note', text: `先建好项目，就可以直接${openDesc}。` }));
     }
     const opening = st.openingProjects.has(p.name);
     const fail = st.manualFallback.get(p.name) || null;
@@ -545,15 +573,34 @@
 
     let manualBox = null;
     if (fail?.opened) {
-      // 点完以后 Claude 会先问要不要信任这个文件夹，新用户没见过，提前说一声
+      const isClaudeApp = !S?.main?.engine || S.main.engine === 'claude';
+      const appSp = /[A-Za-z0-9]$/.test(appName) ? ' ' : '';
+      let openedMsg;
+      if (fail.prefilled) {
+        if (fail.copy) {
+          openedMsg = fail.copied
+            ? `第一句已经复制好。${inMainApp('里')}选「${p.name}」文件夹，新开对话，粘贴、回车。`
+            : `打开后，${inMainApp('里')}选「${p.name}」文件夹，新开对话，粘贴第一句、回车。`;
+        } else if (fail.needTrust) {
+          openedMsg = '第一句已经填好，按回车就行。它会问要不要信任中控的钩子，点信任。';
+        } else if (isClaudeApp) {
+          openedMsg = `${appName}${appSp}会问要不要信任这个文件夹，点信任。第一句已经填好，按回车就开工。`;
+        } else {
+          openedMsg = '第一句已经填好，按回车就行。';
+        }
+      } else if (fail.copy) {
+        openedMsg = `已打开 ${appName}，选「${p.name}」文件夹后在里面接着说就行。`;
+      } else if (fail.needTrust) {
+        openedMsg = `已打开 ${appName}，它会问要不要信任中控的钩子，点信任就能接着说。`;
+      } else if (isClaudeApp) {
+        openedMsg = `${appName}${appSp}会问要不要信任这个文件夹，点信任就能接着说。`;
+      } else {
+        openedMsg = `已打开 ${appName}，在里面接着说就行。`;
+      }
       manualBox = h(
         'p',
         { class: 'ob-opened', role: 'status' },
-        h('span', {
-          text: fail.prefilled
-            ? 'Claude 桌面软件会问要不要信任这个文件夹，点信任。第一句已经填好，按回车就开工。'
-            : 'Claude 桌面软件会问要不要信任这个文件夹，点信任就能接着说。',
-        }),
+        h('span', { text: openedMsg }),
         h('button', {
           class: 'link',
           type: 'button',
@@ -567,6 +614,7 @@
     } else if (fail) {
       const dir = fail.dir || p.dir || '';
       const url = safeHttpUrl(fail.url);
+      const isClaudeApp = !S.main?.engine || S.main.engine === 'claude';
       manualBox = h(
         'div',
         { class: 'ob-manual', role: 'region', 'aria-live': 'polite', 'aria-label': '手动打开步骤' },
@@ -574,8 +622,8 @@
         h(
           'ol',
           { class: 'ob-manual-steps' },
-          h('li', { text: '打开 Claude 桌面软件' }),
-          h('li', { text: '点 Code' }),
+          h('li', { text: `打开 ${appName}` }),
+          isClaudeApp ? h('li', { text: '点 Code' }) : null,
           h('li', { text: '选这个文件夹' }),
         ),
         dir ? pathRow(dir) : null,
@@ -777,16 +825,18 @@
   }
 
   function renderClaudeStepBody(setup) {
-    const claude = setup.engines?.claude || {};
-    const busy = st.checking || claude.state === 'checking';
-    const fix = claude.fix || null;
+    const eng = pmEngine();
+    const engName = pmEngineName();
+    const cur = setup.engines?.[eng] || {};
+    const busy = st.checking || cur.state === 'checking';
+    const fix = cur.fix || null;
     const fixText =
       fix?.text ||
       (busy
-        ? '正在检查 Claude Code…'
-        : claude.state === 'signed-out'
-          ? '还没登录 Claude Code'
-          : '还没装 Claude Code，装好并登录后点重新检查');
+        ? `正在检查 ${engName}…`
+        : cur.state === 'signed-out'
+          ? `还没登录 ${engName}`
+          : `还没装 ${engName}，装好并登录后点重新检查`);
     const url = safeHttpUrl(fix?.url);
 
     return h(
@@ -810,7 +860,7 @@
           busy ? '检查中…' : '重新检查',
         ),
       ),
-      h('p', { class: 'ob-step-note', text: 'Codex、Antigravity 可以以后再接，接上后写代码和查资料会分给它们' }),
+      h('p', { class: 'ob-step-note', text: `${otherEngineNames(eng)} 可以以后再接，接上后写代码和查资料会分给它们` }),
     );
   }
 
@@ -879,7 +929,7 @@
             : null;
 
     const defs = [
-      { key: 'claude', num: 1, title: '连上 Claude Code', status: doneMap.claude ? '已连上' : '', body: () => renderClaudeStepBody(setup) },
+      { key: 'claude', num: 1, title: `连上 ${pmEngineName()}`, status: doneMap.claude ? '已连上' : '', body: () => renderClaudeStepBody(setup) },
       { key: 'project', num: 2, title: '建第一个项目', status: '', body: () => renderProjectStepBody() },
       { key: 'talk', num: 3, title: '跟项目经理说第一句话', status: '', body: () => renderTalkStepBody() },
     ];
@@ -946,13 +996,15 @@
   function overviewSig() {
     const setup = setupData();
     if (!setup) return '';
+    const eng = pmEngine();
     const p = currentProject() || (S.projects || [])[0] || null;
     const fail = p ? st.manualFallback.get(p.name) : null;
     return JSON.stringify([
       setup.done,
       setup.dismissed,
       setup.steps || {},
-      setup.engines?.claude || null,
+      eng,
+      setup.engines?.[eng] || null,
       st.justDone,
       st.reviewMode,
       st.checking,
@@ -960,7 +1012,7 @@
       p?.name || '',
       p?.desc || '',
       p ? st.openingProjects.has(p.name) : false,
-      fail ? [fail.message, fail.dir] : null,
+      fail ? [fail.message, fail.dir, !!fail.opened, !!fail.prefilled, !!fail.copy, !!fail.copied, !!fail.needTrust] : null,
     ]);
   }
 
@@ -976,7 +1028,8 @@
       p.hasTalked ?? p.talked ?? null,
       st.rememberedIdeas.get(p.name) || '',
       st.openingProjects.has(p.name),
-      fail ? [fail.message, fail.dir] : null,
+      fail ? [fail.message, fail.dir, !!fail.opened, !!fail.prefilled, !!fail.copy, !!fail.copied, !!fail.needTrust] : null,
+      S.main?.engine || '',
     ]);
   }
 

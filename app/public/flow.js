@@ -88,8 +88,8 @@
     const state = currentProject()?.state;
     if (state === 'working') return toast(text);
     noteToast(state === 'off'
-      ? `${text}。项目经理当前未运行，请在 Claude 桌面软件中打开本项目并发送「继续」。`
-      : `${text}。项目经理当前空闲，请在 Claude 桌面软件中发送「继续」。`, null, 12000);
+      ? `${text}。项目经理当前未运行，请${inMainApp('中')}打开本项目并发送「继续」。`
+      : `${text}。项目经理当前空闲，请${inMainApp('中')}发送「继续」。`, null, 12000);
   }
 
   // 卡片上的实时信息：派出去的活（最近 3 个）、项目经理正在做的那一步（live：liveActions 给的，每个对话在做的那张卡写它自己的）、

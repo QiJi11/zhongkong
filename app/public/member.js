@@ -250,16 +250,43 @@
     const running = jobs.filter((j) => j.status === 'running');
     const st = memberStatus(r, p, all);
     const status = statusText(st, r);
-    const model = [ENGINE_NAME[r.engine], prettyModel(r.model), r.modeLabel].filter(Boolean).join(' · ');
+    const pmEng = r.main && S.main?.engine ? S.main.engine : '';
+    const engForMeta = pmEng || r.engine;
+    const model = [ENGINE_NAME[engForMeta], prettyModel(r.model), r.modeLabel].filter(Boolean).join(' · ');
     row.classList.add('on');
     row.setAttribute('aria-expanded', 'true');
     pop.setAttribute('aria-label', `${r.name}的进度`);
     const scroll = pop.scrollTop;
     const focus = document.activeElement;
     const hadFocus = pop.contains(focus);
-    updatePart(head, [r.name, r.faceUrl, r.crop?.face, r.color, model, st.cls, status], () => [
-      avatar(r, 'member-portrait'),
-      h('div', { class: 'member-info' }, h('h2', { text: r.name }), meta(model), pill(st.cls === 'busy' ? 'working' : st.cls, status)),
+    updatePart(head, [r.name, r.faceUrl, r.crop?.face, r.color, model, st.cls, status, pmEng], () => [
+      avatar(pmEng ? roleOnEngine(r, pmEng) : r, 'member-portrait'),
+      h(
+        'div',
+        { class: 'member-info' },
+        h('h2', { text: r.name }),
+        meta(pmEng ? `现在用 ${ENGINE_NAME[pmEng] || pmEng}` : model),
+        h(
+          'div',
+          { class: pmEng ? 'msw-pop-row' : '' },
+          pill(st.cls === 'busy' ? 'working' : st.cls, status),
+          pmEng
+            ? h('button', {
+                class: 'btn small msw-pop-btn',
+                type: 'button',
+                'data-msw-trigger': 'member-pop',
+                text: '换一家',
+                'aria-label': '给项目经理换一家',
+                onclick: (e) => {
+                  e.stopPropagation();
+                  const anchor = rowOf(r.id);
+                  closeMember();
+                  window.mainSwitch?.open?.(null, anchor);
+                },
+              })
+            : null,
+        ),
+      ),
       h('button', { class: 'icon-btn member-close', type: 'button', 'aria-label': '关闭', title: '关闭', text: '×', onclick: closeMember }),
     ]);
     head.dataset.state = st.cls || 'idle';

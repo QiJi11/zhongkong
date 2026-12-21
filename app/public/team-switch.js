@@ -807,9 +807,10 @@
 
   // ---------- 3. 卡片上直接换人 ----------
   function modesFor(engine) {
+    const pmEng = typeof mainEngine === 'function' ? mainEngine() : (S.main?.engine || 'claude');
     const m = S.engines?.[engine]?.modes;
-    if (Array.isArray(m) && m.length) return m;
-    return engine === 'claude'
+    if (Array.isArray(m) && m.length) return engine === pmEng ? m : m.filter((x) => x !== 'self');
+    return engine === pmEng
       ? ['self', 'write', 'review', 'read', 'plan', 'copy', 'ask', 'consult']
       : ['write', 'review', 'read', 'plan', 'copy', 'ask', 'consult'];
   }
@@ -859,7 +860,8 @@
       if (st.engine === origEngine) st.model = origModel || list[0]?.id || '';
       else st.model = list[0]?.id || '';
       st.mode = modesFor(st.engine).includes(origMode) ? origMode : modesFor(st.engine).includes(st.mode) ? st.mode : '';
-      const em = effectiveMode() || (st.engine === 'claude' ? origMode : 'write');
+      const pmEng = typeof mainEngine === 'function' ? mainEngine() : (S.main?.engine || 'claude');
+      const em = effectiveMode() || (st.engine === pmEng ? origMode : 'write');
       st.effort = H.hasEffort(st.engine, em) ? H.defaultEffort(st.engine, st.model, st.effort, st.engine === origEngine ? origEffort : '') : '';
       draw();
     }

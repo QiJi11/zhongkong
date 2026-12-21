@@ -94,7 +94,7 @@ function eventLineRaw(e, mainRecent) {
   const tid = e.taskId ? `（${e.taskId}）` : '';
   switch (e.event) {
     case 'prompt':
-      return { who: 'user', text: '在 Claude 桌面软件里发了消息' };
+      return { who: 'user', text: `${inMainApp('里')}发了消息` };
     case 'stop':
       return { who: main, text: '已完成本轮处理' };
     case 'start':

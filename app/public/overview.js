@@ -231,7 +231,7 @@
     if (counts.blocked) parts.push(`${counts.blocked} 项已卡住`);
 
     const allZero = parts.length === 0;
-    // Claude Code 没连上时项目经理开不了工（顶上横条或引导卡已经写了），不能再说「一切正常」
+    // 当前项目经理那家没连上时项目经理开不了工（顶上横条或引导卡已经写了），不能再说「一切正常」
     if (allZero && window.onboarding?.claudeOff?.()) return null;
     const tone = allZero ? 'ok' : counts.blocked ? 'blocked' : counts.wait ? 'wait' : 'running';
     const text = allZero ? '一切正常，没有要你管的事' : parts.join(' · ');
