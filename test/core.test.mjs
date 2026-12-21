@@ -213,7 +213,7 @@ test('整理成员只改顺序和分组：挪到某人前后、挪进分组、�
   assert.throws(() => C.arrangeRoles({ kind: 'move', id: '没有', group: '' }), /没有这个职位/);
 });
 
-test('主控只能是「主控处理」的 Claude Code 职位：把主控改成后台顾问时，换成第一个主控处理的职位', async (t) => {
+test('主控可以是三家任意「主控处理」职位：把主控改成后台顾问时换成第一个主控处理的职位，其余 self 职位跟着主控走', async (t) => {
   const { C } = await fixture(t);
   const roles = C.loadRoles().map((r) => (r.main ? { ...r, mode: 'consult' } : r));
   const saved = C.saveRoles([roles.find((r) => r.id === 'sage'), ...roles.filter((r) => r.id !== 'sage')]);
@@ -221,7 +221,13 @@ test('主控只能是「主控处理」的 Claude Code 职位：把主控改成�
   assert.equal(main.mode, 'self');
   assert.equal(main.engine, 'claude');
   assert.equal(saved.filter((r) => r.main).length, 1);
-  assert.throws(() => C.saveRoles(saved.map((r) => (r.engine === 'claude' ? { ...r, mode: 'consult', main: false } : r))), /主控处理/);
+  // 主控换到 Antigravity，其他 self 职位工具一起跟过去，模型空着按各自那家默认取
+  const moved = C.saveRoles(saved.map((r) => (r.id === main.id ? { ...r, engine: 'gemini', model: '' } : r.mode === 'self' ? { ...r, model: '' } : r)));
+  const gMain = moved.find((r) => r.main);
+  assert.equal(gMain.engine, 'gemini');
+  assert.equal(gMain.model, 'gemini-4-neon-high');
+  assert.ok(moved.filter((r) => r.mode === 'self').every((r) => r.engine === 'gemini' && r.model === 'gemini-4-neon-high'));
+  assert.throws(() => C.saveRoles(moved.map((r) => (r.mode === 'self' ? { ...r, mode: 'consult', main: false } : r))), /主控处理/);
 });
 
 test('改任务的事件记下真改了哪些：拉线只记 after，改状态才记 status，没改动不记', async (t) => {

@@ -107,13 +107,12 @@ async function setup(t, more = {}) {
   return { ...f, git, R, calls, settled, idOf, promptOf, argOf, real };
 }
 
-test('三家的工作方式一样（Claude Code 多一个主控处理），只读按工作方式算，每个组合都有名字', async (t) => {
+test('三家的工作方式一样（都支持主控处理），只读按工作方式算，每个组合都有名字', async (t) => {
   const { C } = await fixture(t);
   const { claude, codex, gemini } = C.ENGINES;
   assert.equal(claude.modes[0], 'self');
-  assert.deepEqual(claude.modes.slice(1), codex.modes);
+  assert.deepEqual(claude.modes, codex.modes);
   assert.deepEqual(codex.modes, gemini.modes);
-  assert.ok(!codex.modes.includes('self'));
   for (const engine of ['claude', 'codex', 'gemini']) {
     for (const mode of C.ENGINES[engine].modes) {
       assert.equal(C.roleReadOnly({ engine, mode }), mode !== 'write' && mode !== 'self', `${engine}:${mode}`);

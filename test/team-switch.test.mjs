@@ -473,7 +473,7 @@ test('不能全停、不能换到停用的工具、主控不能换；need-mode�
   T.engineOn('gemini', { restore: false });
 
   // 主控是主控对话本身
-  assert.throws(() => T.assignRole('pm', { engine: 'gemini' }), /项目经理是主控对话本身，只能用 Claude Code/);
+  assert.throws(() => T.assignRole('pm', { engine: 'gemini' }), /项目经理是主控对话本身，换项目经理用哪家请用 zk main/);
   assert.equal(role(C, 'pm').engine, 'claude');
 
   // 主控处理的职位换到 Gemini：没给干活方式 → need-mode

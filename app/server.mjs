@@ -26,6 +26,7 @@ import { answerInbox, checkAutoConfirm, chooseInbox } from '../lib/secretary.mjs
 import { applyPlan, assignRole, deletePlan, engineOff, engineOn, enginesOff, listPlans, savePlan } from '../lib/team-switch.mjs';
 import { ensureHealthSince, resolveFixedHealthInbox, runHealthCheck, setupHealth, syncHealthInbox, syncProjectSettingsInbox } from '../lib/health.mjs';
 import { checkSetup, dismissSetup, getSetup, openClaude, setupCheckDue, updateTips } from '../lib/setup.mjs';
+import { mainState, openMain, switchMain } from '../lib/main-switch.mjs';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(APP, 'public');
@@ -61,7 +62,7 @@ function roleAvatars(roles, lib) {
 let cfg = C.loadConfig();
 const PORT = Number(process.env.ZK_PORT || cfg.port || 7788);
 // 版本号：启动脚本和 Mac 软件靠它认出还在跑的旧后台，换成新的
-export const ZK_VERSION = '60';
+export const ZK_VERSION = '61';
 export const STARTED_AT = Date.now();
 const HOST = '127.0.0.1';
 const TOKEN = crypto.randomBytes(16).toString('hex');
@@ -91,11 +92,13 @@ function projectSessions(p, records, contexts, nowMs) {
     tasks: C.loadTasks(p.name).tasks,
     nowMs,
     staleHours: cfg.sessions?.staleHours ?? 4,
-    detail: (r, state) => ({
-      title: history.sessionTitle(r.transcript),
-      action: state === 'working' ? history.transcriptAction(r.transcript) : null,
-      context: r.transcript ? projectContext(p.name, r, contexts) : null,
-    }),
+    detail: (r, state) => (r.engine && r.engine !== 'claude'
+      ? { title: null, action: null, context: null }
+      : {
+        title: history.sessionTitle(r.transcript),
+        action: state === 'working' ? history.transcriptAction(r.transcript) : null,
+        context: r.transcript ? projectContext(p.name, r, contexts) : null,
+      }),
   });
 }
 
@@ -133,23 +136,28 @@ function snapshotState() {
   const lib = C.avatarLibrary();
   const rolesSnap = C.rolesSnapshot();
   const nowMs = Date.now();
+  const mainEng = C.mainEngine(rolesSnap.roles);
   const projects = C.listProjects().map((p) => {
     const s = states.get(p.name);
     const state = s?.state || 'off';
+    const isClaudeSession = !s?.engine || s.engine === 'claude';
     return {
       ...p,
       state,
       stage: projectStage({ project: p.name, inbox, sessions: records, events, jobs, now: nowMs }),
       since: s?.since ?? null,
       approvals: s?.approvals || [],
-      mainAction: state === 'working' ? mainActionFor(p, s.transcript) : null,
+      mainAction: state === 'working' && isClaudeSession && mainEng === 'claude' ? mainActionFor(p, s.transcript) : null,
       runningJobs: jobs.filter((j) => j.project === p.name && j.status === 'running').length,
-      context: s?.transcript ? projectContext(p.name, s, contexts) : null,
+      context: s?.transcript && isClaudeSession ? projectContext(p.name, s, contexts) : null,
       sessions: projectSessions(p, records, contexts, nowMs),
     };
   });
   const off = enginesOff();
   const setup = getSetup(projects);
+  const cool = cooldowns(nowMs);
+  const pauses = allPauseStates({ usage, cfg, now: nowMs });
+  const main = mainState({ now: nowMs, usage, cfg, roles: rolesSnap.roles, off, setup: setup.engines, cool, pauses });
   const health = cachedHealthCheck({ nowMs, rolesSnap, off, jobs, usage, cfg, setupEngines: setup.engines });
   return {
     now: Date.now(),
@@ -166,14 +174,15 @@ function snapshotState() {
     roleAvatars: roleAvatars(rolesSnap.roles, lib),
     ...skillsState(),
     engines: C.ENGINES,
-    cooldowns: cooldowns(),
+    cooldowns: cool,
     usage,
     // 额度快用完的（过了 failover.warnAt）、达到阈值暂停派活的、正在顶班的职位：成员栏、额度面板、职位页标出来
     lowQuota: Object.fromEntries(Object.keys(C.ENGINES).map((e) => [e, lowQuota(e, { usage, cfg })]).filter(([, l]) => l)),
-    pauses: allPauseStates({ usage, cfg, now: nowMs }),
+    pauses,
     // 停用的工具（停用的 pauses[engine].window 是 'off'）和团队方案（新的在前）
     enginesOff: off,
     setup,
+    main,
     health,
     teamPlans: listPlans(),
     covers: covers(),
@@ -312,6 +321,7 @@ function claudeContexts() {
 // 右边栏的上下文：从这个项目当前那个主控对话的记录里算（桌面软件不跑状态栏，状态栏记的数可能是别的对话、很久以前的）。
 // 状态栏记的窗口大小只在会话号对得上时用，否则按配置或模型推，和历史页、上下文提醒同一个算法
 function projectContext(project, s, contexts) {
+  if (s?.engine && s.engine !== 'claude') return null;
   const c = history.latestClaudeContext(s.transcript, history.statusWindow(contexts, project, s.session), cfg.claude.contextWindow);
   if (!c?.window) return null;
   return { used: Math.round((1000 * c.used) / c.window) / 10, tokens: c.used, size: c.window };
@@ -415,6 +425,16 @@ async function handleApi(req, res, url) {
   const method = req.method;
   const body = method === 'POST' ? await readBody(req) : {};
 
+  if (parts[1] === 'main' && method === 'POST' && parts.length === 2) {
+    try {
+      const r = switchMain(body?.engine, { project: typeof body?.project === 'string' && body.project.trim() ? body.project.trim() : null });
+      try { resolveFixedHealthInbox(); } catch {}
+      invalidateHealthCache();
+      return send(res, 200, r);
+    } catch (e) {
+      return send(res, e.status || (e.code ? 500 : 400), { error: e.status ? e.message : e.code ? '切换失败，请稍后重试' : e.message });
+    }
+  }
   if (parts[1] === 'setup') {
     if (method === 'GET' && parts.length === 2) return send(res, 200, getSetup());
     if (method === 'POST' && parts.length === 3) {
@@ -767,6 +787,10 @@ async function handleApi(req, res, url) {
       const result = await openClaude(p, { prompt: body?.prompt });
       return send(res, result.ok ? 200 : 400, result);
     }
+    if (method === 'POST' && action === 'open-main' && parts.length === 4) {
+      const result = await openMain(p, { prompt: body?.prompt });
+      return send(res, result.ok ? 200 : 400, result);
+    }
     if (method === 'GET' && action === 'feed') {
       const events = projectFeed(C.recentEvents(2 * 1024 * 1024), p.name, url.searchParams.get('limit'));
       // 顺带这个项目的团队共享上下文（「当前进展」里列最近几件）
@@ -1026,7 +1050,7 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && samePath(realPath(proce
       }
       if (!active) {
         const recs = C.readSessionStates(10 * 60000);
-        active = !!recs?.some((r) => r.event !== 'end');
+        active = !!recs?.some((r) => r.event !== 'end' && (!r.engine || r.engine === 'claude'));
       }
       if (!active) active = allPauseStates({ usage: engineUsage(), cfg: curCfg, now: nowMs }).claude.paused;
       if (!active) return;

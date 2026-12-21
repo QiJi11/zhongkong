@@ -154,3 +154,12 @@ test('通知文字里不出现模型名、工具名，占位和情形都是认�
     }
   }
 });
+
+test('项目经理换到别家后，通知里让人去的软件跟着换；没换的一个字不变', () => {
+  const at = (engine) => roles.map((r) => (r.main ? { ...r, engine } : r));
+  assert.equal(notice('approval', { 项目: '甲', 内容: '运行 rm 命令' }, at('codex'), () => 0).body, '运行 rm 命令。去 Codex 批准。');
+  assert.equal(notice('main-done', { 项目: '甲' }, at('gemini'), () => 0).body, '这轮活已处理完，去 Antigravity 看结果。');
+  assert.equal(notice('main-done', { 项目: '甲' }, at('claude'), () => 0).body, '这轮活已处理完，去 Claude 桌面软件看结果。');
+  // 出事的对话是另一家的，按那个对话说
+  assert.match(notice('stall', { 项目: '甲', 分钟: 30, engine: 'claude' }, at('codex')).body, /去 Claude 桌面软件看一眼/);
+});
