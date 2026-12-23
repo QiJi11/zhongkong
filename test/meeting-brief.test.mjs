@@ -4,10 +4,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fixture, writeCommand } from './fixture.mjs';
-import { recentConversation } from '../lib/meeting-brief.mjs';
+import { clip, recentConversation } from '../lib/meeting-brief.mjs';
 
 const L = (o) => JSON.stringify(o);
 const BRIEF = '会前简报正文：在做登录页，等用户定配色。';
+
+test('clip 不截断一个 Unicode 字素，仍保持原有码点预算', () => {
+  const family = '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}\u200d\u{1f466}';
+  assert.equal(clip(family + 'abcdef', 3), '\u2026');
+  assert.equal(clip(family + 'abcdef', 8), family + '\u2026');
+  assert.equal(clip('e\u0301ABC', 2), '\u2026');
+  assert.equal(clip('e\u0301', 2), 'e\u0301');
+  assert.equal(clip('\u{1f600}\u{1f600}\u{1f600}', 2), '\u{1f600}\u2026');
+  assert.equal(clip('abc', 0), '');
+});
+
 
 test('recentConversation：只取用户和主控说的文字，去掉提醒段和命令，摘要放最前，按时间顺序', () => {
   const text = [
